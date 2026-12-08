@@ -28,6 +28,7 @@ from edw.rest.serializers.entity import (
 from edw.rest.viewsets import (
     BulkDestroyPolicyMixin,
     CustomSerializerViewSetMixin,
+    EdwConfigurableViewSetMixin,
     SingleWriteAliasGuardMixin,
     enforce_url_scope,
     remove_empty_params_from_request,
@@ -47,14 +48,16 @@ except ImportError:
         return action(detail=True, **kwargs)
 
 
-class EntityViewSet(BulkDestroyPolicyMixin, SingleWriteAliasGuardMixin,
-                    CustomSerializerViewSetMixin, BulkModelViewSet):
+class EntityViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
+                    SingleWriteAliasGuardMixin, CustomSerializerViewSetMixin, BulkModelViewSet):
     """
     A simple ViewSet for listing or retrieving entities.
     Additional actions:
         `data_mart` - retrieve data mart for entity. `GET /edw/api/entities/<id>/data-mart/`
     """
     queryset = EntityModel.objects.all()
+    rest_queryset_filter_setting = 'entity_queryset_filter'
+    _edw_default_permission_classes = (IsReadOnly,)
     serializer_class = EntityCommonSerializer
     custom_serializer_classes = {
         # 'list':  EntitySummarySerializer,

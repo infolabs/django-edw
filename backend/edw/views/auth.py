@@ -175,7 +175,7 @@ except:
 
 
 class PasswordResetConfirmView(GenericAPIView):
-    """
+    r"""
     Password reset e-mail link points onto this view, which when invoked by a GET request renderes
     a HTML page containing a password reset form. This form then can be used to reset the user's
     password using a RESTful POST request.

@@ -45,6 +45,18 @@ class CustomJoin(Join):
             # TODO: this is a temporary fix, check if CustomJoin works
             join_field.related_model._meta = CustomMeta
 
+    @property
+    def identity(self):
+        """
+        RUS: Идентичность JOIN для `Query.join()` (повторное использование псевдонимов):
+        в отличие от `Join` учитывает параметры подзапроса — два JOIN с одинаковым SQL,
+        но разными параметрами не должны склеиваться в один.
+        """
+        return (
+            self.__class__, self.table_name, tuple(self.subquery_params), self.parent_alias,
+            self.join_field, self.filtered_relation,
+        )
+
     def as_sql(self, compiler, connection):
         """
         Generates the full

@@ -8,6 +8,7 @@ try:
     from rest_framework_filters import MethodFilter
 except ImportError:
     from edw.rest.filters.common import MethodFilter
+from django.apps import apps
 from django.core.exceptions import (
     ObjectDoesNotExist,
     MultipleObjectsReturned,
@@ -18,6 +19,8 @@ from django.utils.functional import cached_property
 from django.utils.module_loading import import_string
 from rest_framework import exceptions
 from rest_framework import serializers
+
+from edw import settings as edw_settings
 
 
 class RESTOptions(object):
@@ -118,6 +121,8 @@ class RESTOptions(object):
 
     group_by = []
     get_group_by = None
+    ordering_fields = None
+    get_ordering_fields = None
 
     def __init__(self, opts=None, **kwargs):
         """
@@ -356,7 +361,12 @@ class BasePermissionsSerializerMixin(object):
         raise exceptions.PermissionDenied(detail=message)
 
     def get_permission_classes(self, data):
-        # Пытаемся получить права доступа из метаданных '_rest_meta' в противном случае из представления 'view'.
+        # Пытаемся получить права доступа из метаданных '_rest_meta' в противном случае из настроек/представления 'view'.
+        if hasattr(data, '_rest_meta') and data._rest_meta.permission_classes:
+            return data._rest_meta.permission_classes
+        configured = edw_settings.resolve_rest_classes('default_permission_classes')
+        if configured is not None:
+            return configured
         return data._rest_meta.permission_classes if hasattr(data, '_rest_meta') else self.__view.permission_classes
 
     @cached_property
@@ -456,7 +466,18 @@ class DynamicFilterSetMixin(object):
         it._extra_method_filters = {}
         if data:
             data_mart = data['_data_mart']
-            entity_model = data_mart.entities_model if data_mart is not None else queryset.model
+            if data_mart is not None:
+                entity_model = data_mart.entities_model
+            else:
+                entity_model = queryset.model
+                raw_entity_model = data.get('entity_model')
+                if raw_entity_model:
+                    try:
+                        candidate = apps.get_model(queryset.model._meta.app_label, str(raw_entity_model))
+                    except (LookupError, ValueError):
+                        candidate = None
+                    if candidate is not None and issubclass(candidate, queryset.model):
+                        entity_model = candidate
             it._rest_meta = rest_meta = getattr(entity_model, '_rest_meta', None)
             if rest_meta:
                 for filter_name, filter_ in rest_meta.filters.items():

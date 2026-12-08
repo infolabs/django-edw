@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import unicode_literals
 from django.conf import settings
+from django.utils.module_loading import import_string
 from rest_framework.settings import api_settings
 
 APP_LABEL = settings.EDW_APP_LABEL  # mandatory setting without default
@@ -14,9 +15,73 @@ a password reset, so that they can log into their account at a later time. The d
 
 ENTITY_ATTRIBUTES = {
     'short_characteristics_max_count': 3,
-    'short_marks_max_count': 5
+    'short_marks_max_count': 5,
+    'use_additional_characteristics_or_marks': True,
 }
 ENTITY_ATTRIBUTES.update(getattr(settings, 'EDW_ENTITY_ATTRIBUTES', {}))
+
+
+def use_additional_characteristics_or_marks():
+    overrides = getattr(settings, 'EDW_ENTITY_ATTRIBUTES', None) or {}
+    if 'use_additional_characteristics_or_marks' in overrides:
+        return bool(overrides['use_additional_characteristics_or_marks'])
+    return bool(ENTITY_ATTRIBUTES.get('use_additional_characteristics_or_marks', True))
+
+
+REST_DEFAULTS = {
+    'read_only': False,
+    'enable_auth_urls': True,
+    'enable_rebuild_urls': True,
+    'authentication_classes': None,
+    'default_permission_classes': None,
+    'renderer_classes': None,
+    'cache_control': None,
+    'allowed_entity_models': None,
+    'data_mart_queryset_filter': None,
+    'term_queryset_filter': None,
+    'entity_queryset_filter': None,
+    # Считать фасеты списка (`potential_terms_ids`, `real_terms_ids`); `?facets=false` — для одного запроса.
+    'term_facets': True,
+}
+REST = REST_DEFAULTS.copy()
+REST.update(getattr(settings, 'EDW_REST', {}))
+
+
+def get_rest_settings():
+    merged = REST_DEFAULTS.copy()
+    merged.update(REST)
+    overrides = getattr(settings, 'EDW_REST', None)
+    if overrides:
+        merged.update(overrides)
+    return merged
+
+
+def get_rest_setting(key, default=None):
+    merged = get_rest_settings()
+    return merged.get(key, default)
+
+
+def resolve_rest_callable(key):
+    target = get_rest_setting(key)
+    if target is None:
+        return None
+    if isinstance(target, str):
+        return import_string(target)
+    return target
+
+
+def resolve_rest_classes(key):
+    raw = get_rest_setting(key)
+    if raw is None:
+        return None
+    return [import_string(item) if isinstance(item, str) else item for item in raw]
+
+
+def filter_rest_queryset(key, queryset, request=None, view=None):
+    hook = resolve_rest_callable(key)
+    if hook is None:
+        return queryset
+    return hook(queryset, request=request, view=view)
 
 
 CACHE_DURATIONS = {
@@ -78,10 +143,20 @@ REGISTRATION_PROCESS = {
 REGISTRATION_PROCESS.update(getattr(settings, 'EDW_REGISTRATION_PROCESS', {}))
 
 
-# SEMANTIC_FILTER = {
-#     'filters_chunk_limit': 5
-# }
-# SEMANTIC_FILTER.update(getattr(settings, 'EDW_SEMANTIC_FILTER', {}))
+SEMANTIC_FILTER_DEFAULTS = {
+    # Пока число конъюнктов КНФ не превышает лимит, фильтр строится как цепочка EXISTS
+    # (PostgreSQL сводит их в semi join). Больше лимита (ИЛИ над И раскрывается
+    # экспоненциально) — логическое выражение без раскрытия: на 1 млн объектов
+    # профиль из 3 правил «И» по 3 части выполняется за ~0,4 с вместо ~4,8 с.
+    'cnf_limit': 16,
+}
+
+
+def get_semantic_filter_setting(key):
+    """RUS: Настройка семантического фильтра (читается при каждом обращении, учитывает override_settings)."""
+    value = dict(SEMANTIC_FILTER_DEFAULTS)
+    value.update(getattr(settings, 'EDW_SEMANTIC_FILTER', {}) or {})
+    return value[key]
 
 
 CLASSIFY = {

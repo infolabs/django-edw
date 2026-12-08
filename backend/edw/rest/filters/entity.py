@@ -22,6 +22,7 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 from rest_framework.filters import OrderingFilter, BaseFilterBackend
 
+from edw import settings as edw_settings
 from edw.rest.filters.common import parse_null_boolean, template_render
 from edw.rest.filters.filters import BeforeDateRangeFilter
 from edw.models.data_mart import DataMartModel
@@ -106,7 +107,14 @@ class BaseEntityFilter(filters.FilterSet):
                 value = int(value)
             except ValueError:
                 key = 'slug'
-            return get_object_or_404(DataMartModel.objects.active(), **{key: value})
+            return get_object_or_404(
+                edw_settings.filter_rest_queryset(
+                    'data_mart_queryset_filter',
+                    DataMartModel.objects.active(),
+                    request=getattr(self, 'request', None),
+                ),
+                **{key: value},
+            )
         return None
 
     @cached_property
@@ -152,6 +160,7 @@ class EntityFilter(BaseEntityFilter):
     EntityFilter
     """
     id__in = NumberInFilter(name='id', label=_("IDs"))
+    entity_model = MethodFilter(label=_("Entity model"))
     active = MethodFilter(label=_("Active"))
     subj = MethodFilter(widget=CSVWidget(), label=_("Subjects"))
     rel = MethodFilter(widget=CSVWidget(), label=_("Relations"))
@@ -224,6 +233,30 @@ class EntityFilter(BaseEntityFilter):
         return queryset
 
     @cached_property
+    @get_from_underscore_or_data('entity_model', None)
+    def entity_model_name(self, value):
+        return serializers.CharField().to_internal_value(value)
+
+    def filter_entity_model(self, name, queryset, value):
+        self._entity_model_name = value
+        if not self.entity_model_name:
+            return queryset
+        raw_name = str(self.entity_model_name).strip()
+        allowed = edw_settings.get_rest_setting('allowed_entity_models')
+        if '.' in raw_name or (allowed is not None and raw_name.lower() not in {str(m).lower() for m in allowed}):
+            raise serializers.ValidationError({'entity_model': _('Invalid entity model.')})
+        try:
+            model_class = apps.get_model(EntityModel._meta.app_label, raw_name)
+        except (LookupError, ValueError):
+            raise serializers.ValidationError({'entity_model': _('Invalid entity model.')})
+        if not issubclass(model_class, BaseEntity):
+            raise serializers.ValidationError({'entity_model': _('Invalid entity model.')})
+        if model_class != DataMartModel.get_base_entity_model():
+            self.data['_initial_queryset'] = self.data['_initial_queryset'].instance_of(model_class)
+            queryset = queryset.instance_of(model_class)
+        return queryset
+
+    @cached_property
     def data_mart_relations(self):
         return list(self.data_mart.relations.all()) if self.data_mart else []
 
@@ -281,6 +314,18 @@ class EntityFilter(BaseEntityFilter):
             return queryset
         self.data['_terms_ids'] = self.term_ids
         selected = self.term_ids[:]
+        if edw_settings.resolve_rest_callable('term_queryset_filter') is not None:
+            candidate_ids = {abs(pk) for pk in selected}
+            scoped_ids = set(
+                edw_settings.filter_rest_queryset(
+                    'term_queryset_filter',
+                    TermModel.objects.filter(pk__in=candidate_ids),
+                    request=getattr(self, 'request', None),
+                ).values_list('pk', flat=True)
+            )
+            if any(pk > 0 and pk not in scoped_ids for pk in selected):
+                return queryset.none()
+            selected = [pk for pk in selected if abs(pk) in scoped_ids]
         selected.extend(self.data_mart_term_ids)
 
         queryset = queryset.semantic_filter(selected, use_cached_decompress=self.use_cached_decompress, fix_it=False,
@@ -650,6 +695,21 @@ class EntityOrderingFilter(OrderingFilter):
                 valid_fields.extend([(x.lstrip('-'), item[1]) for x in item[0].split(',')])
             fields.update(dict(valid_fields))
             result = list(fields.items())
+        model_class = getattr(view, 'model_class', None) or queryset.model
+        rest_meta = getattr(model_class, '_rest_meta', None)
+        if rest_meta is not None:
+            request = kwargs.get('context', {}).get('request') or getattr(view, 'request', None)
+            allowed = None
+            getter = getattr(rest_meta, 'get_ordering_fields', None)
+            if callable(getter):
+                allowed = set(getter(request))
+            elif getattr(rest_meta, 'ordering_fields', None) is not None:
+                allowed = set(rest_meta.ordering_fields)
+            excluded = set(getattr(rest_meta, 'exclude', ()) or ())
+            result = [
+                (name, label) for name, label in result
+                if name not in excluded and (allowed is None or name in allowed)
+            ]
         return result
 
 

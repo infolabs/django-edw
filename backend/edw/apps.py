@@ -17,6 +17,9 @@ class EdwConfig(AppConfig):
         # Signals handlers
         from edw.signals import handlers
 
+        # System checks
+        from edw import checks  # noqa: F401
+
         '''
         # Monkey patches for Django-1.X
         if get_tuple_version()[:2] < (1, 9):

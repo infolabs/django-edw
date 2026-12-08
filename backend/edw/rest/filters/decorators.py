@@ -4,6 +4,7 @@ from __future__ import unicode_literals
 from functools import wraps
 
 from rest_framework.exceptions import ValidationError
+from rest_framework.request import Request as DRFRequest
 
 
 class empty:
@@ -28,9 +29,19 @@ def get_from_underscore_or_data(var_name, default, from_datadict=empty):
                 else:
                     if from_datadict != empty:
                         value = from_datadict(value)
+            if (
+                value is None
+                or value == ''
+                or value == []
+                or value == ()
+                or value == ['']
+            ):
+                return default
             try:
                 result = func(self, value)
-            except ValidationError:
+            except ValidationError as exc:
+                if isinstance(getattr(self, 'request', None), DRFRequest):
+                    raise ValidationError({var_name: exc.detail})
                 result = default
             return result
         return func_wrapper

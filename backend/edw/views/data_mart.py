@@ -26,9 +26,11 @@ from edw.rest.serializers.data_mart import (
 from edw.rest.filters.data_mart import DataMartFilter
 from edw.rest.filters.backends import EDWFilterBackend
 from edw.models.data_mart import DataMartModel
+from edw import settings as edw_settings
 from edw.rest.viewsets import (
     BulkDestroyPolicyMixin,
     CustomSerializerViewSetMixin,
+    EdwConfigurableViewSetMixin,
     SingleWriteAliasGuardMixin,
     enforce_url_scope,
     remove_empty_params_from_request,
@@ -48,14 +50,16 @@ except ImportError:
         return action(detail=False, **kwargs)
 
 
-class DataMartViewSet(BulkDestroyPolicyMixin, SingleWriteAliasGuardMixin,
-                      CustomSerializerViewSetMixin, BulkModelViewSet):
+class DataMartViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
+                      SingleWriteAliasGuardMixin, CustomSerializerViewSetMixin, BulkModelViewSet):
     """
     A simple ViewSet for listing or retrieving data marts.
     Additional actions:
         `tree` - retrieve tree action. `GET /edw/api/data-marts/tree/`
     """
     queryset = DataMartModel.objects.all()
+    rest_queryset_filter_setting = 'data_mart_queryset_filter'
+    _edw_default_permission_classes = (IsSuperuserOrReadOnly,)
     serializer_class = DataMartCommonSerializer
     custom_serializer_classes = {
         'list': DataMartSummarySerializer,
@@ -156,6 +160,7 @@ class DataMartViewSet(BulkDestroyPolicyMixin, SingleWriteAliasGuardMixin,
 
     @list_route(filter_backends=())
     def tree(self, request, data_mart_pk=None, *args, **kwargs):
+        base_qs = self.get_queryset()
         if data_mart_pk is not None:
             request.GET.setdefault('parent_id', data_mart_pk)
         value = request.query_params.get('parent_id', None)
@@ -166,14 +171,18 @@ class DataMartViewSet(BulkDestroyPolicyMixin, SingleWriteAliasGuardMixin,
             except ValueError:
                 # it was a string, not an int.
                 if value.lower() in ('none', 'null'):
-                    queryset = DataMartModel.objects.toplevel()
+                    queryset = base_qs.toplevel()
                 else:
-                    queryset = get_object_or_404(DataMartModel.objects.all(), slug=value).get_children()
+                    parent = get_object_or_404(base_qs, slug=value)
+                    queryset = edw_settings.filter_rest_queryset(
+                        'data_mart_queryset_filter', parent.get_children(), request=request, view=self)
             else:
-                queryset = get_object_or_404(DataMartModel.objects.all(), pk=value).get_children()
+                parent = get_object_or_404(base_qs, pk=value)
+                queryset = edw_settings.filter_rest_queryset(
+                    'data_mart_queryset_filter', parent.get_children(), request=request, view=self)
         else:
-            queryset = DataMartModel.objects.toplevel()
-        serializer = DataMartTreeSerializer(queryset, many=True, context={"request": request})
+            queryset = base_qs.toplevel()
+        serializer = DataMartTreeSerializer(queryset, many=True, context={"request": request, "view": self})
         return Response(serializer.data)
 
     def list(self, request, data_mart_pk=None, *args, **kwargs):

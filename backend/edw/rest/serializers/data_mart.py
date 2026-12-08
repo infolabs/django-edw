@@ -426,13 +426,27 @@ class _DataMartFilterMixin(object):
         return serializers.BooleanField().to_internal_value(value)
 
     def active_only_filter(self, data):
+        data = edw_settings.filter_rest_queryset(
+            'data_mart_queryset_filter',
+            data,
+            request=self.context.get('request'),
+            view=self.context.get('view'),
+        )
         if self.is_active_only:
             return data.active()
         else:
             return data
 
+    def _fallback_depth(self):
+        request = self.context.get('request')
+        if request is not None:
+            raw = request.GET.get('depth', None)
+            if raw not in (None, ''):
+                return serializers.IntegerField().to_internal_value(raw)
+        return None
+
     @cached_property
-    @get_from_context_or_request('max_depth', None)
+    @get_from_context_or_request('max_depth', _fallback_depth)
     def max_depth(self, value):
         '''
         :return: `max_depth` value in context or request, default: None
@@ -466,7 +480,7 @@ class _DataMartFilterMixin(object):
             cache.delete(old_key)
 
     def prepare_data(self, data):
-        if self.cached:
+        if self.cached and edw_settings.resolve_rest_callable('data_mart_queryset_filter') is None:
             return data.cache(on_cache_set=_DataMartFilterMixin.on_cache_set,
                               timeout=DataMartModel.CHILDREN_CACHE_TIMEOUT)
         else:

@@ -8,6 +8,7 @@ from django.db.models.deletion import Collector, ProtectedError
 from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import ValidationError
 
+from edw import settings as edw_settings
 from edw.rest.permissions import get_data_mart_permissions
 
 
@@ -479,3 +480,84 @@ class CustomSerializerViewSetMixin(object):
             return self.custom_serializer_classes[self.action]
         except (KeyError, AttributeError):
             return super(CustomSerializerViewSetMixin, self).get_serializer_class()
+
+
+class EdwConfigurableViewSetMixin(object):
+    """
+    Project-level ``EDW_REST`` policy hooks for read-only mode, authentication,
+    default permissions, response ``Cache-Control`` and base queryset scoping.
+    """
+    rest_queryset_filter_setting = None
+    _edw_default_permission_classes = None
+
+    @property
+    def _is_edw_read_only(self):
+        return bool(edw_settings.get_rest_setting('read_only', False))
+
+    def _allowed_methods(self):
+        methods = super(EdwConfigurableViewSetMixin, self)._allowed_methods()
+        if self._is_edw_read_only:
+            return [m for m in methods if m in ('GET', 'HEAD', 'OPTIONS')]
+        return methods
+
+    def dispatch(self, request, *args, **kwargs):
+        if self._is_edw_read_only and request.method.upper() not in ('GET', 'HEAD', 'OPTIONS'):
+            self.args = args
+            self.kwargs = kwargs
+            request = self.initialize_request(request, *args, **kwargs)
+            self.request = request
+            self.headers = self.default_response_headers
+            try:
+                self.perform_authentication(request)
+                for permission in self.get_permissions():
+                    if not permission.has_permission(request, self):
+                        self.permission_denied(
+                            request,
+                            message=getattr(permission, 'message', None),
+                            code=getattr(permission, 'code', None),
+                        )
+                response = self.http_method_not_allowed(request, *args, **kwargs)
+            except Exception as exc:
+                response = self.handle_exception(exc)
+            self.response = self.finalize_response(request, response, *args, **kwargs)
+            return self.response
+        return super(EdwConfigurableViewSetMixin, self).dispatch(request, *args, **kwargs)
+
+    def get_authenticators(self):
+        configured = edw_settings.resolve_rest_classes('authentication_classes')
+        if configured is not None:
+            return [auth() for auth in configured]
+        return super(EdwConfigurableViewSetMixin, self).get_authenticators()
+
+    def get_renderers(self):
+        configured = edw_settings.resolve_rest_classes('renderer_classes')
+        if configured is not None:
+            return [renderer() for renderer in configured]
+        return super(EdwConfigurableViewSetMixin, self).get_renderers()
+
+    def get_permissions(self):
+        configured = edw_settings.resolve_rest_classes('default_permission_classes')
+        if configured is not None and (
+            self._edw_default_permission_classes is None
+            or tuple(self.permission_classes) == tuple(self._edw_default_permission_classes)
+        ):
+            return [perm() for perm in configured]
+        return super(EdwConfigurableViewSetMixin, self).get_permissions()
+
+    def get_queryset(self):
+        queryset = super(EdwConfigurableViewSetMixin, self).get_queryset()
+        if self.rest_queryset_filter_setting:
+            queryset = edw_settings.filter_rest_queryset(
+                self.rest_queryset_filter_setting,
+                queryset,
+                request=getattr(self, 'request', None),
+                view=self,
+            )
+        return queryset
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super(EdwConfigurableViewSetMixin, self).finalize_response(request, response, *args, **kwargs)
+        cache_control = edw_settings.get_rest_setting('cache_control')
+        if cache_control and 'Cache-Control' not in response:
+            response['Cache-Control'] = cache_control
+        return response

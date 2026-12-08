@@ -25,11 +25,13 @@ from edw.rest.serializers.term import (
 )
 from edw.rest.filters.term import TermFilter
 from edw.rest.filters.backends import EDWFilterBackend
+from edw import settings as edw_settings
 from edw.models.data_mart import DataMartModel
 from edw.models.term import TermModel
 from edw.rest.viewsets import (
     BulkDestroyPolicyMixin,
     CustomSerializerViewSetMixin,
+    EdwConfigurableViewSetMixin,
     SingleWriteAliasGuardMixin,
     enforce_url_scope,
     remove_empty_params_from_request,
@@ -49,14 +51,16 @@ except ImportError:
         return action(detail=False, **kwargs)
 
 
-class TermViewSet(BulkDestroyPolicyMixin, SingleWriteAliasGuardMixin,
-                 CustomSerializerViewSetMixin, BulkModelViewSet):
+class TermViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
+                  SingleWriteAliasGuardMixin, CustomSerializerViewSetMixin, BulkModelViewSet):
     """
     A simple ViewSet for listing or retrieving terms.
     Additional actions:
         `tree` - retrieve tree action. `GET /edw/api/terms/tree/`
     """
     queryset = TermModel.objects.all()
+    rest_queryset_filter_setting = 'term_queryset_filter'
+    _edw_default_permission_classes = (IsSuperuserOrReadOnly,)
     serializer_class = TermSerializer
     custom_serializer_classes = {
         'list': TermSummarySerializer,
@@ -205,9 +209,11 @@ class TermViewSet(BulkDestroyPolicyMixin, SingleWriteAliasGuardMixin,
         :return:
         '''
         context = {
-            "request": request
+            "request": request,
+            "view": self,
         }
 
+        base_qs = self.get_queryset()
         data_mart_pk = request.GET.get('data_mart_pk', data_mart_pk)
         if data_mart_pk is not None:
             context["data_mart_pk"] = data_mart_pk
@@ -223,17 +229,19 @@ class TermViewSet(BulkDestroyPolicyMixin, SingleWriteAliasGuardMixin,
             except ValueError:
                 # it was a string, not an int.
                 if value.lower() in ('none', 'null'):
-                    queryset = TermModel.objects.toplevel()
+                    queryset = base_qs.toplevel()
                 else:
-                    parent = get_object_or_404(TermModel.objects.all(), slug=value)
+                    parent = get_object_or_404(base_qs, slug=value)
                     context['root_pk'] = parent.id
-                    queryset = parent.get_children()
+                    queryset = edw_settings.filter_rest_queryset(
+                        'term_queryset_filter', parent.get_children(), request=request, view=self)
             else:
-                parent = get_object_or_404(TermModel.objects.all(), pk=value)
+                parent = get_object_or_404(base_qs, pk=value)
                 context['root_pk'] = value
-                queryset = parent.get_children()
+                queryset = edw_settings.filter_rest_queryset(
+                    'term_queryset_filter', parent.get_children(), request=request, view=self)
         else:
-            queryset = TermModel.objects.toplevel()
+            queryset = base_qs.toplevel()
 
         serializer = TermTreeSerializer(queryset, many=True, context=context)
         return Response(serializer.data)

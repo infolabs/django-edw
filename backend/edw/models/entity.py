@@ -2,10 +2,10 @@
 from __future__ import unicode_literals, division
 
 import re
-import math
+import hashlib
 
 from functools import reduce
-from operator import __or__ as OR
+from operator import __or__ as OR, __and__ as AND
 
 from typing import (
     Union,
@@ -62,9 +62,7 @@ from .mixins.query import (
     CustomGroupByQuerySetMixin,
     CustomCountQuerySetMixin,
     JoinQuerySetMixin,
-    inner_join_to,
 )
-from .utils import get_db_vendor
 from .related import (
     AdditionalEntityCharacteristicOrMarkModel,
     EntityRelationModel,
@@ -201,7 +199,7 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
             join_alias = "{}_IJ{}".format(s, idx)
 
             # Black magic, transform queryset
-            regex = re.compile("(.+?\s+FROM\s+){}(\s+)".format(
+            regex = re.compile(r"(.+?\s+FROM\s+){}(\s+)".format(
                 safe_table), re.IGNORECASE)
 
             raw_sql = regex.sub(r'\1{} AS {}\2'.format( safe_table, table_alias
@@ -294,243 +292,90 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
             # "обрезаем" дерево в случаи необходимости
             tree = tree.soft_trim(trim_ids)
         result = self
-        # формируем фильтры
-        filters = tree.root.term.make_filters(term_info=tree.root, field_name=field_name)
-        filters_cnt = len(filters)
-        if filters_cnt:
+        # формируем логическое выражение фильтра
+        expression = tree.root.term.make_expression(term_info=tree.root, field_name=field_name)
+        if expression is not None:
             # save semantic filters flag for future use
             setattr(tree, '_has_semantic_filters', True)
-            """
-            # Pythonic, but working to slow, try refactor queryset
-            filters = tree.root.term.make_filters(term_info=tree.root, field_name='terms')
-            result = self.filter(filters[0])
-            for x in filters[1:]:
-                result = result.filter(x)
-            result = result.distinct()
-            """
-            inner_model = self.model.terms.through
-            # Автоматическая through-модель называет FK по model_name модели,
-            # объявившей M2M. В материализованных приложениях это не всегда
-            # 'entity', поэтому имя FK определяется по модели, а не литералом.
-            entity_fk_name = next(
-                field.name for field in inner_model._meta.fields
-                if field.is_relation and isinstance(field.related_model, type)
-                and issubclass(self.model, field.related_model)
-            )
-            base_qs = inner_model.objects.values(entity_fk_name)
-            for x in filters:
-                subquery = base_qs.filter(**{entity_fk_name: OuterRef('pk')}).filter(x)
-                result = result.filter(Exists(Subquery(subquery[:1])))
-
-            # Old code, for history
-            #
-            # base_model = next(get_polymorphic_ancestors_models(self.model))
-            # pk_alias = self.model._meta.pk.get_attname_column()[1]
-            #
-            # # формируем пачки из фильтров, это позволяет СУБД формировать более оптимальный план запроса
-            # j = i = filters_cnt / ceil(filters_cnt / self.SEMANTIC_FILTERS_CHUNK_LIMIT)
-            # chunked_filters = []
-            # start = 0
-            # while j < filters_cnt:
-            #     stop = round(j)
-            #     chunked_filters.append(filters[start:stop])
-            #     j += i
-            #     start = stop
-            # chunked_filters.append(filters[start:])
-            #
-            # # формируем запрос
-            # for filters_chunk in chunked_filters:
-            #     base_qs = base_model.objects.all().filter(filters_chunk[0])
-            #     for x in filters_chunk[1:]:
-            #         base_qs = base_qs.filter(x)
-            #
-            #     base_qs = base_qs.distinct().values_list('id', flat=True)
-            #
-            #     try:
-            #         base_raw_sql, sql_params = base_qs.query.get_compiler(self.db).as_sql()
-            #     except EmptyResultSet:
-            #         result = []
-            #     else:
-            #         idx = getattr(result.query, self._JOIN_INDEX_KEY, 1)
-            #
-            #         inner_model = getattr(base_qs.model, field_name).through
-            #         outer_table = base_qs.query.get_initial_alias()
-            #         inner_table = inner_model.objects.all().query.get_initial_alias()
-            #
-            #         entity_alias = "{}_id".format(base_model._meta.object_name.lower())
-            #
-            #         # Make safe names
-            #         db_ops = connections[self.db].ops
-            #         qn = db_ops.quote_name
-            #         safe_inner_table, safe_outer_table, safe_entity_alias = [
-            #             qn(x) for x in (inner_table, outer_table, entity_alias)
-            #         ]
-            #
-            #         # Aliases for inner subquery and nested first table
-            #         sk_alias = qn("sk{}".format(idx))
-            #         s = inner_model._meta.object_name.upper()
-            #         inner_table_alias = "{}{}".format(s, idx)
-            #         join_alias = "{}_IJ{}".format(s, idx)
-            #
-            #         # Black magic, transform queryset
-            #         regex = re.compile("{}.+?(\s+FROM\s+){}(.+?)INNER\s+JOIN\s+{}\s+ON.+?\)\s*".format(
-            #             safe_outer_table, safe_outer_table, safe_inner_table), re.IGNORECASE)
-            #         raw_sql = regex.sub(r'{}.{} AS {}\1{} AS {}\2'.format(
-            #             inner_table_alias, safe_entity_alias, sk_alias, safe_inner_table, inner_table_alias
-            #         ), base_raw_sql, 1).replace(
-            #             '{}.{}'.format(safe_outer_table, qn("id")), '{}.{}'.format(inner_table_alias, safe_entity_alias)
-            #         ).replace('{}.'.format(safe_inner_table), '{}.'.format(inner_table_alias))
-            #
-            #         # Make inner queryset
-            #         inner_qs = inner_model.objects.raw(raw_sql, sql_params)
-            #
-            #         # cursor = connection.cursor()
-            #         # cursor.execute("{} LIMIT {}".format(raw_sql, self.SEMANTIC_FILTER_FAST_SUBQUERY_RESULTS_LIMIT),
-            #         #                sql_params)
-            #         # ids = [item[0] for item in cursor.fetchall()]
-            #         # ids_cnt = len(ids)
-            #         # if ids_cnt < self.SEMANTIC_FILTER_FAST_SUBQUERY_RESULTS_LIMIT:
-            #         #     result = result.filter(id__in=ids) if ids_cnt else self.filter(id=None)
-            #         # else:
-            #         #     result = result.inner_join(inner_qs, pk_alias, sk_alias, join_alias)
-            #
-            #         # Make queryset
-            #         result = result.inner_join(inner_qs, pk_alias, sk_alias, join_alias)
-            #
-            #         setattr(result.query, self._JOIN_INDEX_KEY, idx + 1)
-
+            result = result._apply_semantic_expression(expression)
         result.semantic_filter_meta = tree
+        return result
+
+    def _terms_through(self):
+        """
+        RUS: Модель связи «объект–термин» и имена её FK (материализованное приложение
+        называет FK по модели, объявившей M2M, поэтому имена не литералы).
+        """
+        terms_field = self.model._meta.get_field('terms')
+        return terms_field.remote_field.through, terms_field.m2m_field_name(), terms_field.m2m_reverse_field_name()
+
+    def _apply_semantic_expression(self, expression):
+        """
+        RUS: Применяет логическое выражение семантического фильтра (`SemanticNode`).
+
+        Пока размер КНФ не превышает `EDW_SEMANTIC_FILTER['cnf_limit']`, фильтр — цепочка
+        подзапросов EXISTS (по одному на конъюнкт): PostgreSQL сводит их в semi join, это
+        лучший план для типичных витрин. Если ИЛИ над И раскрывается в КНФ экспоненциально,
+        выражение компилируется как есть: число EXISTS линейно по числу выбранных терминов.
+        """
+        through, entity_fk, _ = self._terms_through()
+        base_qs = through.objects.values(entity_fk)
+
+        def exists(q):
+            return Exists(base_qs.filter(**{entity_fk: OuterRef('pk')}).filter(q))
+
+        result = self
+        if expression.cnf_size <= edw_settings.get_semantic_filter_setting('cnf_limit'):
+            for q in expression.to_cnf():
+                result = result.filter(exists(q))
+            return result
+
+        def compile_node(node):
+            if node.kind == 'q':
+                return models.Q(exists(node.q))
+            parts = [compile_node(child) for child in node.children]
+            return reduce(AND if node.kind == 'and' else OR, parts)
+
+        children = expression.children if expression.kind == 'and' else [expression]
+        for child in children:
+            # конъюнкты верхнего уровня — отдельные условия: простые EXISTS остаются semi join
+            result = result.filter(compile_node(child))
         return result
 
     def force_index(self, index_name=None):
         """
-        Принудительно использует указанный индекс в SQL-запросе для MySQL.
-        
-        Модифицирует SQL-запрос, добавляя USE INDEX для оптимизации производительности запроса.
-        Работает только для MySQL, для других СУБД возвращает неизмененный QuerySet.
-        
-        Args:
-            index_name: Имя индекса для использования. По умолчанию 'PRIMARY'.
-            
-        Returns:
-            QuerySet: QuerySet с принудительным использованием индекса (для MySQL) 
-                     или исходный QuerySet (для других СУБД).
+        RUS: Оставлено для совместимости. Подсказка индекса (`USE INDEX`) была нужна только
+        MySQL; EDW поддерживает только PostgreSQL, поэтому метод возвращает QuerySet без изменений.
         """
-        vendor = get_db_vendor()
-        if vendor == 'mysql':
-            try:
-                base_raw_sql, sql_params = self.query.get_compiler(self.db).as_sql()
-            except EmptyResultSet:
-                result = self
-            else:
-                # Для MySQL: USE INDEX
-                # FORCE INDEX is going to be deprecated after MySQL 8
-                if index_name is None:
-                    index_name = 'PRIMARY'
+        return self
 
-                # Make safe names
-                db_ops = connections[self.db].ops
-                qn = db_ops.quote_name
-
-                safe_table = qn(self.model._meta.db_table)
-
-                # Black magic, transform queryset
-                regex = re.compile("({}.+?\s+FROM\s+{})(.*?)".format(safe_table, safe_table), re.IGNORECASE)
-
-                raw_sql = regex.sub(r'\1 USE INDEX ({})\2'.format(
-                            index_name,
-                        ), base_raw_sql, 1)
-
-                # Make queryset
-                result = self.model.objects.raw(raw_sql, sql_params)
-            return result
-
-        # elif vendor == 'postgresql':
-        #     # Для PostgreSQL: pg_hint_plan через комментарий - /*+ IndexScan(myapp_mymodel my_custom_index) */
-        #     return self......
-
-        return self  # Для других СУБД игнорируем
-
-    def get_related_terms_ids(self, tree=None, min_limit=10000, limit_log_base=10):
+    def get_related_terms_ids(self, tree=None, **legacy_kwargs):
         """
-        Возвращает список ID связанных терминов для объектов в QuerySet.
-        
-        Выполняет SQL-запрос к реляционным данным, оптимизированный для
-        больших наборов данных с использованием INNER JOIN.
-        
+        Возвращает список ID терминов, связанных с объектами выборки (фасеты).
+
+        PostgreSQL, один запрос `SELECT DISTINCT term_id FROM <связи> WHERE entity_id IN (<выборка>)`;
+        при наличии границы (дерево с семантическими фильтрами) — только термины границы
+        `tree.expand()`. На 1 млн объектов DISTINCT по связям быстрее, чем EXISTS на каждый
+        термин границы, и на порядок быстрее прежнего обхода пачками под MySQL.
+
         Args:
-            tree: Дерево терминов для определения границ выборки.
-            min_limit: Минимальное количество объектов для применения ограничения запроса.
-            limit_log_base: База логарифма для расчета размера страницы при ограничении.
-            
+            tree: Дерево терминов (`semantic_filter_meta`) для определения границы.
+            legacy_kwargs: `min_limit`, `limit_log_base` прежней версии (игнорируются).
+
         Returns:
             list: Список ID связанных терминов.
         """
-        # try find related terms boundary ids
         has_semantic_filters = getattr(tree, '_has_semantic_filters', False) if tree else False
-        terms_boundary_ids = set(tree.expand().keys()) if has_semantic_filters else set()
+        boundary = set(tree.expand().keys()) if has_semantic_filters else None
+        if boundary is not None and not boundary:
+            return []
 
-        # `_count` - sets early in `edw.rest.serializers.entity.EntitySummaryMetadataSerializer.get_potential_terms_ids`
-        count = getattr(self, '_count', None)
-        if count is not None and count > min_limit:
-            limit = round(count / math.log(count, limit_log_base))
-            i = count // limit
-        else:
-            limit = 0
-            i = 1
-
-        outer_model = self.model.terms.through
-        inner_model_name = self.model._meta.object_name
-
-        idx = getattr(self.query, self._JOIN_INDEX_KEY, 1)
-
-        last_id = None
-        result = set()
-        offset = 0
-
-        with transaction.atomic():
-            for j in range(1, i + 1):
-                entities_ids, terms_ids = set(), set()
-
-                inner_qs = self.order_by('id').values_list('pk', flat=True)
-
-                if last_id is not None:
-                    inner_qs = inner_qs.filter(id__gt=last_id)
-
-                if limit and i != j:
-                    inner_qs = inner_qs[offset:offset + limit]
-
-                # use index for maximum performance
-                inner_qs = inner_qs.force_index()
-
-                join_alias = "{}_IJ{}".format(inner_model_name.upper(), idx)
-                entity_alias = "{}_id".format(inner_model_name.lower())
-
-                outer_qs = outer_model.objects.values_list('term_id').annotate(last_id=Max("entity_id"))
-
-                # Make "slow" queryset
-                result_qs = inner_join_to(outer_qs, inner_qs, entity_alias, 'id', join_alias)
-
-                if terms_boundary_ids:
-                    # Make "little fast" queryset
-                    result_qs = result_qs.filter(term__in=terms_boundary_ids)
-                elif result:
-                    result_qs = result_qs.exclude(term__in=result)
-
-                # split result
-                [(terms_ids.add(x), entities_ids.add(y)) for x, y in result_qs]
-
-                if entities_ids:
-                    last_id = max(entities_ids)
-                    offset = 0
-                else:
-                    offset += limit
-                    continue
-
-                terms_boundary_ids -= terms_ids
-                result.update(terms_ids)
-
-        return list(result)
+        through, entity_fk, term_fk = self._terms_through()
+        links = through.objects.filter(**{'{}__in'.format(entity_fk): self.order_by().values('pk')})
+        if boundary is not None:
+            links = links.filter(**{'{}__in'.format(term_fk): boundary})
+        term_attname = through._meta.get_field(term_fk).attname
+        return list(links.order_by().values_list(term_attname, flat=True).distinct())
 
     def _get_terms_ids_cache_key(self, tree):
         """
@@ -543,8 +388,26 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
             
         Returns:
             str: Ключ кэша для хранения ID терминов.
+
+        Цепочка `_cache_key` обрывается на любом `.filter()`/`.instance_of()` (Django `_clone()`
+        не переносит пользовательские атрибуты), поэтому в ключ добавляется отпечаток самого
+        SQL-запроса: разные выборки (активность, модель, политика доступа, поиск) не делят кэш.
         """
-        return self.model.TERMS_IDS_CACHE_KEY_PATTERN.format(tree_hash=tree.get_hash())
+        return '{}:q{}'.format(
+            self.model.TERMS_IDS_CACHE_KEY_PATTERN.format(tree_hash=tree.get_hash()),
+            self._get_query_fingerprint()
+        )
+
+    def _get_query_fingerprint(self):
+        """
+        RUS: Отпечаток SQL-запроса выборки без учёта сортировки (сортировка не меняет множество объектов).
+        """
+        try:
+            sql, params = self.order_by().query.sql_with_params()
+        except EmptyResultSet:
+            return 'empty'
+        raw = '{}|{}|{!r}'.format(self.db, sql, params)
+        return hashlib.sha1(raw.encode('utf-8')).hexdigest()
 
     @add_cache_key(_get_terms_ids_cache_key)
     def get_terms_ids(self, tree):
@@ -621,25 +484,21 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
 
     def _alias_is_true_or_reducer(self, aliases):
         """
-        Создает и применяет фильтр на основе OR-объединения нескольких полей-псевдонимов.
-        
-        Метод используется внутренними методами фильтрации для создания эффективных запросов
-        с использованием псевдонимов и объединения их через OR.
-        
+        Применяет OR нескольких условий EXISTS (имя сохранено для совместимости).
+
+        Прежняя версия добавляла псевдонимы через `alias()` и удаляла их из
+        `query.annotations`, опираясь на внутренности Django; условные выражения
+        передаются в `filter()` напрямую, начиная с Django 3.0.
+
         Args:
-            aliases: Словарь псевдонимов для аннотирования.
-            
+            aliases: Словарь {имя: Exists(...)}; имена не используются.
+
         Returns:
-            QuerySet: Отфильтрованный QuerySet с примененным OR-редуктором.
+            QuerySet: Отфильтрованный QuerySet.
         """
-        q_lst = []
-        aliases_keys = aliases.keys()
-        for key in aliases_keys:
-            q_lst.append(models.Q(**{key: True}))
-        qs = self.alias(**aliases).filter(reduce(OR, q_lst))
-        for key in aliases_keys:
-            del qs.query.annotations[key]
-        return qs
+        if not aliases:
+            return self
+        return self.filter(reduce(OR, [models.Q(condition) for condition in aliases.values()]))
 
     @add_cache_key(_get_subj_cache_key)
     def subj(self, subj_ids):
@@ -854,6 +713,8 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
             QuerySet: Набор объектов AdditionalEntityCharacteristicOrMarkModel, представляющих
                      дополнительные характеристики сущности.
         """
+        if not edw_settings.use_additional_characteristics_or_marks():
+            return AdditionalEntityCharacteristicOrMarkModel.objects.none()
         tree_opts = TermModel._mptt_meta
         return AdditionalEntityCharacteristicOrMarkModel.objects.filter(
             entity_id__in=self.ids, term__attributes=TermModel.attributes.is_characteristic).order_by(
@@ -872,6 +733,8 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
             QuerySet: Набор объектов AdditionalEntityCharacteristicOrMarkModel, представляющих
                      дополнительные метки сущности.
         """
+        if not edw_settings.use_additional_characteristics_or_marks():
+            return AdditionalEntityCharacteristicOrMarkModel.objects.none()
         tree_opts = TermModel._mptt_meta
         return AdditionalEntityCharacteristicOrMarkModel.objects.filter(
             entity_id__in=self.ids, term__attributes=TermModel.attributes.is_mark).order_by(
@@ -1407,8 +1270,16 @@ class EntityCharacteristicOrMarkGetter(object):
                                                                   getattr(attr, self.tree_opts.left_attr)))
                     cnt += 1
                 if term.attributes & self.attribute_mode:
-                    term = EntityCharacteristicOrMarkGetter._get_no_attribute_ancestor(term, self.attribute_mode,
-                                                                                  self.attributes_ancestors_local_cache)
+                    candidate = EntityCharacteristicOrMarkGetter._get_no_attribute_ancestor(
+                        term, self.attribute_mode, self.attributes_ancestors_local_cache
+                    )
+                    if (
+                        candidate is not None
+                        and getattr(candidate, self.tree_opts.tree_id_attr) == getattr(attr0, self.tree_opts.tree_id_attr)
+                        and getattr(candidate, self.tree_opts.left_attr) > getattr(attr0, self.tree_opts.left_attr)
+                        and getattr(candidate, self.tree_opts.right_attr) < getattr(attr0, self.tree_opts.right_attr)
+                    ):
+                        term = candidate
                 if term is not None:
                     index = seen_attrs.get(attr0.id)
                     if index is None:
@@ -1429,7 +1300,15 @@ class EntityCharacteristicOrMarkGetter(object):
         attrs1 = []
         prev_id = None
         cnt = 0
-        for additional_attribute in self.additional_characteristics_or_marks.select_related('term'):
+        source = self.additional_characteristics_or_marks
+        if source is None or not edw_settings.use_additional_characteristics_or_marks():
+            additional_qs = ()
+        elif isinstance(source, models.QuerySet):
+            additional_qs = source.select_related('term')
+        else:
+            # список, заранее загруженный `prefetch_entities_attributes`
+            additional_qs = source
+        for additional_attribute in additional_qs:
             if limit and cnt > limit:
                 break
             attribute = additional_attribute.term
@@ -1905,6 +1784,8 @@ class BaseEntity(PolymorphicModel, metaclass=PolymorphicEntityMetaclass):
             QuerySet: Набор объектов AdditionalEntityCharacteristicOrMarkModel, представляющих
                      дополнительные характеристики сущности.
         """
+        if not edw_settings.use_additional_characteristics_or_marks():
+            return AdditionalEntityCharacteristicOrMarkModel.objects.none()
         tree_opts = TermModel._mptt_meta
         return AdditionalEntityCharacteristicOrMarkModel.objects.filter(
             entity=self, term__attributes=TermModel.attributes.is_characteristic).order_by(
@@ -1916,10 +1797,31 @@ class BaseEntity(PolymorphicModel, metaclass=PolymorphicEntityMetaclass):
         ENG: Return additional marks of current entity.
         RUS: Возвращает дополнительные метки текущей сущности.
         """
+        if not edw_settings.use_additional_characteristics_or_marks():
+            return AdditionalEntityCharacteristicOrMarkModel.objects.none()
         tree_opts = TermModel._mptt_meta
         return AdditionalEntityCharacteristicOrMarkModel.objects.filter(
             entity=self, term__attributes=TermModel.attributes.is_mark).order_by(
             'term__{}'.format(tree_opts.tree_id_attr), 'term__{}'.format(tree_opts.left_attr))
+
+    @classmethod
+    def prefetch_summary_extra(cls, entities, context=None):
+        """
+        RUS: Пакетный хук списка: вызывается один раз для всех объектов этой модели
+        на странице перед сериализацией. Переопределите, чтобы загрузить данные для
+        `get_summary_extra` одним запросом (результат удобно хранить в `__dict__` объекта).
+        """
+        return None
+
+    def _get_additional_attributes_source(self, kind):
+        """
+        RUS: Источник дополнительных характеристик/меток: список, заранее загруженный
+        `prefetch_entities_attributes` для страницы, либо ленивый QuerySet по одной сущности.
+        """
+        prefetched_attr = '_prefetched_additional_{}'.format(kind)
+        if prefetched_attr in self.__dict__:
+            return self.__dict__[prefetched_attr]
+        return getattr(self, 'additional_{}'.format(kind))
 
     @cached_property
     def _active_terms_for_characteristics(self):
@@ -1955,7 +1857,7 @@ class BaseEntity(PolymorphicModel, metaclass=PolymorphicEntityMetaclass):
         tree_opts = TermModel._mptt_meta
         return EntityCharacteristicOrMarkGetter(
             self._active_terms_for_characteristics,
-            self.additional_characteristics,
+            self._get_additional_attributes_source('characteristics'),
             TermModel.attributes.is_characteristic,
             tree_opts,
             attributes_ancestors_local_cache=getattr(self, 'attributes_ancestors_local_cache', None)
@@ -1986,7 +1888,7 @@ class BaseEntity(PolymorphicModel, metaclass=PolymorphicEntityMetaclass):
         tree_opts = TermModel._mptt_meta
         return EntityCharacteristicOrMarkGetter(
             self._active_terms_for_marks,
-            self.additional_marks,
+            self._get_additional_attributes_source('marks'),
             TermModel.attributes.is_mark,
             tree_opts,
             attributes_ancestors_local_cache=getattr(self, 'attributes_ancestors_local_cache', None)
@@ -2513,6 +2415,89 @@ class BaseEntity(PolymorphicModel, metaclass=PolymorphicEntityMetaclass):
 
 
 EntityModel = deferred.MaterializedModel(BaseEntity)
+
+
+def prefetch_entities_attributes(entities):
+    """
+    RUS: Пакетно загружает термины характеристик и меток (а при включённой настройке — и
+    дополнительные характеристики/метки) для набора сущностей, например страницы списка.
+
+    Вместо 2–4 запросов на каждую сущность выполняется 1–3 запроса на весь набор. Результат
+    кладётся в те же атрибуты, которые иначе вычисляют `cached_property` сущности
+    (`_active_terms_for_characteristics`, `_active_terms_for_marks`), поэтому
+    `EntityCharacteristicOrMarkGetter` и сериализаторы работают без изменений.
+    Порядок терминов совпадает с поштучной загрузкой: по дереву (`tree_id`, `lft`).
+    """
+    pending = [
+        entity for entity in entities
+        if isinstance(entity, BaseEntity) and entity.pk is not None
+        and '_active_terms_for_characteristics' not in entity.__dict__
+    ]
+    if not pending:
+        return
+
+    ids = {entity.pk for entity in pending}
+    tree_opts = TermModel._mptt_meta
+    characteristics_ids = set(TermModel.get_all_active_characteristics_descendants_ids())
+    marks_ids = set(TermModel.get_all_active_marks_descendants_ids())
+    characteristics = {pk: [] for pk in ids}
+    marks = {pk: [] for pk in ids}
+
+    wanted_ids = characteristics_ids | marks_ids
+    if wanted_ids:
+        terms_field = EntityModel._meta.get_field('terms')
+        through = terms_field.remote_field.through
+        entity_fk, term_fk = terms_field.m2m_field_name(), terms_field.m2m_reverse_field_name()
+        entity_attname = through._meta.get_field(entity_fk).attname
+        rows = through.objects.filter(**{
+            '{}__in'.format(entity_fk): ids,
+            '{}__in'.format(term_fk): wanted_ids,
+        }).select_related(term_fk).order_by(
+            '{}__{}'.format(term_fk, tree_opts.tree_id_attr),
+            '{}__{}'.format(term_fk, tree_opts.left_attr),
+        )
+        for row in rows:
+            term = getattr(row, term_fk)
+            entity_id = getattr(row, entity_attname)
+            if term.pk in characteristics_ids:
+                characteristics[entity_id].append(term)
+            if term.pk in marks_ids:
+                marks[entity_id].append(term)
+
+    additional = None
+    if edw_settings.use_additional_characteristics_or_marks():
+        additional = {}
+        for kind, attribute_mode in (('characteristics', TermModel.attributes.is_characteristic),
+                                     ('marks', TermModel.attributes.is_mark)):
+            by_entity = additional[kind] = {pk: [] for pk in ids}
+            queryset = AdditionalEntityCharacteristicOrMarkModel.objects.filter(
+                entity_id__in=ids, term__attributes=attribute_mode
+            ).select_related('term').order_by(
+                'term__{}'.format(tree_opts.tree_id_attr), 'term__{}'.format(tree_opts.left_attr), 'pk'
+            )
+            for row in queryset:
+                by_entity[row.entity_id].append(row)
+
+    for entity in pending:
+        entity.__dict__['_active_terms_for_characteristics'] = characteristics[entity.pk]
+        entity.__dict__['_active_terms_for_marks'] = marks[entity.pk]
+        if additional is not None:
+            entity.__dict__['_prefetched_additional_characteristics'] = additional['characteristics'][entity.pk]
+            entity.__dict__['_prefetched_additional_marks'] = additional['marks'][entity.pk]
+
+
+def prefetch_entities_summary(entities, context=None):
+    """
+    RUS: Вызывает пакетный хук `prefetch_summary_extra(entities, context)` каждой модели страницы
+    один раз для всех её объектов: проект может загрузить данные для `get_summary_extra`
+    одним запросом вместо запроса на каждый объект.
+    """
+    by_class = {}
+    for entity in entities:
+        if isinstance(entity, BaseEntity):
+            by_class.setdefault(type(entity), []).append(entity)
+    for model_class, items in by_class.items():
+        model_class.prefetch_summary_extra(items, context)
 
 
 class ApiReferenceMixin(object):

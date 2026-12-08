@@ -376,6 +376,16 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
         else:
             return OrRuleFilterMixin.make_filters(self, *args, **kwargs)
 
+    def make_expression(self, *args, **kwargs):
+        """
+        RUS: Логическое выражение семантического фильтра (без раскрытия в КНФ):
+        правило «И» — конъюнкция, «ИЛИ»/«ИСКЛЮЧАЮЩЕЕ ИЛИ» — дизъюнкция.
+        """
+        if self.semantic_rule == self.AND_RULE:
+            return AndRuleFilterMixin.make_expression(self, *args, **kwargs)
+        else:
+            return OrRuleFilterMixin.make_expression(self, *args, **kwargs)
+
     @cached_property
     def ancestors_list(self):
         """
@@ -544,7 +554,34 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
                 for pk in uniq(invalid_ids):
                     del tree[pk]
 
+        BaseTerm._preload_active_descendants_ids(tree)
         return tree
+
+    # Атрибут термина с ID его активных потомков (включая сам термин), заполняется при сборке дерева.
+    ACTIVE_DESCENDANTS_IDS_ATTR = '_active_descendants_ids'
+
+    @staticmethod
+    def _preload_active_descendants_ids(tree):
+        """
+        RUS: Одним запросом загружает активных потомков всех нелистовых терминов, выбранных
+        в дереве как листья, и кладёт их ID в атрибут термина. `make_leaf_filters` строит
+        по ним `term_id IN (...)` (на 1 млн объектов это в разы быстрее условия по диапазону
+        MPTT через JOIN с таблицей терминов) без отдельного запроса на каждый термин.
+        Дерево из `cached_decompress` кэшируется вместе с этими ID и сбрасывается сигналами
+        изменения терминов (`clear_decompress_buffer`).
+        """
+        terms = [x.term for x in tree.values() if x.is_leaf and x.term.pk is not None and x.term.active
+                 and not x.term.is_leaf_node()]
+        if not terms:
+            return
+        opts = TermModel._mptt_meta
+        rows = list(get_queryset_descendants(terms, include_self=True).active().order_by().values_list(
+            'id', opts.tree_id_attr, opts.left_attr))
+        for term in terms:
+            tree_id = getattr(term, opts.tree_id_attr)
+            lft, rght = getattr(term, opts.left_attr), getattr(term, opts.right_attr)
+            setattr(term, BaseTerm.ACTIVE_DESCENDANTS_IDS_ATTR, sorted(
+                pk for pk, row_tree_id, row_lft in rows if row_tree_id == tree_id and lft <= row_lft <= rght))
 
     @staticmethod
     def get_decompress_buffer():

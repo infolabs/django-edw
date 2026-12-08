@@ -29,7 +29,7 @@ from rest_framework.reverse import reverse
 from edw import settings as edw_settings
 from edw.utils.common import unicode_to_repr
 from edw.models.data_mart import DataMartModel
-from edw.models.entity import EntityModel
+from edw.models.entity import EntityModel, prefetch_entities_attributes, prefetch_entities_summary
 from edw.models.related import AdditionalEntityCharacteristicOrMarkModel
 from edw.models.rest import (
     DynamicFieldsSerializerMixin,
@@ -41,6 +41,7 @@ from edw.models.rest import (
 )
 from edw.rest.serializers.bulk import ScopedBulkAdmissionMixin
 from edw.models.term import TermModel
+from edw.rest.filters.common import parse_null_boolean
 from edw.rest.filters.entity import EntityFilter
 from edw.rest.serializers.data_mart import DataMartCommonSerializer, DataMartDetailSerializer
 from edw.rest.serializers.decorators import empty
@@ -166,6 +167,19 @@ class EntityBulkListSerializer(EntityDynamicMetaMixin,
 
     class Meta:
         model = None
+
+    def to_representation(self, data):
+        """
+        RUS: Для списка кратких представлений пакетно загружает характеристики и метки
+        всех объектов страницы (устраняет N+1). При группировке характеристики
+        берутся из QuerySet группы, поэтому предзагрузка не нужна.
+        """
+        child = self.child
+        if isinstance(child, EntitySummarySerializerBase) and not child.group_by:
+            data = list(data.all() if isinstance(data, models.manager.BaseManager) else data)
+            prefetch_entities_attributes(data)
+            prefetch_entities_summary(data, child.context)
+        return super(EntityBulkListSerializer, self).to_representation(data)
 
 
 #==============================================================================
@@ -347,8 +361,16 @@ class EntityCommonSerializer(CheckPermissionsSerializerMixin,
     EntityDetailSerializer.
     """
     entity_model = serializers.CharField(read_only=True)
-    entity_name = serializers.CharField(read_only=True)
+    entity_name = serializers.SerializerMethodField()
     active = serializers.BooleanField(required=False)
+
+    def get_entity_name(self, instance):
+        getter = getattr(instance, 'get_entity_name', None)
+        if callable(getter):
+            value = getter(self.context)
+        else:
+            value = instance.entity_name
+        return None if value is None else str(value)
 
     class Meta:
         model = EntityModel
@@ -580,7 +602,16 @@ class EntitySummarySerializerBase(EntityCommonSerializer, metaclass=SerializerRe
         return None
 
     def get_entity_url(self, instance):
-        return instance.get_absolute_url(request=self.context.get('request'), format=self.context.get('format'))
+        request = self.context.get('request')
+        fmt = self.context.get('format')
+        edw_getter = getattr(instance, 'get_edw_api_url', None)
+        if callable(edw_getter):
+            return edw_getter(request=request, format=fmt)
+        try:
+            return instance.get_absolute_url(request=request, format=fmt)
+        except TypeError:
+            url = instance.get_absolute_url()
+            return request.build_absolute_uri(url) if request is not None and url else url
 
     def get_extra(self, instance):
         extra = instance.get_summary_extra(self.context)
@@ -986,27 +1017,41 @@ class EntitySummaryMetadataSerializer(serializers.Serializer):
         if old_key != buf.empty:
             cache.delete(old_key)
 
+    def _facets_enabled(self):
+        """
+        RUS: Считать ли фасеты (`potential_terms_ids`, `real_terms_ids`). Отключаются настройкой
+        `EDW_REST['term_facets'] = False` или для одного запроса параметром `?facets=false`:
+        интеграциям, которым нужны только объекты, не нужно платить за поиск терминов всей
+        выборки (на 1 млн объектов без витрины — сотни миллисекунд при промахе кэша).
+        """
+        enabled = getattr(self, '_facets_enabled_cache', None)
+        if enabled is None:
+            enabled = bool(edw_settings.get_rest_setting('term_facets', True))
+            request = self.context.get('request')
+            raw = request.GET.get('facets') if enabled and request is not None else None
+            if raw not in (None, ''):
+                try:
+                    enabled = parse_null_boolean(raw) is not False
+                except serializers.ValidationError:
+                    raise serializers.ValidationError({'facets': _('Must be a boolean.')})
+            self._facets_enabled_cache = enabled
+        return enabled
+
     def get_potential_terms_ids(self, instance):
-        request = self.context['request']
+        if not self._facets_enabled():
+            return None
         tree = self.context['initial_filter_meta']
         initial_queryset = self.context['initial_queryset']
-
-        # `_entities_count` - sets early in `edw.rest.pagination.EntityPagination.paginate_queryset`
-        setattr(initial_queryset, '_count', request.GET.get('_entities_count', None))
-
         return initial_queryset.get_terms_ids(tree).cache(on_cache_set=self.on_terms_ids_cache_set,
                                                           timeout=EntityModel.TERMS_IDS_CACHE_TIMEOUT)
 
     def _get_cached_real_terms_ids(self, instance):
-        request = self.context['request']
+        if not self._facets_enabled():
+            return None
         real_terms_ids = getattr(self, '_cached_real_terms_ids', None)
         if real_terms_ids is None:
             tree = self.context['terms_filter_meta']
             filter_queryset = self.context['filter_queryset']
-
-            # `_entities_count` - sets early in `edw.rest.pagination.EntityPagination.paginate_queryset`
-            setattr(filter_queryset, '_count', request.GET.get('_entities_count', None))
-
             real_terms_ids = self._cached_real_terms_ids = filter_queryset.get_terms_ids(tree).cache(
                 on_cache_set=self.on_terms_ids_cache_set, timeout=EntityModel.TERMS_IDS_CACHE_TIMEOUT)
         return real_terms_ids

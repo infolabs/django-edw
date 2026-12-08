@@ -12,6 +12,7 @@ try:
 except ImportError:
     from .common import MethodFilter
 
+from edw import settings as edw_settings
 from edw.models.term import BaseTerm, TermModel
 from edw.models.data_mart import DataMartModel
 from edw.views.generics import get_object_or_404
@@ -27,6 +28,7 @@ class TermFilter(filters.FilterSet):
     semantic_rule = filters.ChoiceFilter(name="semantic_rule", choices=BaseTerm.SEMANTIC_RULES + (('', _('Any')), ))
     specification_mode = filters.ChoiceFilter(name="specification_mode",
                                               choices=BaseTerm.SPECIFICATION_MODES + (('', _('Any')), ))
+    attribute = MethodFilter(label=_("Attribute"))
     data_mart_pk = MethodFilter()
 
     class Meta:
@@ -55,7 +57,14 @@ class TermFilter(filters.FilterSet):
                 value = int(value)
             except ValueError:
                 key = 'slug'
-            return get_object_or_404(DataMartModel.objects.active(), **{key: value})
+            return get_object_or_404(
+                edw_settings.filter_rest_queryset(
+                    'data_mart_queryset_filter',
+                    DataMartModel.objects.active(),
+                    request=getattr(self, 'request', None),
+                ),
+                **{key: value},
+            )
         return None
 
     @cached_property
@@ -78,6 +87,17 @@ class TermFilter(filters.FilterSet):
             else:
                 key = 'parent__slug'
         return queryset.filter(**{"{}__exact".format(key): value})
+
+    def filter_attribute(self, name, queryset, value):
+        mapping = {
+            'characteristic': TermModel.attributes.is_characteristic,
+            'mark': TermModel.attributes.is_mark,
+            'relation': TermModel.attributes.is_relation,
+        }
+        flag = mapping.get(str(value).strip().lower())
+        if flag is None:
+            raise serializers.ValidationError({'attribute': _('Invalid term attribute.')})
+        return queryset.attribute_filter(flag)
 
 
 
