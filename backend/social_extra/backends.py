@@ -220,6 +220,11 @@ class EsiaOAuth2(BaseOAuth2):
     def state_token(self):
         return str(uuid.uuid4())
 
+    def get_scope(self):
+        # SOCIAL_AUTH_ESIA_SCOPE + DEFAULT_SCOPE повторяют openid, email, fullname, mobile;
+        # из этого списка собираются и подписываемая строка, и параметр scope запроса.
+        return list(dict.fromkeys(super(EsiaOAuth2, self).get_scope()))
+
     def auth_url(self):
         """Return redirect url"""
         state = self.get_or_create_state()
