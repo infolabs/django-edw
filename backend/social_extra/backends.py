@@ -129,44 +129,54 @@ def smime_sign(certificate_file, private_key_file, data, backend='m2crypto'):
         else:
             return response.content
     elif backend == 'cryptopro':
-        import pycades
-        container_pin = getattr(
-            settings,
-            'SOCIAL_AUTH_ESIA_CRYPTO_KEY_CONTAINER_PIN',
-            '',
+        return cryptopro_sign(
+            data,
+            thumbprint=getattr(settings, 'SOCIAL_AUTH_ESIA_CERT_THUMBPRINT', ''),
+            pin=getattr(settings, 'SOCIAL_AUTH_ESIA_CRYPTO_KEY_CONTAINER_PIN', ''),
         )
-        cert_thumbprint = getattr(
-            settings,
-            'SOCIAL_AUTH_ESIA_CERT_THUMBPRINT',
-            '',
-        )
-        store = pycades.Store()
-        store.Open(
-            pycades.CAPICOM_CURRENT_USER_STORE,
-            pycades.CAPICOM_MY_STORE,
-            pycades.CAPICOM_STORE_OPEN_MAXIMUM_ALLOWED,
-        )
-        if cert_thumbprint:
-            certs = store.Certificates.Find(
-                pycades.CAPICOM_CERTIFICATE_FIND_SHA1_HASH,
-                cert_thumbprint
-            )
-        else:    
-            certs = store.Certificates
-        certs_count = certs.Count
-        if certs_count < 1:
-            raise Exception('Cryptopro has no installed certificates to sign data.')
-        signer = pycades.Signer()
-        signer.Certificate = certs.Item(1)
-        signer.CheckCertificate = True
-        if container_pin:
-            signer.KeyPin = container_pin
-        signedData = pycades.SignedData()
-        signedData.Content = data
-        signature = signedData.SignCades(signer, pycades.CADESCOM_CADES_BES)
-        return signature.encode('utf-8')
     else:
         raise Exception('Unknown cryptography backend. Use openssl or m2crypto value.')
+
+
+def cryptopro_certificate(thumbprint=''):
+    """Сертификат из хранилища CurrentUser\\My КриптоПро: по SHA1-отпечатку или первый."""
+    import pycades
+
+    store = pycades.Store()
+    store.Open(
+        pycades.CAPICOM_CURRENT_USER_STORE,
+        pycades.CAPICOM_MY_STORE,
+        pycades.CAPICOM_STORE_OPEN_MAXIMUM_ALLOWED,
+    )
+    certs = store.Certificates
+    if thumbprint:
+        certs = certs.Find(pycades.CAPICOM_CERTIFICATE_FIND_SHA1_HASH, thumbprint)
+    if certs.Count < 1:
+        raise Exception('Cryptopro has no installed certificates to sign data.')
+    return certs.Item(1)
+
+
+def cryptopro_sign(data, thumbprint='', pin='', certificate=None):
+    """Откреплённая подпись CAdES-BES через КриптоПро (pycades), DER — как у остальных бэкендов.
+
+    Строку в `Content` pycades по умолчанию перекодирует в UTF-16LE (CADESCOM_STRING_TO_UCS2LE),
+    а ЕСИА проверяет подпись UTF-8 байтов, поэтому данные передаются в base64 с
+    CADESCOM_BASE64_TO_BINARY.
+    """
+    import pycades
+
+    if not isinstance(data, bytes):
+        data = str(data).encode('utf-8')
+    signer = pycades.Signer()
+    signer.Certificate = certificate or cryptopro_certificate(thumbprint)
+    signer.CheckCertificate = True
+    if pin:
+        signer.KeyPin = pin
+    signed_data = pycades.SignedData()
+    signed_data.ContentEncoding = pycades.CADESCOM_BASE64_TO_BINARY
+    signed_data.Content = base64.b64encode(data).decode('ascii')
+    signature = signed_data.SignCades(signer, pycades.CADESCOM_CADES_BES, True)
+    return base64.b64decode(signature)
 
 
 def sign_params(params, certificate_file, private_key_file, backend='m2crypto'):
@@ -178,10 +188,7 @@ def sign_params(params, certificate_file, private_key_file, backend='m2crypto'):
     if raw_client_secret == ERROR_CODES.ESIA_AUTH:
         params.update(crypto_error=True)
     else:
-        if backend == 'cryptopro':
-            client_secret =  raw_client_secret.decode().replace('\r\n', '')
-        else:
-            client_secret = base64.urlsafe_b64encode(raw_client_secret)
+        client_secret = base64.urlsafe_b64encode(raw_client_secret)
         params.update(
             client_secret=client_secret,
         )
