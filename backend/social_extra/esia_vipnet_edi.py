@@ -27,6 +27,8 @@ class EsiaVipnetEdiOAuth2(EsiaOAuth2):
     # STATE_PARAMETER остаётся True (наследуется), иначе validate_state() ничего не проверяет.
     REDIRECT_STATE = False
     CODE_VERIFIER_SESSION_KEY = 'esia_vipnet_edi_code_verifier'
+    # В перечне скоупов шлюза (Справочник, приложение A) нет устаревшего contacts, есть addresses.
+    DEFAULT_SCOPE_MAP = {'contacts': 'addresses'}
 
     def client(self):
         return VipnetEdiClient(
@@ -45,8 +47,13 @@ class EsiaVipnetEdiOAuth2(EsiaOAuth2):
         return self.setting('VIPNET_EDI_REDIRECT_URI') or super().get_redirect_uri(state)
 
     def gateway_scopes(self):
-        """Скоупы без дублей, порядок сохранён; одинаковы в getAuthUrl и auth. openid обязателен."""
-        scopes = list(dict.fromkeys(self.get_scope()))
+        """Скоупы без дублей, порядок сохранён; одинаковы в getAuthUrl и auth. openid обязателен.
+
+        Устаревшие имена скоупов переводятся в новые по `VIPNET_EDI_SCOPE_MAP` только для шлюза:
+        `SOCIAL_AUTH_ESIA_SCOPE` и пайплайн по-прежнему видят `contacts`.
+        """
+        scope_map = self.setting('VIPNET_EDI_SCOPE_MAP', self.DEFAULT_SCOPE_MAP) or {}
+        scopes = list(dict.fromkeys(scope_map.get(scope, scope) for scope in self.get_scope()))
         if 'openid' not in scopes:
             scopes.insert(0, 'openid')
         return scopes
