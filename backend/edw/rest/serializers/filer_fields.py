@@ -25,13 +25,14 @@ class BaseFilerFileField(fields.FileField):
 
     def get_owner(self, data):
         request = self.context.get('request', None)
-        if request is None:
+        user = getattr(request, 'user', None) if request is not None else None
+        if user is None:
             # Поле может сериализоваться без запроса (management-команды,
-            # фоновые задачи): владелец тогда не назначается.
+            # фоновые задачи) или при UNAUTHENTICATED_USER=None: владелец не назначается.
             return None
-        is_authenticated = (request.user.is_authenticated() if callable(request.user.is_authenticated)
-                   else request.user.is_authenticated)
-        return request.user if is_authenticated else None
+        is_authenticated = (user.is_authenticated() if callable(user.is_authenticated)
+                            else user.is_authenticated)
+        return user if is_authenticated else None
 
     def get_original_filename(self, data):
         return data.name

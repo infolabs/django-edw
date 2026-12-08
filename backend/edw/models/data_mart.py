@@ -582,9 +582,12 @@ class BaseDataMart(MPTTModelSignalSenderMixin, MPTTModel, PolymorphicModel, meta
             'can_delete': False,
             'has_owner': False
         }
-        is_authenticated = (request.user.is_authenticated() if callable(request.user.is_authenticated)
-                   else request.user.is_authenticated)
-        user = request.user
+        user = getattr(request, 'user', None)
+        if user is None:
+            is_authenticated = False
+        else:
+            is_authenticated = (user.is_authenticated() if callable(user.is_authenticated)
+                                else user.is_authenticated)
         if is_authenticated and user.is_active:
             if user.is_superuser or not DataMartPermissionModel.objects.filter(data_mart_id=self.id).exists():
                 result = {

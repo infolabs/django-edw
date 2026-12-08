@@ -80,6 +80,33 @@ def test_edw_rest_read_only_permissions_and_cache_control(api_client, regular_us
         for url in ('/edw/api/', '/edw/api/data-marts/', '/edw/api/terms/', '/edw/api/entities/'):
             assert api_client.get(url).status_code == 403
 
+        # Hardened DRF configuration with UNAUTHENTICATED_USER=None must reject cleanly
+        # with 403/401 instead of crashing with AttributeError in EntityViewSet.initial
+        # or equating obj.owner=None with request.user=None.
+        from django.conf import settings as dj_settings
+        from types import SimpleNamespace
+        from edw.rest.permissions import IsOwnerOrReadOnly, IsOwnerOrStaffOrSuperuser, IsSuperuserOrReadOnly
+        rf_none_user = dict(getattr(dj_settings, 'REST_FRAMEWORK', {}), UNAUTHENTICATED_USER=None)
+        with override_settings(REST_FRAMEWORK=rf_none_user):
+            for url in (
+                '/edw/api/',
+                '/edw/api/data-marts/',
+                '/edw/api/data-marts/{}/'.format(mart.pk),
+                '/edw/api/terms/',
+                '/edw/api/terms/tree/',
+                '/edw/api/entities/',
+                '/edw/api/entities/{}/'.format(entity.pk),
+            ):
+                assert api_client.get(url).status_code == 403
+
+        anon_write_req = SimpleNamespace(method='DELETE', user=None, GET={})
+        ownerless_obj = SimpleNamespace(owner=None)
+        assert IsOwnerOrReadOnly().has_object_permission(anon_write_req, None, ownerless_obj) is False
+        assert IsOwnerOrStaffOrSuperuser().has_permission(anon_write_req, None) is False
+        assert IsOwnerOrStaffOrSuperuser().has_object_permission(anon_write_req, None, ownerless_obj) is False
+        assert IsSuperuserOrReadOnly().has_permission(anon_write_req, None) is False
+        assert IsSuperuserOrReadOnly().has_object_permission(anon_write_req, None, ownerless_obj) is False
+
         api_client.force_authenticate(user=regular_user)
         for url in ('/edw/api/', '/edw/api/data-marts/', '/edw/api/terms/', '/edw/api/entities/'):
             ok = api_client.get(url)

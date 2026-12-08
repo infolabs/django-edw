@@ -149,20 +149,27 @@ class CustomerManager(models.Manager):
         ENG: Return an Customer object for the current User object.
         RUS: Возвращает объект Customer для текущего объекта User. 
         """
-        is_anonymous = (request.user.is_anonymous() if callable(request.user.is_anonymous)
-                        else request.user.is_anonymous)
+        req_user = getattr(request, 'user', None)
+        if req_user is None:
+            is_anonymous = True
+        else:
+            is_anonymous = (req_user.is_anonymous() if callable(req_user.is_anonymous)
+                            else req_user.is_anonymous)
         if is_anonymous and request.session.session_key:
             # the visitor is determined through the session key
             user = self._get_visiting_user(request.session.session_key)
         else:
-            user = request.user
+            user = req_user
         try:
-            if user.customer:
+            if user is not None and user.customer:
                 return user.customer
         except AttributeError:
             pass
-        is_authenticated = (request.user.is_authenticated() if callable(request.user.is_authenticated)
-                   else request.user.is_authenticated)
+        if req_user is None:
+            is_authenticated = False
+        else:
+            is_authenticated = (req_user.is_authenticated() if callable(req_user.is_authenticated)
+                                else req_user.is_authenticated)
         if is_authenticated:
             customer, created = self.get_or_create(user=user)
             if created:  # `user` has been created by another app than shop
@@ -177,10 +184,14 @@ class CustomerManager(models.Manager):
         RUS: Возвращает объект Customer при прохождении аутентификации 
         или создает новый объект.
         """
-        is_authenticated = (request.user.is_authenticated() if callable(request.user.is_authenticated)
-                   else request.user.is_authenticated)
+        req_user = getattr(request, 'user', None)
+        if req_user is None:
+            is_authenticated = False
+        else:
+            is_authenticated = (req_user.is_authenticated() if callable(req_user.is_authenticated)
+                                else req_user.is_authenticated)
         if is_authenticated:
-            user = request.user
+            user = req_user
             recognized = self.model.REGISTERED
         else:
             if not request.session.session_key:

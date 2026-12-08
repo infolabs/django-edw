@@ -98,13 +98,6 @@ class EntityViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
         return super(EntityViewSet, self).initialize_request(*args, **kwargs)
 
     def initial(self, request, data_mart_pk=None, *args, **kwargs):
-        if self.action in ('retrieve', 'list'):
-            # Позваляем устанавливать фильтр активности только для персонала и администраторов
-            if request.user.is_active and (request.user.is_staff or request.user.is_superuser):
-                request.GET.setdefault('active', True)
-            else:
-                request.GET['active'] = True
-
         # E9/R2: the nested data-mart URL segment bounds every action; the
         # query string may not replace it.
         if self.data_mart_pk is not None:
@@ -113,6 +106,16 @@ class EntityViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
             enforce_url_scope(request, 'data_mart_pk', data_mart_pk, _('data mart'))
 
         super(EntityViewSet, self).initial(request, *args, **kwargs)
+
+        if self.action in ('retrieve', 'list'):
+            # Позваляем устанавливать фильтр активности только для персонала и администраторов
+            user = getattr(request, 'user', None)
+            if bool(user and getattr(user, 'is_active', False) and (
+                    getattr(user, 'is_staff', False) or getattr(user, 'is_superuser', False))):
+                request.GET.setdefault('active', True)
+            else:
+                request.GET['active'] = True
+
         if hasattr(self.extra_serializer_context, '__call__'):
             self.extra_serializer_context = self.extra_serializer_context(self, request, *args, **kwargs)
 

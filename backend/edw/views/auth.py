@@ -57,12 +57,14 @@ class AuthFormsView(GenericAPIView):
 
 class GetTokenView(GenericAPIView):
     def get(self, request, *args, **kwargs):
-        is_anonymous = (request.user.is_anonymous() if callable(request.user.is_anonymous)
-                        else request.user.is_anonymous)
+        user = getattr(request, 'user', None)
+        is_anonymous = True if user is None else (
+            user.is_anonymous() if callable(user.is_anonymous) else user.is_anonymous
+        )
         if not is_anonymous:
             email = request.customer.user.email
             try:
-                token, created = Token.objects.get_or_create(user=request.user)
+                token, created = Token.objects.get_or_create(user=user)
             except ValueError as e:
                 return Response(
                     {'detail': _('User is not recognized as "registered"')},
@@ -85,8 +87,10 @@ class LoginView(OriginalLoginView):
         """
         Logs in as the given user
         """
-        is_anonymous = (self.request.user.is_anonymous() if callable(self.request.user.is_anonymous)
-                        else self.request.user.is_anonymous)
+        user = getattr(self.request, 'user', None)
+        is_anonymous = True if user is None else (
+            user.is_anonymous() if callable(user.is_anonymous) else user.is_anonymous
+        )
         dead_user = None if is_anonymous or self.request.customer.is_registered() else self.request.customer.user
         super(LoginView, self).login()  # this rotates the session_key
         if dead_user and dead_user.is_active is False:
@@ -103,7 +107,7 @@ class LogoutView(APIView):
         try:
             import re
             http_authorization = request.META.get('HTTP_AUTHORIZATION', None)
-            if http_authorization is not None:
+            if http_authorization is not None and getattr(request, 'user', None) is not None:
                 if re.search('Token ', http_authorization):
                     request.user.auth_token.delete()
         except:

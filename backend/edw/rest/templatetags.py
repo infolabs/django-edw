@@ -147,7 +147,9 @@ class BaseRetrieveDataTag(Tag):
 
         if self.action in ('retrieve', 'list'):
             # Позваляем устанавливать фильтр активности только для персонала и администраторов
-            if request.user.is_active and (request.user.is_staff or request.user.is_superuser):
+            user = getattr(request, 'user', None)
+            if bool(user and getattr(user, 'is_active', False) and (
+                    getattr(user, 'is_staff', False) or getattr(user, 'is_superuser', False))):
                 request.GET.setdefault('active', True)
             else:
                 request.GET['active'] = True

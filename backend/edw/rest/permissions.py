@@ -42,16 +42,16 @@ class IsSuperuserOrReadOnly(IsReadOnly):
         Полный доступ к  любому типа объекта в моделях для аутентифицированных суперпользователей 
         или суперпользователей со стасусом активен.
         """
-        return super(IsSuperuserOrReadOnly, self).has_object_permission(request, view, obj) or (
-                request.user.is_active and request.user.is_superuser)
+        return super(IsSuperuserOrReadOnly, self).has_object_permission(request, view, obj) or bool(
+                request.user and request.user.is_active and request.user.is_superuser)
 
     def has_permission(self, request, view):
         """
         Разрешает полный доступ для аутентифицированных суперпользователей
         или суперпользователей со стасусом активен на уровне представления.
         """
-        return super(IsSuperuserOrReadOnly, self).has_permission(request, view) or (
-                request.user.is_active and request.user.is_superuser)
+        return super(IsSuperuserOrReadOnly, self).has_permission(request, view) or bool(
+                request.user and request.user.is_active and request.user.is_superuser)
 
 
 def get_data_mart_permissions(request):
@@ -104,7 +104,7 @@ class IsOwnerOrReadOnly(permissions.BasePermission):
 
         # Instance must have an attribute named `owner`.
         if hasattr(obj, 'owner'):
-            return obj.owner == request.user
+            return request.user is not None and obj.owner == request.user
         else:
             return False
 
@@ -121,18 +121,21 @@ class IsOwnerOrStaffOrSuperuser(permissions.BasePermission):
         Полный доступ к разрешениям для каждого объекта в моделях для администратора или суперпользователя
         со стасусом активен.
         """
-        if request.user.is_active and (request.user.is_staff or request.user.is_superuser):
+        user = getattr(request, 'user', None)
+        if not user:
+            return False
+        if user.is_active and (user.is_staff or user.is_superuser):
             return True
-        else:
-            # Instance must have an attribute named `owner`.
-            return hasattr(obj, 'owner') and obj.owner == request.user
+        # Instance must have an attribute named `owner`.
+        return hasattr(obj, 'owner') and obj.owner == user
 
     def has_permission(self, request, view):
         """
         Разрешает полный доступ для администратора или суперпользователя
         со стасусом активен на уровне представления.
         """
-        return request.user.is_active and (request.user.is_staff or request.user.is_superuser)
+        user = getattr(request, 'user', None)
+        return bool(user and user.is_active and (user.is_staff or user.is_superuser))
 
 
  # Register class only if `filer` installed
@@ -163,6 +166,6 @@ else:
             for field in obj._meta.fields:
                 if isinstance(field, FilerFileField):
                     f = getattr(obj, field.name)
-                    return f.owner == request.user
+                    return request.user is not None and f is not None and f.owner == request.user
             else:
                 return False
