@@ -157,11 +157,14 @@ def cryptopro_certificate(thumbprint=''):
 
 
 def cryptopro_sign(data, thumbprint='', pin='', certificate=None):
-    """Откреплённая подпись CAdES-BES через КриптоПро (pycades), DER — как у остальных бэкендов.
+    """Откреплённая подпись PKCS#7 (DER) через установленный pycades.
 
-    Строку в `Content` pycades по умолчанию перекодирует в UTF-16LE (CADESCOM_STRING_TO_UCS2LE),
-    а ЕСИА проверяет подпись UTF-8 байтов, поэтому данные передаются в base64 с
-    CADESCOM_BASE64_TO_BINARY.
+    `SignedData.Sign()` по умолчанию строит CAdES-X Long и требует лицензию
+    TSP Client (`0xC2100140`). `SignCades(CADES_BES)` лицензию TSP не требует,
+    но это CAdES: ЕСИА на `/aas/oauth2/ac` такую подпись не приняла.
+    `SignCades(..., CADESCOM_PKCS7_TYPE, True)` — откреплённый PKCS#7, только
+    сертификат подписанта, без штампа времени. PIN передаётся в `KeyPin`,
+    диалога нет.
     """
     import pycades
 
@@ -170,13 +173,35 @@ def cryptopro_sign(data, thumbprint='', pin='', certificate=None):
     signer = pycades.Signer()
     signer.Certificate = certificate or cryptopro_certificate(thumbprint)
     signer.CheckCertificate = True
+    signer.Options = pycades.CAPICOM_CERTIFICATE_INCLUDE_END_ENTITY_ONLY
     if pin:
         signer.KeyPin = pin
     signed_data = pycades.SignedData()
     signed_data.ContentEncoding = pycades.CADESCOM_BASE64_TO_BINARY
     signed_data.Content = base64.b64encode(data).decode('ascii')
-    signature = signed_data.SignCades(signer, pycades.CADESCOM_CADES_BES, True)
+    signature = signed_data.SignCades(signer, pycades.CADESCOM_PKCS7_TYPE, True)
     return base64.b64decode(signature)
+
+
+def cryptopro_verify(data, signature):
+    """Проверка откреплённого PKCS#7 тем же pycades."""
+    import pycades
+
+    if not isinstance(data, bytes):
+        data = str(data).encode('utf-8')
+    signed_data = pycades.SignedData()
+    signed_data.ContentEncoding = pycades.CADESCOM_BASE64_TO_BINARY
+    signed_data.Content = base64.b64encode(data).decode('ascii')
+    signed_data.VerifyCades(
+        base64.b64encode(signature).decode('ascii'),
+        pycades.CADESCOM_PKCS7_TYPE,
+        True,
+    )
+
+
+def esia_client_secret(raw_signature):
+    """base64url без padding «=» — формат client_secret по методичке ЕСИА 3.58+."""
+    return base64.urlsafe_b64encode(raw_signature).rstrip(b'=')
 
 
 def sign_params(params, certificate_file, private_key_file, backend='m2crypto'):
@@ -188,7 +213,10 @@ def sign_params(params, certificate_file, private_key_file, backend='m2crypto'):
     if raw_client_secret == ERROR_CODES.ESIA_AUTH:
         params.update(crypto_error=True)
     else:
-        client_secret = base64.urlsafe_b64encode(raw_client_secret)
+        if backend == 'cryptopro':
+            client_secret = esia_client_secret(raw_client_secret)
+        else:
+            client_secret = base64.urlsafe_b64encode(raw_client_secret)
         params.update(
             client_secret=client_secret,
         )
