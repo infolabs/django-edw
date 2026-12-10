@@ -1,0 +1,542 @@
+"""HTTP client, credential loader, term resolver, and Stage-0 fallback for EDW REST API."""
+from __future__ import annotations
+
+import base64
+import concurrent.futures
+import json
+import os
+import platform
+import ssl
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+
+class EdwApiError(RuntimeError):
+    def __init__(self, status_code: int, message: str, payload: Any = None):
+        super().__init__(f"HTTP {status_code}: {message}")
+        self.status_code = status_code
+        self.payload = payload
+
+
+def resolve_credentials(
+    *,
+    env: dict[str, str] | None = None,
+    data_dir: str | Path | None = None,
+) -> tuple[str, str]:
+    """Resolve (username, password) from env -> macOS Keychain -> PLUGIN_DATA/credentials (0600)."""
+    cfg = os.environ if env is None else env
+    user = (cfg.get("EDW_USER") or "mcp_analyst").strip()
+    pw = (cfg.get("EDW_PASSWORD") or "").strip()
+    if pw:
+        return user, pw
+
+    keychain_service = (cfg.get("EDW_KEYCHAIN_SERVICE") or "edw-mcp").strip()
+    if platform.system() == "Darwin":
+        try:
+            proc = subprocess.run(
+                ["security", "find-generic-password", "-s", keychain_service, "-a", user, "-w"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                return user, proc.stdout.strip()
+        except Exception:
+            pass
+
+    cred_path_raw = cfg.get("EDW_CREDENTIALS_FILE")
+    if not cred_path_raw and data_dir:
+        cred_path_raw = str(Path(data_dir) / "credentials")
+    if cred_path_raw:
+        cpath = Path(cred_path_raw)
+        if cpath.is_file():
+            raw = cpath.read_text(encoding="utf-8").strip()
+            if ":" in raw and "\n" not in raw:
+                u, p = raw.split(":", 1)
+                return u.strip() or user, p.strip()
+            for line in raw.splitlines():
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if "=" in line:
+                    k, v = line.split("=", 1)
+                    k = k.strip()
+                    v = v.strip().strip("'\"")
+                    if k == "EDW_USER" and v:
+                        user = v
+                    elif k == "EDW_PASSWORD" and v:
+                        pw = v
+            if pw:
+                return user, pw
+            if raw and "=" not in raw:
+                return user, raw
+
+    return user, ""
+
+
+class EdwClient:
+    """Read-only HTTP client for django-edw REST API and domain extensions."""
+
+    def __init__(
+        self,
+        base_url: str | None = None,
+        username: str | None = None,
+        password: str | None = None,
+        ca_file: str | None = None,
+        verify_tls: bool | None = None,
+        timeout: float = 10.0,
+        data_dir: str | None = None,
+    ):
+        self.base_url = (base_url or os.environ.get("EDW_BASE_URL") or "http://127.0.0.1:8000").rstrip("/")
+        resolved_user, resolved_pw = resolve_credentials(data_dir=data_dir or os.environ.get("EDW_DATA_DIR"))
+        self.username = username if username is not None else resolved_user
+        self.password = password if password is not None else resolved_pw
+        self.timeout = float(os.environ.get("EDW_TIMEOUT", str(timeout)))
+        self.ca_file = ca_file if ca_file is not None else os.environ.get("EDW_CA_FILE")
+        if verify_tls is None:
+            raw_verify = (os.environ.get("EDW_TLS_VERIFY") or "true").strip().lower()
+            self.verify_tls = raw_verify not in ("0", "false", "no", "off")
+        else:
+            self.verify_tls = verify_tls
+
+        self._ssl_ctx = self._build_ssl_context()
+        self._server_pivot_supported: bool | None = None
+        self._server_facet_counts_supported: bool | None = None
+        self._terms_cache: tuple[float, list[dict[str, Any]]] | None = None
+
+    def _build_ssl_context(self) -> ssl.SSLContext | None:
+        if not self.base_url.startswith("https://"):
+            return None
+        if not self.verify_tls:
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            return ctx
+        if self.ca_file and Path(self.ca_file).is_file():
+            return ssl.create_default_context(cafile=self.ca_file)
+        return ssl.create_default_context()
+
+    def _auth_header(self) -> str | None:
+        if not self.username:
+            return None
+        token = base64.b64encode(f"{self.username}:{self.password}".encode("utf-8")).decode("ascii")
+        return f"Basic {token}"
+
+    def get_json(
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        *,
+        retries: int = 1,
+        extra_headers: dict[str, str] | None = None,
+    ) -> tuple[Any, int]:
+        """Execute an idempotent GET request and return (parsed_json, raw_byte_length)."""
+        rel = path if path.startswith("/") else f"/{path}"
+        q: dict[str, Any] = {"format": "json"}
+        if params:
+            for k, v in params.items():
+                if v is not None and v != "":
+                    q[k] = v
+        sep = "&" if "?" in rel else "?"
+        url = f"{self.base_url}{rel}{sep}{urllib.parse.urlencode(q, doseq=True)}"
+
+        headers = {
+            "Accept": "application/json",
+            "User-Agent": "edw-mcp/0.2.0",
+        }
+        auth = self._auth_header()
+        if auth:
+            headers["Authorization"] = auth
+        if extra_headers:
+            headers.update(extra_headers)
+
+        last_exc: Exception | None = None
+        for attempt in range(max(1, retries + 1)):
+            req = urllib.request.Request(url, headers=headers, method="GET")
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout, context=self._ssl_ctx) as resp:
+                    raw = resp.read()
+                    data = json.loads(raw.decode("utf-8"))
+                    return data, len(raw)
+            except urllib.error.HTTPError as exc:
+                raw_err = exc.read()
+                try:
+                    parsed = json.loads(raw_err.decode("utf-8", errors="replace"))
+                    detail = parsed.get("detail") if isinstance(parsed, dict) else parsed
+                    msg = json.dumps(detail or parsed, ensure_ascii=False)
+                except Exception:
+                    parsed = None
+                    msg = raw_err.decode("utf-8", errors="replace")[:300] or str(exc.reason)
+                raise EdwApiError(exc.code, msg, payload=parsed) from exc
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                last_exc = exc
+                if attempt < retries:
+                    time.sleep(0.2 * (attempt + 1))
+                    continue
+                raise EdwApiError(503, f"Connection error to {self.base_url}: {exc}") from exc
+        raise EdwApiError(503, f"Request failed: {last_exc}")
+
+    # ------------------------------------------------------------------
+    # DataMart & Term helpers
+    # ------------------------------------------------------------------
+    def list_datamarts(self, search: str | None = None) -> tuple[list[dict[str, Any]], int]:
+        data, nbytes = self.get_json("/edw/api/data-marts/", {"limit": 200, "search": search})
+        if isinstance(data, dict) and "results" in data:
+            items = data["results"]
+        elif isinstance(data, list):
+            items = data
+        else:
+            items = []
+        return list(items), nbytes
+
+    def resolve_datamart(self, ref: str | int) -> dict[str, Any]:
+        token = str(ref).strip()
+        if not token:
+            raise ValueError("data_mart reference is required (slug or id).")
+        marts, _ = self.list_datamarts()
+        if token.isascii() and token.isdigit():
+            pk = int(token)
+            for m in marts:
+                if int(m.get("id", -1)) == pk:
+                    return m
+        norm = token.strip("/")
+        for m in marts:
+            if m.get("slug") == norm or m.get("path") == norm:
+                return m
+        # Try direct retrieve so server returns 404 if out of scope
+        detail, _ = self.get_json(f"/edw/api/data-marts/{urllib.parse.quote(norm)}/")
+        return detail
+
+    def _fetch_all_terms(self) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        if self._terms_cache and (now - self._terms_cache[0]) < 120.0:
+            return self._terms_cache[1]
+        items: list[dict[str, Any]] = []
+        offset = 0
+        limit = 500
+        while True:
+            data, _ = self.get_json("/edw/api/terms/", {"limit": limit, "offset": offset})
+            if isinstance(data, dict) and "results" in data:
+                batch = data["results"]
+                items.extend(batch)
+                if not data.get("next") or len(batch) < limit:
+                    break
+                offset += limit
+            elif isinstance(data, list):
+                items.extend(data)
+                break
+            else:
+                break
+            if len(items) >= 10000:
+                break
+        self._terms_cache = (now, items)
+        return items
+
+    def resolve_term_ref(self, ref: str | int) -> dict[str, Any]:
+        """Resolve id | path | slug against authorized /edw/api/terms/."""
+        raw = str(ref).strip()
+        neg = raw.startswith("-")
+        token = raw[1:].strip() if neg else raw
+        if not token:
+            raise ValueError("Empty term reference.")
+        if token.isascii() and token.isdigit():
+            data, _ = self.get_json(f"/edw/api/terms/{int(token)}/")
+            data["_negated"] = neg
+            return data
+
+        norm = token.strip("/")
+        # Exact path search first
+        by_path, _ = self.get_json("/edw/api/terms/", {"path": norm, "limit": 5})
+        path_hits = by_path.get("results", by_path) if isinstance(by_path, dict) else by_path
+        for t in path_hits or []:
+            if t.get("path") == norm:
+                t["_negated"] = neg
+                return t
+
+        by_slug, _ = self.get_json("/edw/api/terms/", {"slug": norm, "limit": 10})
+        slug_hits = by_slug.get("results", by_slug) if isinstance(by_slug, dict) else by_slug
+        slug_hits = [t for t in (slug_hits or []) if t.get("slug") == norm]
+        if len(slug_hits) == 1:
+            slug_hits[0]["_negated"] = neg
+            return slug_hits[0]
+        if len(slug_hits) > 1:
+            roots = [t for t in slug_hits if not t.get("parent_id")]
+            if len(roots) == 1:
+                roots[0]["_negated"] = neg
+                return roots[0]
+            paths = ", ".join(str(t.get("path")) for t in slug_hits[:5])
+            raise ValueError(f"Ambiguous term slug '{token}'; specify full path ({paths}).")
+        raise ValueError(f"Unknown or unauthorized term reference '{token}'.")
+
+    def resolve_term_ids_csv(self, terms: list[str | int] | str | None) -> tuple[str | None, list[dict[str, Any]]]:
+        if not terms:
+            return None, []
+        if isinstance(terms, str):
+            raw_list = [p.strip() for p in terms.split(",") if p.strip()]
+        else:
+            raw_list = [str(p).strip() for p in terms if str(p).strip()]
+        if not raw_list:
+            return None, []
+        resolved = [self.resolve_term_ref(item) for item in raw_list]
+        ids = [f"-{t['id']}" if t.get("_negated") else str(t["id"]) for t in resolved]
+        return ",".join(ids), resolved
+
+    # ------------------------------------------------------------------
+    # Facet Counts & Pivot (Stage 1 server action + Stage 0 fallback)
+    # ------------------------------------------------------------------
+    def facet_counts(
+        self,
+        data_mart: str | int,
+        *,
+        parent: str | int | None = None,
+        max_depth: int = 2,
+        branch_limit: int = 25,
+        scope: str = "authorized",
+        terms_csv: str | None = None,
+        search: str | None = None,
+    ) -> dict[str, Any]:
+        dm = self.resolve_datamart(data_mart)
+        dm_pk = dm["id"]
+        if self._server_facet_counts_supported is not False:
+            try:
+                payload, _ = self.get_json(
+                    f"/edw/api/data-marts/{dm_pk}/entities/facet-counts/",
+                    {
+                        "parent": parent,
+                        "max_depth": max_depth,
+                        "branch_limit": branch_limit,
+                        "scope": scope,
+                        "terms": terms_csv,
+                        "search": search,
+                    },
+                )
+                self._server_facet_counts_supported = True
+                payload["execution_mode"] = "server_facet_counts"
+                return payload
+            except EdwApiError as exc:
+                if exc.status_code != 404:
+                    raise
+                self._server_facet_counts_supported = False
+
+        # Stage-0 fallback over existing /terms/tree/ + /entities/?limit=1
+        ent_data, _ = self.get_json(
+            f"/edw/api/data-marts/{dm_pk}/entities/",
+            {"limit": 1, "terms": terms_csv, "search": search},
+        )
+        total = int(ent_data.get("count") or 0)
+        meta = (ent_data.get("results") or {}).get("meta") or {}
+        real_ids = set(meta.get("real_terms_ids") or [])
+        tree_params: dict[str, Any] = {"max_depth": max_depth}
+        if parent:
+            p_term = self.resolve_term_ref(parent)
+            tree_params["parent_id"] = p_term["id"]
+        tree_data, _ = self.get_json(f"/edw/api/data-marts/{dm_pk}/terms/tree/", tree_params)
+        nodes = tree_data if isinstance(tree_data, list) else []
+
+        def convert(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            out = []
+            for n in items[:branch_limit]:
+                nid = n.get("id")
+                if real_ids and nid not in real_ids:
+                    continue
+                kids = convert(n.get("children") or [])
+                rule_raw = n.get("semantic_rule")
+                rule_name = {10: "OR", 20: "XOR", 30: "AND"}.get(rule_raw, str(rule_raw or "OR"))
+                out.append({
+                    "id": nid,
+                    "slug": n.get("slug"),
+                    "path": n.get("path"),
+                    "name": n.get("name"),
+                    "semantic_rule": rule_name,
+                    "bucket_semantics": "exclusive" if rule_name == "XOR" else "overlapping",
+                    "entity_count": None,
+                    "truncated_children_count": max(0, len(n.get("children") or []) - branch_limit),
+                    "children": kids,
+                })
+            return out
+
+        return {
+            "data_mart": {"id": dm["id"], "slug": dm.get("slug"), "name": dm.get("name")},
+            "scope": scope,
+            "max_depth": max_depth,
+            "branch_limit": branch_limit,
+            "total_distinct_entities": total,
+            "facets": convert(nodes),
+            "execution_mode": "client_fallback_stage0",
+            "telemetry": {
+                "entities_aggregated": total,
+                "input_concepts_count": 1 if parent else 0,
+                "expanded_terms_count": len(real_ids),
+                "equivalent_rest_calls": 4,
+                "raw_records_exposed": 0,
+            },
+        }
+
+    def pivot(
+        self,
+        *,
+        data_mart: str | int | None,
+        rows: str | int,
+        cols: str | int | None = None,
+        terms_csv: str | None = None,
+        search: str | None = None,
+        top_n: int = 30,
+        include_empty: bool = False,
+    ) -> dict[str, Any]:
+        dm = self.resolve_datamart(data_mart) if data_mart else None
+        endpoint = (
+            f"/edw/api/data-marts/{dm['id']}/entities/pivot/"
+            if dm is not None
+            else "/edw/api/entities/pivot/"
+        )
+        if self._server_pivot_supported is not False:
+            try:
+                payload, _ = self.get_json(
+                    endpoint,
+                    {
+                        "rows": rows,
+                        "cols": cols,
+                        "terms": terms_csv,
+                        "search": search,
+                        "top_n": top_n,
+                        "include_empty": "true" if include_empty else "false",
+                    },
+                )
+                self._server_pivot_supported = True
+                payload["execution_mode"] = "server_pivot"
+                return payload
+            except EdwApiError as exc:
+                if exc.status_code != 404:
+                    raise
+                self._server_pivot_supported = False
+
+        # Stage-0 client fallback: parallel limit=1 count probes (concurrency=8)
+        return self._client_fallback_pivot(
+            dm=dm,
+            rows=rows,
+            cols=cols,
+            terms_csv=terms_csv,
+            search=search,
+            top_n=top_n,
+            include_empty=include_empty,
+        )
+
+    def _client_fallback_pivot(
+        self,
+        *,
+        dm: dict[str, Any] | None,
+        rows: str | int,
+        cols: str | int | None,
+        terms_csv: str | None,
+        search: str | None,
+        top_n: int,
+        include_empty: bool,
+    ) -> dict[str, Any]:
+        row_parent = self.resolve_term_ref(rows)
+        col_parent = self.resolve_term_ref(cols) if cols else None
+        all_terms = self._fetch_all_terms()
+        row_children = [t for t in all_terms if t.get("parent_id") == row_parent["id"]]
+        col_children = [t for t in all_terms if col_parent and t.get("parent_id") == col_parent["id"]]
+
+        ent_url = f"/edw/api/data-marts/{dm['id']}/entities/" if dm else "/edw/api/entities/"
+        base_terms = [t for t in (terms_csv or "").split(",") if t]
+
+        def count_for(extra_ids: list[int]) -> int:
+            merged = ",".join(base_terms + [str(i) for i in extra_ids])
+            data, _ = self.get_json(
+                ent_url,
+                {"limit": 1, "facets": "false", "terms": merged or None, "search": search},
+            )
+            return int(data.get("count") or 0)
+
+        total_distinct = count_for([])
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            row_counts = list(pool.map(lambda r: count_for([r["id"]]), row_children))
+
+        paired_rows = list(zip(row_children, row_counts))
+        if not include_empty:
+            paired_rows = [(r, c) for r, c in paired_rows if c > 0]
+        row_rule = {10: "OR", 20: "XOR", 30: "AND"}.get(row_parent.get("semantic_rule"), "OR")
+        if row_rule != "XOR":
+            paired_rows.sort(key=lambda rc: -rc[1])
+        paired_rows = paired_rows[:top_n]
+        sel_rows = [r for r, _ in paired_rows]
+        row_totals = [c for _, c in paired_rows]
+
+        if col_parent:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                col_counts = list(pool.map(lambda c: count_for([c["id"]]), col_children))
+            paired_cols = list(zip(col_children, col_counts))
+            if not include_empty:
+                paired_cols = [(c, cnt) for c, cnt in paired_cols if cnt > 0]
+            col_rule = {10: "OR", 20: "XOR", 30: "AND"}.get(col_parent.get("semantic_rule"), "OR")
+            if col_rule != "XOR":
+                paired_cols.sort(key=lambda cc: -cc[1])
+            paired_cols = paired_cols[:top_n]
+            sel_cols = [c for c, _ in paired_cols]
+            col_totals = [cnt for _, cnt in paired_cols]
+
+            pairs = [(r["id"], c["id"]) for r in sel_rows for c in sel_cols]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                flat_counts = list(pool.map(lambda rc: count_for([rc[0], rc[1]]), pairs))
+            matrix: list[list[int]] = []
+            idx = 0
+            for _ in sel_rows:
+                row_vals = []
+                for _ in sel_cols:
+                    row_vals.append(flat_counts[idx])
+                    idx += 1
+                matrix.append(row_vals)
+            cols_sem = "exclusive" if col_rule == "XOR" else "overlapping"
+        else:
+            sel_cols = []
+            col_totals = []
+            matrix = [[c] for c in row_totals]
+            col_rule = None
+            cols_sem = None
+
+        rows_sem = "exclusive" if row_rule == "XOR" else "overlapping"
+        overall_sem = "exclusive" if (rows_sem == "exclusive" and (cols_sem in (None, "exclusive"))) else "overlapping"
+
+        return {
+            "data_mart": {"id": dm["id"], "slug": dm.get("slug"), "name": dm.get("name")} if dm else None,
+            "rows_axis": {
+                "id": row_parent["id"],
+                "slug": row_parent.get("slug"),
+                "path": row_parent.get("path"),
+                "name": row_parent.get("name"),
+                "semantic_rule": row_rule,
+                "bucket_semantics": rows_sem,
+            },
+            "cols_axis": {
+                "id": col_parent["id"],
+                "slug": col_parent.get("slug"),
+                "path": col_parent.get("path"),
+                "name": col_parent.get("name"),
+                "semantic_rule": col_rule,
+                "bucket_semantics": cols_sem,
+            } if col_parent else None,
+            "bucket_semantics": overall_sem,
+            "rows": [{"id": t["id"], "slug": t.get("slug"), "path": t.get("path"), "name": t.get("name")} for t in sel_rows],
+            "cols": [{"id": t["id"], "slug": t.get("slug"), "path": t.get("path"), "name": t.get("name")} for t in sel_cols],
+            "matrix": matrix,
+            "row_totals": row_totals,
+            "col_totals": col_totals,
+            "total_distinct_entities": total_distinct,
+            "unassigned_count": {"rows": None, "cols": None},
+            "small_cells_suppressed": False,
+            "execution_mode": "client_fallback_stage0",
+            "telemetry": {
+                "entities_aggregated": total_distinct,
+                "input_concepts_count": 1 + (1 if col_parent else 0),
+                "expanded_terms_count": len(row_children) + len(col_children),
+                "equivalent_rest_calls": max(1, len(row_children) * max(1, len(col_children))) + 2,
+                "raw_records_exposed": 0,
+            },
+        }

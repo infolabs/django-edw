@@ -480,7 +480,11 @@ class _DataMartFilterMixin(object):
             cache.delete(old_key)
 
     def prepare_data(self, data):
-        if self.cached and edw_settings.resolve_rest_callable('data_mart_queryset_filter') is None:
+        if (
+            self.cached
+            and edw_settings.resolve_rest_callable('data_mart_queryset_filter') is None
+            and edw_settings.resolve_rest_callable('data_mart_principal_scope') is None
+        ):
             return data.cache(on_cache_set=_DataMartFilterMixin.on_cache_set,
                               timeout=DataMartModel.CHILDREN_CACHE_TIMEOUT)
         else:

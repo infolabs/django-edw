@@ -61,10 +61,18 @@ def invalidate_after_terms_set_changed(sender, instance, **kwargs):
         pk_set.update(normal_pk_set)
 
         if action == "pre_add":
-            # normalize terms set
+            # normalize terms set (preserve explicitly assigned exact_match ancestors)
             origin_pk_set = set(instance.terms.values_list('id', flat=True))
-            tree = TermModel.decompress(origin_pk_set | pk_set, fix_it=False)
-            normal_pk_set = set([x.term.id for x in tree.values() if x.is_leaf])
+            combined_pk_set = origin_pk_set | pk_set
+            tree = TermModel.decompress(combined_pk_set, fix_it=False)
+            normal_pk_set = set([
+                x.term.id
+                for x in tree.values()
+                if x.is_leaf or (
+                    x.term.id in combined_pk_set
+                    and bool(x.term.system_flags and x.term.system_flags.exact_match)
+                )
+            ])
             # pk set to add
             pk_set_difference = normal_pk_set - origin_pk_set
             pk_set.clear()

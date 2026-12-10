@@ -139,7 +139,7 @@ class SemanticRuleFilterMixin(object):
         по `term_id`: на 1 млн объектов это в разы быстрее условия по диапазону MPTT через JOIN.
         """
         if self.active and self.pk is not None:
-            if self.is_leaf_node():
+            if self.is_leaf_node() or bool(self.system_flags and self.system_flags.exact_match):
                 return [models.Q(**{field_name: self.pk})]
             ids = getattr(self, '_active_descendants_ids', None)
             if ids is None:

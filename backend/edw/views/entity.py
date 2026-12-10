@@ -3,11 +3,14 @@ from __future__ import unicode_literals
 
 from django.apps import apps
 from django.utils.translation import gettext_lazy as _
+from rest_framework.decorators import action
 from rest_framework.renderers import JSONRenderer, BrowsableAPIRenderer, TemplateHTMLRenderer
 from rest_framework.response import Response
 
+from edw import settings as edw_settings
 from edw.models.data_mart import DataMartModel
 from edw.models.entity import EntityModel
+from edw.rest.analytics import compute_entity_facet_counts, compute_entity_pivot
 from edw.rest.filters.entity import (
     EntityFilter,
     EntityMetaFilter,
@@ -107,7 +110,7 @@ class EntityViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
 
         super(EntityViewSet, self).initial(request, *args, **kwargs)
 
-        if self.action in ('retrieve', 'list'):
+        if self.action in ('retrieve', 'list', 'pivot', 'facet_counts'):
             # Позваляем устанавливать фильтр активности только для персонала и администраторов
             user = getattr(request, 'user', None)
             if bool(user and getattr(user, 'is_active', False) and (
@@ -147,14 +150,27 @@ class EntityViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
             kwargs[self.settings.FORMAT_SUFFIX_KWARG] = self.format
         return super(EntityViewSet, self).get_format_suffix(**kwargs)
 
-    def list(self, request, *args, **kwargs):
+    def _apply_programmatic_term_subj_defaults(self, request):
         if self.terms is not None:
             request.GET['terms'] = ','.join([str(x) for x in self.terms]) if isinstance(
                 self.terms, (list, tuple)) else str(self.terms)
         if self.subj is not None:
             request.GET['subj'] = ','.join([str(x) for x in self.subj]) if isinstance(
                 self.subj, (list, tuple)) else str(self.subj)
+
+    def list(self, request, *args, **kwargs):
+        self._apply_programmatic_term_subj_defaults(request)
         return super(EntityViewSet, self).list(request, *args, **kwargs)
+
+    @action(detail=False, methods=['get'], url_path='pivot')
+    def pivot(self, request, *args, **kwargs):
+        self._apply_programmatic_term_subj_defaults(request)
+        return Response(compute_entity_pivot(self, request))
+
+    @action(detail=False, methods=['get'], url_path='facet-counts')
+    def facet_counts(self, request, *args, **kwargs):
+        self._apply_programmatic_term_subj_defaults(request)
+        return Response(compute_entity_facet_counts(self, request))
 
     def get_object(self):
         obj = getattr(self, '_obj', None)
@@ -184,7 +200,10 @@ class EntityViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
         if self.action in ('retrieve', 'update', 'partial_update', 'destroy'):
             obj = self.get_object()
             self.model_class = obj.__class__
-        elif self.action in ('create', 'list', 'bulk_update', 'partial_bulk_update', 'bulk_destroy'):
+        elif self.action in (
+            'create', 'list', 'pivot', 'facet_counts',
+            'bulk_update', 'partial_bulk_update', 'bulk_destroy',
+        ):
             value = self.kwargs.get('data_mart_pk', request.GET.get('data_mart_pk', None))
             if value is not None:
                 key = 'pk'
@@ -193,11 +212,16 @@ class EntityViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
                     value = int(value)
                 except ValueError:
                     key = 'slug'
+                dm_qs = DataMartModel.objects.active()
+                if self.action in ('list', 'pivot', 'facet_counts'):
+                    dm_qs = edw_settings.filter_rest_queryset(
+                        'data_mart_queryset_filter', dm_qs, request=request, view=self
+                    )
                 request.GET['_data_mart'] = data_mart = get_object_or_404(
-                    DataMartModel.objects.active(), **{key: value})
+                    dm_qs, **{key: value})
 
                 # check data mart permissions
-                if self.action != 'list':
+                if self.action not in ('list', 'pivot', 'facet_counts'):
                     request.GET['_data_mart_permissions'] = data_mart_permissions = \
                         data_mart.get_permissions_from_request(request)
                     if (self.action == 'create' and not data_mart_permissions['can_add'] or

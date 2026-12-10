@@ -291,6 +291,7 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
         'change_semantic_rule_restriction': _('Change semantic rule restriction'),
         'has_child_restriction': _('Has child restriction'),
         'external_tagging_restriction': _('External tagging restriction'),
+        'exact_match': _('Exact term match (do not include descendants)'),
 
         'parent_not_active': _('Parent node not active')
     }
@@ -301,7 +302,8 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
         2: ('change_slug_restriction', messages['change_slug_restriction']),
         3: ('change_semantic_rule_restriction', messages['change_semantic_rule_restriction']),
         4: ('has_child_restriction', messages['has_child_restriction']),
-        5: ('external_tagging_restriction', messages['external_tagging_restriction'])
+        5: ('external_tagging_restriction', messages['external_tagging_restriction']),
+        6: ('exact_match', messages['exact_match']),
     }
 
     parent = TreeForeignKey('self', on_delete=models.CASCADE, null=True, blank=True, related_name='children',
@@ -571,7 +573,8 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
         изменения терминов (`clear_decompress_buffer`).
         """
         terms = [x.term for x in tree.values() if x.is_leaf and x.term.pk is not None and x.term.active
-                 and not x.term.is_leaf_node()]
+                 and not x.term.is_leaf_node()
+                 and not bool(x.term.system_flags and x.term.system_flags.exact_match)]
         if not terms:
             return
         opts = TermModel._mptt_meta

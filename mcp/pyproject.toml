@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "edw-mcp"
+version = "0.2.0"
+description = "Universal MCP server and interactive MCP App analytics UI for django-edw data marts"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+edw-mcp = "edw_mcp.server:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["edw_mcp*"]
+
+[tool.setuptools.package-data]
+edw_mcp = ["ui/*.html", "ui/*.js"]

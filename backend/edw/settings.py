@@ -38,6 +38,7 @@ REST_DEFAULTS = {
     'cache_control': None,
     'allowed_entity_models': None,
     'data_mart_queryset_filter': None,
+    'data_mart_principal_scope': None,
     'term_queryset_filter': None,
     'entity_queryset_filter': None,
     # Считать фасеты списка (`potential_terms_ids`, `real_terms_ids`); `?facets=false` — для одного запроса.
@@ -79,9 +80,13 @@ def resolve_rest_classes(key):
 
 def filter_rest_queryset(key, queryset, request=None, view=None):
     hook = resolve_rest_callable(key)
-    if hook is None:
-        return queryset
-    return hook(queryset, request=request, view=view)
+    if hook is not None:
+        queryset = hook(queryset, request=request, view=view)
+    if key == 'data_mart_queryset_filter':
+        scope_hook = resolve_rest_callable('data_mart_principal_scope')
+        if scope_hook is not None:
+            queryset = scope_hook(queryset, request=request, view=view)
+    return queryset
 
 
 CACHE_DURATIONS = {

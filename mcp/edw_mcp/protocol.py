@@ -1,0 +1,270 @@
+"""Spec-compliant MCP JSON-RPC 2.0 stdio server with MCP Apps (SEP-1865) support."""
+from __future__ import annotations
+
+import json
+import sys
+import traceback
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+MAX_MODEL_TEXT_BYTES = 6000
+MAX_STRUCTURED_RESULT_BYTES = 950_000  # Safely under Antigravity's 1 MiB CallToolResult limit
+ANALYTICS_RESOURCE_URI = "ui://edw-mcp/analytics.html"
+MCP_APP_MIME_TYPE = "text/html;profile=mcp-app"
+
+INLINE_UI_META: dict[str, Any] = {
+    "ui": {
+        "resourceUri": ANALYTICS_RESOURCE_URI,
+        "visibility": ["model", "app"],
+    },
+    "ui/resourceUri": ANALYTICS_RESOURCE_URI,
+}
+
+WORKSPACE_PANE_UI_META: dict[str, Any] = {
+    "ui": {
+        "resourceUri": ANALYTICS_RESOURCE_URI,
+        "visibility": ["model", "app"],
+    },
+    "ui/resourceUri": ANALYTICS_RESOURCE_URI,
+    "com.google.antigravity/ui": {
+        "entrypoints": [
+            {"type": "aux_pane", "title": "EDW Аналитика"},
+            {"type": "global", "title": "EDW Аналитика"},
+        ]
+    },
+}
+
+
+def clamp_model_text(text: str, limit_bytes: int = MAX_MODEL_TEXT_BYTES, footer: str = "") -> str:
+    """Keep text sent to the LLM context window compact while preserving the telemetry footer."""
+    footer_part = f"\n\n{footer}" if footer else ""
+    budget = max(512, limit_bytes - len(footer_part.encode("utf-8")))
+    encoded = text.encode("utf-8")
+    if len(encoded) <= budget:
+        return text + footer_part
+    clipped = encoded[: max(256, budget - 80)].decode("utf-8", errors="ignore").rstrip()
+    return f"{clipped}\n… [вывод сокращён для экономии контекста модели]{footer_part}"
+
+
+@dataclass
+class ToolResult:
+    text: str
+    structured_content: dict[str, Any] | None = None
+    is_error: bool = False
+    meta: dict[str, Any] | None = None
+
+    def to_mcp_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "content": [{"type": "text", "text": self.text}],
+            "isError": bool(self.is_error),
+        }
+        if self.structured_content is not None:
+            raw_sc = json.dumps(self.structured_content, ensure_ascii=False).encode("utf-8")
+            if len(raw_sc) <= MAX_STRUCTURED_RESULT_BYTES:
+                out["structuredContent"] = self.structured_content
+            else:
+                out["structuredContent"] = {
+                    "truncated": True,
+                    "message": "Результат превышает лимит 1 МиБ; сузьте выборку параметром top_n или фильтрами.",
+                }
+        if self.meta:
+            out["_meta"] = self.meta
+        return out
+
+
+@dataclass
+class ToolSpec:
+    name: str
+    title: str
+    description: str
+    input_schema: dict[str, Any]
+    handler: Callable[[dict[str, Any]], ToolResult]
+    meta: dict[str, Any] | None = None
+    annotations: dict[str, Any] = field(
+        default_factory=lambda: {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        }
+    )
+
+    def to_mcp_dict(self) -> dict[str, Any]:
+        d: dict[str, Any] = {
+            "name": self.name,
+            "title": self.title,
+            "description": self.description,
+            "inputSchema": self.input_schema,
+            "annotations": self.annotations,
+        }
+        if self.meta:
+            d["_meta"] = self.meta
+        return d
+
+
+@dataclass
+class ResourceSpec:
+    uri: str
+    name: str
+    description: str
+    mime_type: str
+    reader: Callable[[], str]
+    meta: dict[str, Any] | None = None
+
+    def to_mcp_dict(self) -> dict[str, Any]:
+        d: dict[str, Any] = {
+            "uri": self.uri,
+            "name": self.name,
+            "description": self.description,
+            "mimeType": self.mime_type,
+        }
+        if self.meta:
+            d["_meta"] = self.meta
+        return d
+
+
+class McpServer:
+    """Minimal, zero-external-dependency MCP stdio server supporting tools, resources & MCP Apps."""
+
+    SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
+
+    def __init__(self, name: str = "edw-mcp", version: str = "0.2.0"):
+        self.name = name
+        self.version = version
+        self._tools: dict[str, ToolSpec] = {}
+        self._resources: dict[str, ResourceSpec] = {}
+
+    def register_tool(self, spec: ToolSpec) -> None:
+        self._tools[spec.name] = spec
+
+    def register_resource(self, spec: ResourceSpec) -> None:
+        self._resources[spec.uri] = spec
+
+    def handle_message(self, msg: dict[str, Any]) -> dict[str, Any] | None:
+        method = msg.get("method")
+        msg_id = msg.get("id")
+        params = msg.get("params") or {}
+
+        # Notifications have no id and expect no response
+        if msg_id is None:
+            return None
+
+        try:
+            if method == "initialize":
+                client_ver = str(params.get("protocolVersion") or "")
+                negotiated = (
+                    client_ver
+                    if client_ver in self.SUPPORTED_PROTOCOL_VERSIONS
+                    else self.SUPPORTED_PROTOCOL_VERSIONS[0]
+                )
+                return self._ok(
+                    msg_id,
+                    {
+                        "protocolVersion": negotiated,
+                        "capabilities": {
+                            "tools": {"listChanged": False},
+                            "resources": {"subscribe": False, "listChanged": False},
+                            "extensions": {
+                                "io.modelcontextprotocol/ui": {
+                                    "mimeTypes": [MCP_APP_MIME_TYPE],
+                                }
+                            },
+                        },
+                        "serverInfo": {
+                            "name": self.name,
+                            "version": self.version,
+                        },
+                    },
+                )
+
+            if method == "ping":
+                return self._ok(msg_id, {})
+
+            if method == "tools/list":
+                return self._ok(
+                    msg_id,
+                    {"tools": [t.to_mcp_dict() for t in self._tools.values()]},
+                )
+
+            if method == "tools/call":
+                tname = str(params.get("name") or "")
+                spec = self._tools.get(tname)
+                if spec is None:
+                    return self._err(msg_id, -32602, f"Unknown tool: {tname}")
+                args = params.get("arguments") or {}
+                if not isinstance(args, dict):
+                    return self._err(msg_id, -32602, "Tool arguments must be a JSON object.")
+                try:
+                    result = spec.handler(args)
+                except Exception as exc:
+                    err_result = ToolResult(
+                        text=f"Ошибка выполнения {tname}: {exc}",
+                        is_error=True,
+                    )
+                    return self._ok(msg_id, err_result.to_mcp_dict())
+                return self._ok(msg_id, result.to_mcp_dict())
+
+            if method == "resources/list":
+                return self._ok(
+                    msg_id,
+                    {"resources": [r.to_mcp_dict() for r in self._resources.values()]},
+                )
+
+            if method == "resources/templates/list":
+                return self._ok(msg_id, {"resourceTemplates": []})
+
+            if method == "resources/read":
+                uri = str(params.get("uri") or "")
+                res = self._resources.get(uri)
+                if res is None:
+                    return self._err(msg_id, -32002, f"Resource not found: {uri}")
+                content_item: dict[str, Any] = {
+                    "uri": res.uri,
+                    "mimeType": res.mime_type,
+                    "text": res.reader(),
+                }
+                if res.meta:
+                    content_item["_meta"] = res.meta
+                return self._ok(msg_id, {"contents": [content_item]})
+
+            if method == "prompts/list":
+                return self._ok(msg_id, {"prompts": []})
+
+            return self._err(msg_id, -32601, f"Method not found: {method}")
+        except Exception as exc:
+            sys.stderr.write(f"[edw-mcp] internal error: {exc}\n{traceback.format_exc()}\n")
+            sys.stderr.flush()
+            return self._err(msg_id, -32603, f"Internal error: {exc}")
+
+    @staticmethod
+    def _ok(msg_id: Any, result: dict[str, Any]) -> dict[str, Any]:
+        return {"jsonrpc": "2.0", "id": msg_id, "result": result}
+
+    @staticmethod
+    def _err(msg_id: Any, code: int, message: str) -> dict[str, Any]:
+        return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
+
+    def serve_stdio(self) -> None:
+        """Serve newline-delimited JSON-RPC 2.0 over stdin/stdout."""
+        for raw_line in sys.stdin:
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                payload = json.loads(line)
+            except json.JSONDecodeError as exc:
+                resp = self._err(None, -32700, f"Parse error: {exc}")
+                sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+                sys.stdout.flush()
+                continue
+
+            if isinstance(payload, list):
+                responses = [r for item in payload if isinstance(item, dict) and (r := self.handle_message(item)) is not None]
+                if responses:
+                    sys.stdout.write(json.dumps(responses, ensure_ascii=False) + "\n")
+                    sys.stdout.flush()
+            elif isinstance(payload, dict):
+                response = self.handle_message(payload)
+                if response is not None:
+                    sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
+                    sys.stdout.flush()

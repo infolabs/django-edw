@@ -124,7 +124,12 @@ def _get_terms_ids(entities_qs: 'BaseEntityQuerySet', tree: Any) -> List[int]:
     """
     result = getattr(entities_qs, '_terms_ids_cache', None)
     if result is None:
-        result = entities_qs._terms_ids_cache = list(tree.trim(entities_qs.get_related_terms_ids(tree)).keys())
+        related_ids = set(entities_qs.get_related_terms_ids(tree))
+        trimmed = tree.trim(related_ids)
+        result = entities_qs._terms_ids_cache = [
+            pk for pk, node in trimmed.items()
+            if not bool(node.term.system_flags and node.term.system_flags.exact_match) or pk in related_ids
+        ]
     return result
 
 
