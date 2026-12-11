@@ -169,6 +169,45 @@ class EdwMcpTests(unittest.TestCase):
         self.assertIn("− `orphan-diseases/neuro`", res["content"][0]["text"])
         self.assertIn("− `added-year/2025`", res["content"][0]["text"])
 
+    def test_resolve_term_ref_when_summary_omits_path_and_uses_search_filter(self):
+        class SummaryOnlyTermListClient(FakeEdwClient):
+            def get_json(self, path: str, params: dict[str, Any] | None = None, **kwargs: Any) -> tuple[Any, int]:
+                params = params or {}
+                if path == "/edw/api/terms/":
+                    # Mirror real TermViewSet: TermFilter ignores `path`/`slug`, SearchFilter filters by `search`,
+                    # and TermSummarySerializer omits `path`.
+                    catalog = [
+                        {"id": i, "slug": f"filler-{i}", "name": f"Filler {i}", "parent_id": None}
+                        for i in range(1, 20)
+                    ] + [
+                        {"id": 220, "slug": "kin-proband", "name": "Пробанд", "parent_id": 219},
+                    ]
+                    q = str(params.get("search") or "").lower()
+                    if q:
+                        catalog = [t for t in catalog if q in t["slug"].lower() or q in t["name"].lower()]
+                    limit = int(params.get("limit") or 10)
+                    return {"results": catalog[:limit], "next": None}, 4096
+                if path == "/edw/api/terms/220/":
+                    return {
+                        "id": 220,
+                        "slug": "kin-proband",
+                        "path": "stand-themes/kinship-role/kin-proband",
+                        "name": "Пробанд",
+                        "parent_id": 219,
+                    }, 512
+                return super().get_json(path, params, **kwargs)
+
+        client = SummaryOnlyTermListClient()
+        by_full_path = client.resolve_term_ref("!stand-themes/kinship-role/kin-proband")
+        self.assertEqual(by_full_path["id"], 220)
+        self.assertTrue(by_full_path["_negated"])
+        self.assertEqual(by_full_path["path"], "stand-themes/kinship-role/kin-proband")
+
+        by_short_slug = client.resolve_term_ref("!kin-proband")
+        self.assertEqual(by_short_slug["id"], 220)
+        self.assertTrue(by_short_slug["_negated"])
+        self.assertEqual(by_short_slug["path"], "kin-proband")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -255,29 +255,44 @@ class EdwClient:
             return out
 
         norm = token.strip("/")
-        # Exact path search first
-        by_path, _ = self.get_json("/edw/api/terms/", {"path": norm, "limit": 5})
+        leaf_slug = norm.rsplit("/", 1)[-1]
+        # Exact path search first; include `search=leaf_slug` because TermViewSet indexes
+        # (`name`, `slug`) via DRF SearchFilter while TermFilter omits `path`/`slug` for E9/R1 safety,
+        # and TermSummarySerializer omits `path` (available on TermDetailSerializer `/edw/api/terms/<id>/`).
+        by_path, _ = self.get_json("/edw/api/terms/", {"path": norm, "search": leaf_slug, "limit": 50})
         path_hits = by_path.get("results", by_path) if isinstance(by_path, dict) else by_path
         for t in path_hits or []:
             if t.get("path") == norm:
                 out = dict(t)
                 out["_negated"] = neg
                 return out
+        if "/" in norm:
+            for t in path_hits or []:
+                if t.get("slug") == leaf_slug and t.get("id") is not None:
+                    detail, _ = self.get_json(f"/edw/api/terms/{int(t['id'])}/")
+                    if isinstance(detail, dict) and detail.get("path") == norm:
+                        out = dict(detail)
+                        out["_negated"] = neg
+                        return out
 
-        by_slug, _ = self.get_json("/edw/api/terms/", {"slug": norm, "limit": 10})
+        by_slug, _ = self.get_json("/edw/api/terms/", {"slug": norm, "search": leaf_slug, "limit": 50})
         slug_hits = by_slug.get("results", by_slug) if isinstance(by_slug, dict) else by_slug
         slug_hits = [t for t in (slug_hits or []) if t.get("slug") == norm]
         if len(slug_hits) == 1:
             out = dict(slug_hits[0])
+            if not out.get("path"):
+                out["path"] = out.get("slug")
             out["_negated"] = neg
             return out
         if len(slug_hits) > 1:
             roots = [t for t in slug_hits if not t.get("parent_id")]
             if len(roots) == 1:
                 out = dict(roots[0])
+                if not out.get("path"):
+                    out["path"] = out.get("slug")
                 out["_negated"] = neg
                 return out
-            paths = ", ".join(str(t.get("path")) for t in slug_hits[:5])
+            paths = ", ".join(str(t.get("path") or t.get("slug")) for t in slug_hits[:5])
             raise ValueError(f"Ambiguous term slug '{token}'; specify full path ({paths}).")
         raise ValueError(f"Unknown or unauthorized term reference '{token}'.")
 
