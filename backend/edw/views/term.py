@@ -135,8 +135,11 @@ class TermViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
         pks = self._named_delete_data_mart_pks()
         if not pks:
             return False
-        through = DataMartModel.materialized.terms.through
-        if not isinstance(obj, through):
+        through_models = (
+            DataMartModel.materialized.terms.through,
+            DataMartModel.materialized.exclude_terms.through,
+        )
+        if not isinstance(obj, through_models):
             return False
         return getattr(obj, 'datamart_id', None) in pks
 

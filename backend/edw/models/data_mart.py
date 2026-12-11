@@ -165,6 +165,12 @@ class BaseDataMart(MPTTModelSignalSenderMixin, MPTTModel, PolymorphicModel, meta
     path = models.CharField(verbose_name=_("Path"), max_length=255, db_index=True, editable=False, unique=True)
 
     terms = deferred.ManyToManyField('BaseTerm', related_name='+', verbose_name=_('Terms'), blank=True)
+    exclude_terms = deferred.ManyToManyField(
+        'BaseTerm',
+        related_name='+',
+        verbose_name=_('Excluded terms'),
+        blank=True,
+    )
 
     created_at = models.DateTimeField(auto_now_add=True, verbose_name=_("Created at"))
     updated_at = models.DateTimeField(auto_now=True, verbose_name=_("Updated at"))
@@ -480,6 +486,13 @@ class BaseDataMart(MPTTModelSignalSenderMixin, MPTTModel, PolymorphicModel, meta
         RUS: Возвращает кэш id всех активных терминов.
         """
         return list(self.terms.active().values_list('id', flat=True))
+
+    @cached_property
+    def active_exclude_terms_ids(self):
+        """
+        RUS: Возвращает список id всех активных исключённых терминов витрины (NOT).
+        """
+        return list(self.exclude_terms.active().values_list('id', flat=True))
 
     @staticmethod
     def get_base_entity_model():

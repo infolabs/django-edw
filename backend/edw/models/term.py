@@ -231,6 +231,7 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
     DECOMPRESS_BUFFER_CACHE_KEY = 'dc_bf'
     DECOMPRESS_BUFFER_CACHE_SIZE = edw_settings.CACHE_BUFFERS_SIZES['term_decompress']
     DECOMPRESS_CACHE_KEY_PATTERN = 't_i:{value_hash}:{fix_it}'
+    EXCLUDED_TERMS_CACHE_KEY_PATTERN = 't_excl:{value_hash}'
     DECOMPRESS_CACHE_TIMEOUT = edw_settings.CACHE_DURATIONS['term_decompress']
 
     CHILDREN_BUFFER_CACHE_KEY = 't_ch_bf'
@@ -623,6 +624,63 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
             if old_key != buf.empty:
                 cache.delete(old_key)
         return tree
+
+    @staticmethod
+    def expand_excluded_term_ids(term_ids):
+        """
+        RUS: Разворачивает список исключаемых терминов (оператор NOT) в отсортированный
+        список ID активных терминов. Для обычных веток включает сам термин и всех его
+        активных потомков; для терминов с флагом ``exact_match`` — строго сам термин.
+        """
+        if not term_ids:
+            return []
+        pks = uniq([abs(int(x)) for x in term_ids if int(x) != 0])
+        if not pks:
+            return []
+        terms = list(TermModel.objects.active().filter(pk__in=pks))
+        if not terms:
+            return []
+        exact_ids = {
+            t.pk for t in terms
+            if t.is_leaf_node() or bool(t.system_flags and t.system_flags.exact_match)
+        }
+        branch_terms = [
+            t for t in terms
+            if not (t.is_leaf_node() or bool(t.system_flags and t.system_flags.exact_match))
+        ]
+        expanded = set(exact_ids)
+        if branch_terms:
+            expanded.update(
+                get_queryset_descendants(branch_terms, include_self=True)
+                .active()
+                .order_by()
+                .values_list('id', flat=True)
+            )
+        return sorted(expanded)
+
+    @staticmethod
+    def cached_expand_excluded_term_ids(term_ids):
+        """
+        RUS: Кэшированное разворачивание исключаемых терминов в буфере декомпрессии
+        (автоматически инвалидируется при любом изменении модели Term).
+        """
+        if not term_ids:
+            return []
+        pks = uniq([abs(int(x)) for x in term_ids if int(x) != 0])
+        if not pks:
+            return []
+        key = BaseTerm.EXCLUDED_TERMS_CACHE_KEY_PATTERN.format(
+            value_hash=hash_unsorted_list(pks),
+        )
+        expanded = cache.get(key, None)
+        if expanded is None:
+            expanded = BaseTerm.expand_excluded_term_ids(pks)
+            cache.set(key, expanded, BaseTerm.DECOMPRESS_CACHE_TIMEOUT)
+            buf = BaseTerm.get_decompress_buffer()
+            old_key = buf.record(key)
+            if old_key != buf.empty:
+                cache.delete(old_key)
+        return expanded
 
     @staticmethod
     def get_children_buffer():

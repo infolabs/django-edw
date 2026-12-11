@@ -63,6 +63,7 @@ from .mixins.query import (
     CustomCountQuerySetMixin,
     JoinQuerySetMixin,
 )
+from .mixins.term.semantic_rule import semantic_and, semantic_not
 from .related import (
     AdditionalEntityCharacteristicOrMarkModel,
     EntityRelationModel,
@@ -274,34 +275,83 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
         return self.filter(active=False)
 
     @add_cache_key('sf')  # Add dummy key, not for caching. Use `result.semantic_filter_meta` if needed
-    def semantic_filter(self, value, use_cached_decompress=False, field_name='term', fix_it=False, trim_ids=None):
+    def semantic_filter(
+        self,
+        value,
+        use_cached_decompress=False,
+        field_name='term',
+        fix_it=False,
+        trim_ids=None,
+        exclude_value=None,
+    ):
         """
         Применяет семантическую фильтрацию к QuerySet на основе древовидной структуры терминов.
         
-        Декомпрессирует значение в дерево терминов и строит фильтры на основе семантических правил.
-        Результат может быть кэширован и обрезан при необходимости.
+        Поддерживает как положительный выбор терминов (OR / XOR / AND), так и оператор исключения
+        NOT — через отрицательные ID в ``value`` (``-term_id``) и/или явный список ``exclude_value``.
+        Для исключаемых терминов разворачивается активное поддерево потомков (либо точный ``pk``
+        при ``system_flags.exact_match``), а все исключения объединяются по закону де Моргана
+        в один анти-джойн ``NOT EXISTS``.
         
         Args:
-            value: Значение для декомпрессии в дерево терминов.
+            value: Итерируемый набор ID терминов (``> 0`` — включить, ``< 0`` — исключить).
             use_cached_decompress: Использовать ли кэшированную декомпрессию.
             field_name: Имя поля для фильтрации.
             fix_it: Исправлять ли дерево терминов при декомпрессии.
-            trim_ids: Список ID для обрезки дерева терминов.
+            trim_ids: Список ID для обрезки положительного дерева терминов.
+            exclude_value: Дополнительный список ID терминов для исключения (NOT).
             
         Returns:
             QuerySet: Отфильтрованный QuerySet согласно семантическим правилам.
         """
+        pos_ids = []
+        neg_ids = []
+        if value is not None:
+            for raw in value:
+                ix = int(raw)
+                if ix > 0:
+                    pos_ids.append(ix)
+                elif ix < 0:
+                    neg_ids.append(-ix)
+        if exclude_value is not None:
+            for raw in exclude_value:
+                ix = abs(int(raw))
+                if ix > 0:
+                    neg_ids.append(ix)
+        pos_ids = uniq(pos_ids) if pos_ids else []
+        neg_ids = uniq(neg_ids) if neg_ids else []
+
         decompress = TermModel.cached_decompress if use_cached_decompress else TermModel.decompress
-        tree = decompress(value, fix_it)
+        tree = decompress(pos_ids, fix_it)
         if trim_ids is not None:
             # "обрезаем" дерево в случаи необходимости
             tree = tree.soft_trim(trim_ids)
         result = self
         # формируем логическое выражение фильтра
-        expression = tree.root.term.make_expression(term_info=tree.root, field_name=field_name)
-        if expression is not None:
-            # save semantic filters flag for future use
+        pos_expression = tree.root.term.make_expression(term_info=tree.root, field_name=field_name)
+        if pos_expression is not None:
+            # save semantic filters flag for future use (defines positive facet boundary)
             setattr(tree, '_has_semantic_filters', True)
+
+        not_expression = None
+        if neg_ids:
+            setattr(tree, '_excluded_term_ids', tuple(neg_ids))
+            expand_excl = (
+                TermModel.cached_expand_excluded_term_ids
+                if use_cached_decompress
+                else TermModel.expand_excluded_term_ids
+            )
+            expanded_excl = expand_excl(neg_ids)
+            if expanded_excl:
+                excl_q = (
+                    models.Q(**{field_name + '__in': expanded_excl})
+                    if len(expanded_excl) > 1
+                    else models.Q(**{field_name: expanded_excl[0]})
+                )
+                not_expression = semantic_not(excl_q)
+
+        expression = semantic_and([pos_expression, not_expression])
+        if expression is not None:
             result = result._apply_semantic_expression(expression)
         result.semantic_filter_meta = tree
         return result
@@ -318,10 +368,10 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
         """
         RUS: Применяет логическое выражение семантического фильтра (`SemanticNode`).
 
-        Пока размер КНФ не превышает `EDW_SEMANTIC_FILTER['cnf_limit']`, фильтр — цепочка
-        подзапросов EXISTS (по одному на конъюнкт): PostgreSQL сводит их в semi join, это
-        лучший план для типичных витрин. Если ИЛИ над И раскрывается в КНФ экспоненциально,
-        выражение компилируется как есть: число EXISTS линейно по числу выбранных терминов.
+        Положительные конъюнкты (пока размер КНФ не превышает `EDW_SEMANTIC_FILTER['cnf_limit']`)
+        компилируются в цепочку подзапросов EXISTS (semi join в PostgreSQL), а узлы отрицания
+        `SemanticNode('not')` верхнего уровня объединяются по закону де Моргана в один
+        анти-джойн `~Exists(...)`.
         """
         through, entity_fk, _ = self._terms_through()
         base_qs = through.objects.values(entity_fk)
@@ -329,22 +379,35 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
         def exists(q):
             return Exists(base_qs.filter(**{entity_fk: OuterRef('pk')}).filter(q))
 
-        result = self
-        if expression.cnf_size <= edw_settings.get_semantic_filter_setting('cnf_limit'):
-            for q in expression.to_cnf():
-                result = result.filter(exists(q))
-            return result
-
         def compile_node(node):
             if node.kind == 'q':
                 return models.Q(exists(node.q))
+            if node.kind == 'not':
+                return ~models.Q(exists(node.q))
             parts = [compile_node(child) for child in node.children]
             return reduce(AND if node.kind == 'and' else OR, parts)
 
-        children = expression.children if expression.kind == 'and' else [expression]
-        for child in children:
-            # конъюнкты верхнего уровня — отдельные условия: простые EXISTS остаются semi join
-            result = result.filter(compile_node(child))
+        result = self
+        top_nodes = expression.children if expression.kind == 'and' else [expression]
+        not_nodes = [n for n in top_nodes if n.kind == 'not']
+        pos_nodes = [n for n in top_nodes if n.kind != 'not']
+
+        if pos_nodes:
+            pos_expr = semantic_and(pos_nodes)
+            if pos_expr is not None:
+                if not pos_expr.has_not and pos_expr.cnf_size <= edw_settings.get_semantic_filter_setting('cnf_limit'):
+                    for q in pos_expr.to_cnf():
+                        result = result.filter(exists(q))
+                else:
+                    children = pos_expr.children if pos_expr.kind == 'and' else [pos_expr]
+                    for child in children:
+                        # конъюнкты верхнего уровня — отдельные условия: простые EXISTS остаются semi join
+                        result = result.filter(compile_node(child))
+
+        if not_nodes:
+            merged_not_q = reduce(OR, (n.q for n in not_nodes))
+            result = result.filter(~exists(merged_not_q))
+
         return result
 
     def force_index(self, index_name=None):

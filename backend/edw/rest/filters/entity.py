@@ -50,6 +50,7 @@ class BaseEntityFilter(filters.FilterSet):
     BaseEntityFilter
     """
     terms = MethodFilter(widget=CSVWidget(), label=_("Terms"))
+    exclude_terms = MethodFilter(widget=CSVWidget(), label=_("Excluded terms"))
     data_mart_pk = MethodFilter(label=_("Data mart"))
 
     def __init__(self, data, **kwargs):
@@ -78,8 +79,20 @@ class BaseEntityFilter(filters.FilterSet):
         """
         return serializers.ListField(child=serializers.IntegerField()).to_internal_value(value)
 
+    @cached_property
+    @get_from_underscore_or_data('exclude_terms', [], parse_query)
+    def raw_exclude_terms(self, value):
+        """
+        :return: raw string tokens from `self._exclude_terms` or `self.data['exclude_terms']`, default: []
+        """
+        return serializers.ListField(child=serializers.CharField()).to_internal_value(value)
+
     def filter_terms(self, name, queryset, value):
         msg = "Method filter_terms() must be implemented by subclass: `{}`"
+        raise NotImplementedError(msg.format(self.__class__.__name__))
+
+    def filter_exclude_terms(self, name, queryset, value):
+        msg = "Method filter_exclude_terms() must be implemented by subclass: `{}`"
         raise NotImplementedError(msg.format(self.__class__.__name__))
 
     @cached_property
@@ -120,6 +133,10 @@ class BaseEntityFilter(filters.FilterSet):
     @cached_property
     def data_mart_term_ids(self):
         return self.data_mart.active_terms_ids if self.data_mart else []
+
+    @cached_property
+    def data_mart_exclude_term_ids(self):
+        return self.data_mart.active_exclude_terms_ids if self.data_mart else []
 
     def filter_data_mart_pk(self, name, queryset, value):
         msg = "Method filter_data_mart_pk() must be implemented by subclass: `{}`"
@@ -296,42 +313,119 @@ class EntityFilter(BaseEntityFilter):
             queryset = queryset.instance_of(dm_entities_model)
 
         self.data['_initial_queryset'] = initial_queryset = initial_queryset.semantic_filter(
-            self.data_mart_term_ids, use_cached_decompress=self.use_cached_decompress, fix_it=True)
+            self.data_mart_term_ids,
+            use_cached_decompress=self.use_cached_decompress,
+            fix_it=True,
+            exclude_value=self.data_mart_exclude_term_ids or None,
+        )
 
         self.data['_initial_filter_meta'] = initial_queryset.semantic_filter_meta
-        if 'terms' in self.data:
+        if 'terms' in self.data or 'exclude_terms' in self.data:
             return queryset
 
-        queryset = queryset.semantic_filter(self.data_mart_term_ids, use_cached_decompress=self.use_cached_decompress,
-                                            fix_it=True)
+        queryset = queryset.semantic_filter(
+            self.data_mart_term_ids,
+            use_cached_decompress=self.use_cached_decompress,
+            fix_it=True,
+            exclude_value=self.data_mart_exclude_term_ids or None,
+        )
 
+        self.data['_terms_filter_meta'] = queryset.semantic_filter_meta
+        return queryset
+
+    def _resolve_exclude_term_ids(self):
+        """
+        Resolve `exclude_terms` tokens (integer IDs or authorized term paths/slugs).
+        Returns `(resolved_ids, failed_closed)`.
+        """
+        from edw.rest.analytics import authorized_active_terms, resolve_authorized_term
+
+        tokens = self.raw_exclude_terms
+        if not tokens:
+            return [], False
+        auth_terms = None
+        resolved = []
+        for raw_item in tokens:
+            raw_str = str(raw_item).strip()
+            if not raw_str:
+                continue
+            cleaned = raw_str[1:].strip() if raw_str[:1] in ('-', '!') else raw_str
+            if not cleaned:
+                raise serializers.ValidationError({'exclude_terms': _('Invalid term reference.')})
+            if cleaned.lstrip('-').isascii() and cleaned.lstrip('-').isdigit():
+                pk = int(cleaned)
+                if pk <= 0:
+                    return [], True
+                resolved.append(pk)
+            else:
+                if auth_terms is None:
+                    auth_terms = authorized_active_terms(request=getattr(self, 'request', None))
+                term = resolve_authorized_term(cleaned, auth_terms, 'exclude_terms')
+                resolved.append(term.pk)
+        return resolved, False
+
+    def _apply_terms_and_exclusions(self, queryset):
+        if getattr(self, '_terms_and_exclusions_applied', False):
+            return queryset
+        self._terms_and_exclusions_applied = True
+
+        selected_signed = list(self.term_ids)
+        explicit_excl, failed_closed = self._resolve_exclude_term_ids()
+        if failed_closed or any(pk == 0 for pk in selected_signed):
+            return queryset.none()
+
+        if not selected_signed and not explicit_excl:
+            if self.data_mart_id is not None:
+                queryset = queryset.semantic_filter(
+                    self.data_mart_term_ids,
+                    use_cached_decompress=self.use_cached_decompress,
+                    fix_it=True,
+                    exclude_value=self.data_mart_exclude_term_ids or None,
+                )
+                self.data['_terms_filter_meta'] = queryset.semantic_filter_meta
+            return queryset
+
+        if edw_settings.resolve_rest_callable('term_queryset_filter') is not None:
+            candidate_ids = {abs(pk) for pk in selected_signed} | {abs(pk) for pk in explicit_excl}
+            if candidate_ids:
+                scoped_ids = set(
+                    edw_settings.filter_rest_queryset(
+                        'term_queryset_filter',
+                        TermModel.objects.filter(pk__in=candidate_ids),
+                        request=getattr(self, 'request', None),
+                    ).values_list('pk', flat=True)
+                )
+                if not candidate_ids.issubset(scoped_ids):
+                    return queryset.none()
+
+        combined_user_signed = list(selected_signed)
+        seen_neg = {-pk for pk in combined_user_signed if pk < 0}
+        for pk in explicit_excl:
+            if pk not in seen_neg:
+                combined_user_signed.append(-pk)
+                seen_neg.add(pk)
+        self.data['_terms_ids'] = combined_user_signed
+
+        filter_input = list(combined_user_signed)
+        filter_input.extend(self.data_mart_term_ids)
+
+        queryset = queryset.semantic_filter(
+            filter_input,
+            use_cached_decompress=self.use_cached_decompress,
+            fix_it=False,
+            trim_ids=self.data_mart_term_ids if self.data_mart_term_ids else None,
+            exclude_value=self.data_mart_exclude_term_ids or None,
+        )
         self.data['_terms_filter_meta'] = queryset.semantic_filter_meta
         return queryset
 
     def filter_terms(self, name, queryset, value):
         self._term_ids = value
-        if not self.term_ids:
-            return queryset
-        self.data['_terms_ids'] = self.term_ids
-        selected = self.term_ids[:]
-        if edw_settings.resolve_rest_callable('term_queryset_filter') is not None:
-            candidate_ids = {abs(pk) for pk in selected}
-            scoped_ids = set(
-                edw_settings.filter_rest_queryset(
-                    'term_queryset_filter',
-                    TermModel.objects.filter(pk__in=candidate_ids),
-                    request=getattr(self, 'request', None),
-                ).values_list('pk', flat=True)
-            )
-            if any(pk > 0 and pk not in scoped_ids for pk in selected):
-                return queryset.none()
-            selected = [pk for pk in selected if abs(pk) in scoped_ids]
-        selected.extend(self.data_mart_term_ids)
+        return self._apply_terms_and_exclusions(queryset)
 
-        queryset = queryset.semantic_filter(selected, use_cached_decompress=self.use_cached_decompress, fix_it=False,
-                                            trim_ids=self.data_mart_term_ids if self.data_mart_term_ids else None)
-        self.data['_terms_filter_meta'] = queryset.semantic_filter_meta
-        return queryset
+    def filter_exclude_terms(self, name, queryset, value):
+        self._raw_exclude_terms = value
+        return self._apply_terms_and_exclusions(queryset)
 
     @cached_property
     @get_from_underscore_or_data('subj', [], parse_query)

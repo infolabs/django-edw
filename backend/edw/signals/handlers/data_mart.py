@@ -91,10 +91,31 @@ def invalidate_after_terms_set_changed(sender, instance, **kwargs):
                 instance.terms.remove(*list(pk_set_difference))
                 del instance._during_terms_normalization
 
-    elif action in ['post_add', 'post_remove']:
+    elif action in ['post_add', 'post_remove', 'post_clear']:
+        instance.__dict__.pop('active_terms_ids', None)
         # clear cache
         keys = get_data_mart_all_active_terms_keys()
         cache.delete_many(keys)
+
+
+ExcludeModel = DataMartModel.exclude_terms.through
+@receiver(m2m_changed, sender=ExcludeModel, dispatch_uid=make_dispatch_uid(
+    m2m_changed, 'invalidate_after_exclude_terms_set_changed', ExcludeModel))
+def invalidate_after_exclude_terms_set_changed(sender, instance, **kwargs):
+    action = kwargs.pop('action', None)
+    if action in ['pre_remove', 'pre_add']:
+        if getattr(instance, '_during_terms_validation', False):
+            return
+        if instance.system_flags and instance.system_flags.change_terms_restriction:
+            pk_set = kwargs.pop('pk_set', None)
+            if pk_set is not None:
+                pk_set.clear()
+            return
+    elif action in ['post_add', 'post_remove', 'post_clear']:
+        instance.__dict__.pop('active_exclude_terms_ids', None)
+        if instance.id is not None:
+            cache.delete_many(get_HTML_snippets_keys(instance))
+        EntityModel.clear_data_mart_cache_buffer()
 
 
 def invalidate_data_mart_before_save(sender, instance, **kwargs):

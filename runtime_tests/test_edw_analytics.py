@@ -237,3 +237,155 @@ def test_data_mart_principal_scope_hook_restricts_agent_without_hiding_from_huma
         dm_all = api_client.get('/edw/api/data-marts/').json()
         all_slugs = {d['slug'] for d in dm_all['results']}
         assert {'mart-a', 'mart-b'} <= all_slugs
+
+
+def test_semantic_not_operator_signed_terms_exclude_terms_and_datamart_exclusions(api_client, entity_types):
+    groups = Term.objects.create(
+        name='Groups NOT', slug='groups-not', semantic_rule=Term.OR_RULE, active=True,
+    )
+    neuro = Term.objects.create(
+        name='Neuro NOT', slug='neuro-not', parent=groups, semantic_rule=Term.OR_RULE, active=True,
+    )
+    cmt = Term.objects.create(name='CMT NOT', slug='cmt-not', parent=neuro, active=True)
+    sma = Term.objects.create(name='SMA NOT', slug='sma-not', parent=neuro, active=True)
+    epilepsy = Term.objects.create(name='Epilepsy NOT', slug='epilepsy-not', parent=groups, active=True)
+
+    kinship = Term.objects.create(
+        name='Kinship XOR', slug='kinship-xor', semantic_rule=Term.XOR_RULE, active=True,
+    )
+    proband = Term.objects.create(name='Proband', slug='proband-not', parent=kinship, active=True)
+    mother = Term.objects.create(name='Mother', slug='mother-not', parent=kinship, active=True)
+    sibling = Term.objects.create(name='Sibling', slug='sibling-not', parent=kinship, active=True)
+
+    excl_hpo_root = Term.objects.create(
+        name='Excluded HPO NOT', slug='excl-hpo-not', semantic_rule=Term.OR_RULE, active=True,
+    )
+    seiz_excl = Term.objects.create(
+        name='Seizures excl',
+        slug='seiz-excl-not',
+        parent=excl_hpo_root,
+        system_flags=Term.system_flags.exact_match,
+        active=True,
+    )
+    focal_excl = Term.objects.create(
+        name='Focal seizures excl',
+        slug='focal-excl-not',
+        parent=seiz_excl,
+        system_flags=Term.system_flags.exact_match,
+        active=True,
+    )
+
+    secret_term = Term.objects.create(name='Secret NOT', slug='secret-not', active=True)
+
+    # e1: CMT + Proband + focal_excl
+    e1 = ContractEntity.objects.create(name='E1 CMT proband', active=True)
+    e1.terms.add(cmt, proband, focal_excl)
+
+    # e2: SMA + Proband + seiz_excl + focal_excl
+    e2 = ContractEntity.objects.create(name='E2 SMA proband', active=True)
+    e2.terms.add(sma, proband, seiz_excl, focal_excl)
+
+    # e3: CMT + Epilepsy + Mother + secret_term
+    e3 = ContractEntity.objects.create(name='E3 CMT+Epilepsy mother', active=True)
+    e3.terms.add(cmt, epilepsy, mother, secret_term)
+
+    # e4: Epilepsy + Sibling
+    e4 = ContractEntity.objects.create(name='E4 Epilepsy sibling', active=True)
+    e4.terms.add(epilepsy, sibling)
+
+    mart = DataMart.objects.create(name='NOT Mart', slug='not-mart', active=True)
+    mart.terms.add(entity_types['root'], groups, kinship, excl_hpo_root)
+
+    # 1) Parent [+] + Child [-]: neuro AND NOT sma -> matches e1 and e3 (excludes e2)
+    r1 = api_client.get(
+        '/edw/api/data-marts/{}/entities/'.format(mart.pk),
+        {'terms': '{},-{}'.format(neuro.pk, sma.pk)},
+    )
+    assert r1.status_code == 200, r1.content[:400]
+    b1 = r1.json()
+    assert {o['id'] for o in b1['results']['objects']} == {e1.pk, e3.pk}
+    assert b1['results']['meta']['terms_ids'] == [neuro.pk, -sma.pk]
+    real_1 = set(b1['results']['meta']['real_terms_ids'])
+    assert cmt.pk in real_1
+    assert sma.pk not in real_1
+
+    # 2) Subtree exclusion + multiple XOR exclusions: NOT neuro AND NOT sibling -> empty!
+    #    NOT mother AND NOT sibling -> leaves e1 and e2 (both probands)
+    r2 = api_client.get(
+        '/edw/api/data-marts/{}/entities/'.format(mart.pk),
+        {'terms': '-{},-{}'.format(mother.pk, sibling.pk)},
+    )
+    assert r2.status_code == 200
+    assert {o['id'] for o in r2.json()['results']['objects']} == {e1.pk, e2.pk}
+
+    # 3) exact_match=True exclusion: NOT seiz_excl must exclude ONLY e2, keeping e1 (which has child focal_excl)!
+    r3 = api_client.get(
+        '/edw/api/data-marts/{}/entities/'.format(mart.pk),
+        {'terms': '{},-{}'.format(proband.pk, seiz_excl.pk)},
+    )
+    assert r3.status_code == 200
+    assert [o['id'] for o in r3.json()['results']['objects']] == [e1.pk]
+
+    # 4) Explicit exclude_terms (by slug/path) works identically across list, pivot, and facet-counts
+    piv = api_client.get(
+        '/edw/api/data-marts/{}/entities/pivot/'.format(mart.pk),
+        {'rows': 'kinship-xor', 'exclude_terms': 'epilepsy-not'},
+    )
+    assert piv.status_code == 200, piv.content[:400]
+    pbody = piv.json()
+    assert pbody['total_distinct_entities'] == 2
+    assert [r['slug'] for r in pbody['rows']] == ['proband-not']
+    assert pbody['row_totals'] == [2]
+
+    facets = api_client.get(
+        '/edw/api/data-marts/{}/entities/facet-counts/'.format(mart.pk),
+        {'parent': 'groups-not', 'terms': '-{}'.format(epilepsy.pk)},
+    )
+    assert facets.status_code == 200
+    f_slugs = {f['slug']: f['entity_count'] for f in facets.json()['facets']}
+    assert f_slugs.get('neuro-not') == 2
+    assert 'epilepsy-not' not in f_slugs
+
+    # 5) DataMart.exclude_terms automatically scopes list, pivot, facet-counts, and detail serializer
+    clean_mart = DataMart.objects.create(name='No Epilepsy Mart', slug='no-epilepsy-mart', active=True)
+    clean_mart.terms.add(entity_types['root'], groups, kinship)
+    clean_mart.exclude_terms.add(epilepsy)
+
+    dm_detail = api_client.get('/edw/api/data-marts/{}/'.format(clean_mart.pk)).json()
+    assert dm_detail['exclude_terms'] == [epilepsy.pk]
+
+    dm_ents = api_client.get('/edw/api/data-marts/{}/entities/'.format(clean_mart.pk)).json()
+    assert {o['id'] for o in dm_ents['results']['objects']} == {e1.pk, e2.pk}
+
+    # 6) /terms/tree/?selected=-cmt.pk expands ancestor path down to cmt so UI shows deep excluded node
+    tree_resp = api_client.get(
+        '/edw/api/data-marts/{}/terms/tree/'.format(mart.pk),
+        {'selected': '-{}'.format(cmt.pk)},
+    )
+    assert tree_resp.status_code == 200
+    groups_node = next(n for n in tree_resp.json() if n['id'] == groups.pk)
+    neuro_node = next(n for n in groups_node['children'] if n['id'] == neuro.pk)
+    assert any(c['id'] == cmt.pk for c in neuro_node['children'])
+
+    # 7) Fail-closed security: unauthorized negated term must NOT leak oracle difference (returns 0)
+    def hide_secret(qs, request=None, view=None):
+        return qs.exclude(pk=secret_term.pk)
+
+    with override_settings(EDW_REST={'term_queryset_filter': hide_secret}):
+        neg_secret = api_client.get(
+            '/edw/api/data-marts/{}/entities/'.format(mart.pk),
+            {'terms': '-{}'.format(secret_term.pk)},
+        ).json()
+        assert neg_secret['count'] == 0
+
+        excl_secret_id = api_client.get(
+            '/edw/api/data-marts/{}/entities/'.format(mart.pk),
+            {'exclude_terms': str(secret_term.pk)},
+        ).json()
+        assert excl_secret_id['count'] == 0
+
+        excl_secret_slug = api_client.get(
+            '/edw/api/data-marts/{}/entities/'.format(mart.pk),
+            {'exclude_terms': 'secret-not'},
+        )
+        assert excl_secret_slug.status_code == 400

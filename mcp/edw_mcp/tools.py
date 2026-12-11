@@ -107,7 +107,10 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
         max_depth = int(args.get("max_depth") or 2)
         branch_limit = int(args.get("branch_limit") or 25)
         scope = str(args.get("scope") or "authorized")
-        terms_csv, resolved_filter = client.resolve_term_ids_csv(args.get("terms"))
+        terms_csv, resolved_filter = client.resolve_term_ids_csv(
+            args.get("terms"),
+            args.get("exclude_terms"),
+        )
         payload = client.facet_counts(
             dm_ref,
             parent=parent,
@@ -122,6 +125,14 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
             f"Карта фасетов витрины `{dm_info.get('slug')}` (**{dm_info.get('name')}**, модель `{dm_info.get('entity_model', 'entity')}`):",
             f"Всего уникальных объектов в выборке: **{payload.get('total_distinct_entities', 0)}** (режим `{payload.get('execution_mode')}`)",
         ]
+        if resolved_filter:
+            lines.append(
+                "Активный фильтр: "
+                + ", ".join(
+                    f"{'− ' if t.get('_negated') else ''}`{t.get('path')}` ({t.get('name')})"
+                    for t in resolved_filter
+                )
+            )
 
         def render_tree(nodes: list[dict[str, Any]], indent: int = 0) -> None:
             prefix = "  " * indent
@@ -173,7 +184,12 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                     "terms": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Необязательный предфильтр выборки (массив `path` или `slug` терминов).",
+                        "description": "Необязательный предфильтр выборки (`path` или `slug` терминов; для отрицания NOT допустим префикс `!` или `-`).",
+                    },
+                    "exclude_terms": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Необязательный список исключаемых терминов (оператор NOT: исключает сам термин и его активных потомков, либо точный узел для `exact_match`).",
                     },
                     "search": {"type": "string", "description": "Необязательный текстовый фильтр по разрешённым кодам сущностей."},
                 },
@@ -245,7 +261,10 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
         if not dm_ref:
             raise ValueError("Параметр 'data_mart' (slug витрины) обязателен.")
         dm = client.resolve_datamart(dm_ref)
-        terms_csv, resolved_terms = client.resolve_term_ids_csv(args.get("terms"))
+        terms_csv, resolved_terms = client.resolve_term_ids_csv(
+            args.get("terms"),
+            args.get("exclude_terms"),
+        )
         limit = min(50, max(1, int(args.get("limit") or 15)))
         offset = max(0, int(args.get("offset") or 0))
         data, raw_bytes = client.get_json(
@@ -270,7 +289,7 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
         ]
         if resolved_terms:
             applied = ", ".join(
-                f"{'-' if t.get('_negated') else ''}`{t.get('path')}` ({t.get('name')})"
+                f"{'− ' if t.get('_negated') else ''}`{t.get('path')}` ({t.get('name')})"
                 for t in resolved_terms
             )
             lines.append(f"Семантический фильтр: {applied}")
@@ -312,8 +331,9 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
             name="edw_query_entities",
             title="Семантическая выборка объектов из витрины EDW",
             description=(
-                "Выполняет семантическую фильтрацию объектов витрины EDW без SQL по массиву терминов (`path` или `slug`, "
-                "отрицание через префикс `-`), возвращает общее число совпадений, сводные агрегаты выборки и компактный список карточек без ПДн."
+                "Выполняет семантическую фильтрацию объектов витрины EDW без SQL по массиву терминов (`path` или `slug`), "
+                "включая булево исключение NOT (`exclude_terms` или префикс `!`/`-` в `terms` — исключает ветку с потомками), "
+                "возвращает общее число совпадений, сводные агрегаты выборки и компактный список карточек без ПДн."
             ),
             input_schema={
                 "type": "object",
@@ -322,7 +342,12 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                     "terms": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Список `path` или `slug` терминов (например `['stand-themes/kinship-role/sibling', 'stand-themes/inheritance/autosomal-recessive']`).",
+                        "description": "Список включаемых `path` или `slug` терминов (поддерживается и префикс исключения `!` / `-`, например `['orphan-diseases/neuro', '!orphan-diseases/sma']`).",
+                    },
+                    "exclude_terms": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Список исключаемых `path` или `slug` терминов (оператор NOT: исключает объекты с этим термином или любым его активным потомком).",
                     },
                     "search": {"type": "string", "description": "Поиск по публичным кодам/референсам объектов."},
                     "ordering": {"type": "string", "description": "Поле сортировки (например `-created_at`)."},
@@ -346,7 +371,10 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
         top_n = min(200, max(1, int(args.get("top_n") or 30)))
         include_empty = bool(args.get("include_empty", False))
         chart_type = str(args.get("chart_type") or "auto").strip().lower()
-        terms_csv, resolved_terms = client.resolve_term_ids_csv(args.get("terms"))
+        terms_csv, resolved_terms = client.resolve_term_ids_csv(
+            args.get("terms"),
+            args.get("exclude_terms"),
+        )
 
         payload = client.pivot(
             data_mart=dm_ref,
@@ -390,7 +418,11 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
         ]
         if resolved_terms:
             lines.append(
-                "- Предфильтр: " + ", ".join(f"`{t.get('path')}` ({t.get('name')})" for t in resolved_terms)
+                "- Предфильтр: "
+                + ", ".join(
+                    f"{'− ' if t.get('_negated') else ''}`{t.get('path')}` ({t.get('name')})"
+                    for t in resolved_terms
+                )
             )
 
         if c_axis and cols_list:
@@ -457,7 +489,12 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                     "terms": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Необязательный предфильтр выборки (`path` или `slug` терминов).",
+                        "description": "Необязательный предфильтр выборки (`path` или `slug` терминов; для отрицания NOT допустим префикс `!` или `-`).",
+                    },
+                    "exclude_terms": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Необязательный список исключаемых терминов (оператор NOT: исключает ветку и её активных потомков из когорты перед построением среза).",
                     },
                     "search": {"type": "string", "description": "Необязательный фильтр по коду/референсу."},
                     "top_n": {"type": "integer", "description": "Максимум корзин по каждой оси (1..200, по умолчанию 30)."},

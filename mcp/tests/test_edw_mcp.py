@@ -72,6 +72,7 @@ class FakeEdwClient(EdwClient):
             return data, 150600
 
         if path.endswith("/entities/"):
+            self.last_entities_params = dict(params)
             data = {"count": 43, "results": {"meta": {"real_terms_ids": [100, 101, 200, 201], "aggregation": {"cases": 43}}, "objects": [{"id": 1, "entity_name": "Case BIO-001", "case_id": "BIO-001"}]}}
             return data, 86000
 
@@ -141,6 +142,32 @@ class EdwMcpTests(unittest.TestCase):
         self.assertFalse(piv["isError"])
         self.assertEqual(piv["structuredContent"]["execution_mode"], "client_fallback_stage0")
         self.assertEqual(piv["structuredContent"]["matrix"], [[43]])
+
+    def test_not_operator_bang_dash_and_exclude_terms_in_edw_mcp(self):
+        fake = FakeEdwClient()
+        srv = create_server(client=fake)
+        res = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "edw_query_entities",
+                "arguments": {
+                    "data_mart": "cases-biobank-registry",
+                    "terms": ["orphan-diseases", "!orphan-diseases/neuro"],
+                    "exclude_terms": ["added-year/2025"],
+                },
+            },
+        })["result"]
+        self.assertFalse(res["isError"])
+        self.assertEqual(fake.last_entities_params["terms"], "100,-101,-201")
+        sc = res["structuredContent"]
+        self.assertEqual(
+            [(t["id"], t["negated"]) for t in sc["applied_terms"]],
+            [(100, False), (101, True), (201, True)],
+        )
+        self.assertIn("− `orphan-diseases/neuro`", res["content"][0]["text"])
+        self.assertIn("− `added-year/2025`", res["content"][0]["text"])
 
 
 if __name__ == "__main__":

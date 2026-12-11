@@ -344,7 +344,7 @@ class _TermTreeRootSerializer(_TermsFilterMixin, serializers.ListSerializer):
     Term Tree Root Serializer
     """
     def get_selected_terms(self):
-        selected = self.selected[:]
+        selected = [abs(pk) for pk in self.selected if pk != 0]
         has_selected = bool(selected)
         has_data_mart = bool(self.data_mart)
 

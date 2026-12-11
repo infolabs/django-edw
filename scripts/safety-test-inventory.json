@@ -9,6 +9,7 @@
         "runtime_tests.test_edw_analytics::test_entity_facet_counts_and_authorized_scope_outside_datamart_terms",
         "runtime_tests.test_edw_analytics::test_entity_pivot_overlapping_and_exclusive_axes_and_unassigned",
         "runtime_tests.test_edw_analytics::test_exact_match_term_flag_in_semantic_filter_real_terms_and_pivot",
+        "runtime_tests.test_edw_analytics::test_semantic_not_operator_signed_terms_exclude_terms_and_datamart_exclusions",
         "runtime_tests.test_edw_rest_policy::test_edw_rest_queryset_scoping_tree_depth_and_disabled_additional_attrs",
         "runtime_tests.test_edw_rest_policy::test_edw_rest_read_only_permissions_and_cache_control",
         "runtime_tests.test_edw_rest_policy::test_excluded_fields_are_stripped_from_entity_ordering",

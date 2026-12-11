@@ -55,6 +55,20 @@ def test_datamart_active_terms_ids():
     assert fresh.active_terms_ids == [active_term.pk]
 
 
+def test_datamart_active_exclude_terms_ids():
+    data_mart = DataMart.objects.create(name='DM Excl', slug='dm-excl')
+    excl_a = Term.objects.create(name='Excl A', slug='excl-a', active=True)
+    excl_inactive = Term.objects.create(name='Excl Inactive', slug='excl-inactive', active=False)
+    data_mart.exclude_terms.set([excl_a, excl_inactive])
+
+    fresh = DataMart.objects.get(pk=data_mart.pk)
+    assert fresh.active_exclude_terms_ids == [excl_a.pk]
+    # Signal invalidates cached_property on in-memory instance
+    excl_b = Term.objects.create(name='Excl B', slug='excl-b', active=True)
+    fresh.exclude_terms.add(excl_b)
+    assert sorted(fresh.active_exclude_terms_ids) == sorted([excl_a.pk, excl_b.pk])
+
+
 def test_datamart_entities_model_without_type_terms():
     data_mart = DataMart.objects.create(name='DM', slug='dm')
     assert data_mart.entities_model is ContractEntity

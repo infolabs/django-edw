@@ -238,17 +238,21 @@ class EdwClient:
         self._terms_cache = (now, items)
         return items
 
-    def resolve_term_ref(self, ref: str | int) -> dict[str, Any]:
-        """Resolve id | path | slug against authorized /edw/api/terms/."""
+    def resolve_term_ref(self, ref: str | int, *, force_negated: bool = False) -> dict[str, Any]:
+        """Resolve id | path | slug (with optional leading '-' or '!' NOT prefix) against authorized /edw/api/terms/."""
         raw = str(ref).strip()
-        neg = raw.startswith("-")
-        token = raw[1:].strip() if neg else raw
+        neg = force_negated
+        while raw[:1] in ("-", "!"):
+            neg = True
+            raw = raw[1:].strip()
+        token = raw
         if not token:
             raise ValueError("Empty term reference.")
         if token.isascii() and token.isdigit():
             data, _ = self.get_json(f"/edw/api/terms/{int(token)}/")
-            data["_negated"] = neg
-            return data
+            out = dict(data)
+            out["_negated"] = neg
+            return out
 
         norm = token.strip("/")
         # Exact path search first
@@ -256,36 +260,65 @@ class EdwClient:
         path_hits = by_path.get("results", by_path) if isinstance(by_path, dict) else by_path
         for t in path_hits or []:
             if t.get("path") == norm:
-                t["_negated"] = neg
-                return t
+                out = dict(t)
+                out["_negated"] = neg
+                return out
 
         by_slug, _ = self.get_json("/edw/api/terms/", {"slug": norm, "limit": 10})
         slug_hits = by_slug.get("results", by_slug) if isinstance(by_slug, dict) else by_slug
         slug_hits = [t for t in (slug_hits or []) if t.get("slug") == norm]
         if len(slug_hits) == 1:
-            slug_hits[0]["_negated"] = neg
-            return slug_hits[0]
+            out = dict(slug_hits[0])
+            out["_negated"] = neg
+            return out
         if len(slug_hits) > 1:
             roots = [t for t in slug_hits if not t.get("parent_id")]
             if len(roots) == 1:
-                roots[0]["_negated"] = neg
-                return roots[0]
+                out = dict(roots[0])
+                out["_negated"] = neg
+                return out
             paths = ", ".join(str(t.get("path")) for t in slug_hits[:5])
             raise ValueError(f"Ambiguous term slug '{token}'; specify full path ({paths}).")
         raise ValueError(f"Unknown or unauthorized term reference '{token}'.")
 
-    def resolve_term_ids_csv(self, terms: list[str | int] | str | None) -> tuple[str | None, list[dict[str, Any]]]:
-        if not terms:
+    def resolve_term_ids_csv(
+        self,
+        terms: list[str | int] | str | None,
+        exclude_terms: list[str | int] | str | None = None,
+    ) -> tuple[str | None, list[dict[str, Any]]]:
+        def _split_items(val: list[str | int] | str | None) -> list[str]:
+            if not val:
+                return []
+            if isinstance(val, str):
+                return [p.strip() for p in val.split(",") if p.strip()]
+            return [str(p).strip() for p in val if str(p).strip()]
+
+        pos_or_signed = _split_items(terms)
+        explicit_excl = _split_items(exclude_terms)
+        if not pos_or_signed and not explicit_excl:
             return None, []
-        if isinstance(terms, str):
-            raw_list = [p.strip() for p in terms.split(",") if p.strip()]
-        else:
-            raw_list = [str(p).strip() for p in terms if str(p).strip()]
-        if not raw_list:
-            return None, []
-        resolved = [self.resolve_term_ref(item) for item in raw_list]
-        ids = [f"-{t['id']}" if t.get("_negated") else str(t["id"]) for t in resolved]
-        return ",".join(ids), resolved
+
+        resolved: list[dict[str, Any]] = []
+        ids: list[str] = []
+        seen_signed: set[str] = set()
+
+        for item in pos_or_signed:
+            t = self.resolve_term_ref(item)
+            sid = f"-{t['id']}" if t.get("_negated") else str(t["id"])
+            if sid not in seen_signed:
+                seen_signed.add(sid)
+                ids.append(sid)
+                resolved.append(t)
+
+        for item in explicit_excl:
+            t = self.resolve_term_ref(item, force_negated=True)
+            sid = f"-{t['id']}"
+            if sid not in seen_signed:
+                seen_signed.add(sid)
+                ids.append(sid)
+                resolved.append(t)
+
+        return (",".join(ids) if ids else None), resolved
 
     # ------------------------------------------------------------------
     # Facet Counts & Pivot (Stage 1 server action + Stage 0 fallback)
