@@ -11,7 +11,7 @@ Connecting an LLM agent to an enterprise or clinical data store via raw SQL or s
 2. **Ontology & multi-label arithmetic errors**: LLMs routinely hallucinate counts when asked to manually traverse a 37,000-edge DAG in context or sum overlapping `OR` facets as if they were disjoint percentages.
 3. **Security & PII exposure**: Giving an agent direct SQL access or full entity dumps risks leaking personal identifiers, raw clinical notes, or unauthorized DataMarts.
 
-Inspired by code-graph tools such as **Graft / Trail**, **`edw_mcp`** (`mcp/edw_mcp/`) turns `django-edw` DataMarts into a **token-budgeted, Zero-SQL, read-only semantic interface** for AI agents.
+Inspired by code-graph tools such as **Graft / Trail**, **`edw_mcp`** (`mcp/edw_mcp/`) turns `django-edw` DataMarts into a **token-budgeted, Zero-SQL semantic analytics & managed CRUD interface** for AI agents.
 
 ---
 
@@ -21,7 +21,7 @@ Inspired by code-graph tools such as **Graft / Trail**, **`edw_mcp`** (`mcp/edw_
 
 | Tier | Package | Responsibility | Tools / Endpoints |
 |---|---|---|---|
-| **Tier 1 — Universal EDW Core** | `edw-mcp` (`mcp/edw_mcp/`, shipped in this repository) | Reusable across **any** `django-edw` project (e-commerce, MDM, biobanks, registries). Zero third-party Python dependencies (pure stdlib JSON-RPC stdio server + bundled interactive HTML/JS MCP App). | `edw_list_datamarts`, `edw_datamart_map`, `edw_search_terms`, `edw_query_entities`, `edw_pivot`, `edw_analytics_workspace` + `ui://edw-mcp/analytics.html` |
+| **Tier 1 — Universal EDW Core** | `edw-mcp` (`mcp/edw_mcp/`, shipped in this repository) | Reusable across **any** `django-edw` project (e-commerce, MDM, biobanks, registries). Zero third-party Python dependencies (pure stdlib JSON-RPC stdio server + bundled interactive HTML/JS MCP App). | **Read (6)**: `edw_list_datamarts`, `edw_datamart_map`, `edw_search_terms`, `edw_query_entities`, `edw_pivot`, `edw_analytics_workspace` · **Managed Write (4)**: `edw_save_datamart`, `edw_delete_datamart`, `edw_manage_term`, `edw_tag_entities` + `ui://edw-mcp/analytics.html` |
 | **Tier 2 — Domain Plugin** | Host project plugin loaded via `EDW_MCP_EXTENSIONS=mydomain_mcp` | Adds domain-specific statistical or interoperability tools while reusing `EdwClient`, auth/TLS handling, Graft telemetry, and `ui://edw-mcp/analytics.html`. | Example (`gogen_mcp`): `gogen_resolve_clinical_concepts`, `gogen_diagnosis_timeline`, `gogen_phenotype_profile` (Fisher exact + BH-FDR), `gogen_export_phenopackets`, `gogen_beacon_query` |
 
 ---
@@ -36,6 +36,12 @@ Inspired by code-graph tools such as **Graft / Trail**, **`edw_mcp`** (`mcp/edw_
 | `edw_query_entities` | Boolean cohort filtering (`terms` supporting `!slug` / `-id` negation, `exclude_terms`, `search`, `ordering`, `limit`) returning compact entity summaries and DataMart aggregations (`edw_aggregations`). |
 | `edw_pivot` | Server-side 1D or 2D cross-tabulation (`data_mart`, `rows`, `cols`, `terms`, `exclude_terms`, `top_n`, `include_empty`, `order`) with compact Markdown table output for the LLM and full structured matrix payload for the interactive UI widget. |
 | `edw_analytics_workspace` | Opens the interactive side-panel **MCP App** (`ui://edw-mcp/analytics.html` — bar/stacked charts, 2D heatmaps, cohort comparison views) in MCP App-capable IDEs. Automatically hidden when `EDW_HEADLESS=1` (e.g., Telegram/chat bots). |
+| `edw_save_datamart` | *(Managed write)* Creates or updates a declarative `DataMart` (`action="create"\|"update"`, `name`, `slug`, optional `source_mart` inheritance, `terms`, boolean `NOT` `exclude_terms`, `relations_spec`, `ordering`, `view_component`, `active`) and returns an immediate `preview_count`. |
+| `edw_delete_datamart` | *(Managed write)* Deletes an agent-owned or operator-authorized custom `DataMart` (`data_mart`, requires `confirm=true`). System-protected DataMarts (`delete_restriction`) are rejected by the backend. |
+| `edw_manage_term` | *(Managed write)* Creates, updates, or deletes custom working `Term` nodes (`action="create"\|"update"\|"delete"`, `parent`, `name`, `slug`, `semantic_rule="OR"\|"XOR"\|"AND"`, `attributes=["characteristic","mark","relation"]`). Under an `AND` container root (such as `stand-themes`), create an `OR`/`XOR` axis folder first and place leaf tags inside that folder. |
+| `edw_tag_entities` | *(Managed write)* Batch semantic annotation and base `Entity` CRUD scoped to a `DataMart` (`data_mart`, `action="tag"\|"untag"\|"set_attributes"\|"create_entity"\|"delete_entity"`, `entity_ids` up to 100 per call, `add_terms`, `remove_terms`, `characteristics`, `marks`, `relations`, `fields`). |
+
+> **Write Tool Gate (`EDW_MCP_ALLOW_WRITES`)**: The 4 write tools are registered when `EDW_MCP_ALLOW_WRITES=1` (default) and omitted completely from `tools/list` when `EDW_MCP_ALLOW_WRITES=0`. Authoritative write authorization is always enforced server-side by `EDW_REST` permissions / `write_backend` (e.g., per-agent `AgentWritePolicy` capabilities in GoGen MDM).
 
 > **Stage-0 Backward Compatibility**: If `edw_mcp` connects to an older `django-edw` instance that lacks `/entities/pivot/` or `/entities/facet-counts/` (`HTTP 404`), `EdwClient` automatically falls back to concurrent bounded `/entities/?limit=1` and `/terms/tree/` probes without breaking agent workflows.
 

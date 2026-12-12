@@ -185,3 +185,66 @@ def test_excluded_fields_are_stripped_from_entity_ordering(api_client, entity_ty
     ).json()
     assert by_allowed['results']['meta']['ordering'] == '-description'
     assert [o['entity_name'] for o in by_allowed['results']['objects']] == ['Alpha', 'Beta']
+
+
+def test_granular_resource_read_only_write_backend_and_datamart_write_specs(api_client, superuser, entity_types):
+    from rest_framework.response import Response
+
+    pos_term = Term.objects.create(name='Pos branch', slug='pos-branch', active=True)
+    neg_term = Term.objects.create(name='Neg branch', slug='neg-branch', active=True)
+    rel_term = Term.objects.create(
+        name='Assigned lead',
+        slug='assigned-lead',
+        active=True,
+        attributes=Term.attributes.is_relation,
+    )
+    subj_obj = ContractEntity.objects.create(name='Lead subject', active=True)
+
+    api_client.force_authenticate(user=superuser)
+
+    # 1. Global read_only=True with resource_read_only={'data_mart': False} opens DataMart CRUD only
+    policy = {
+        'read_only': True,
+        'resource_read_only': {'data_mart': False},
+    }
+    with override_settings(EDW_REST=policy):
+        assert api_client.post('/edw/api/terms/', {'name': 'Blocked', 'slug': 'blocked'}, format='json').status_code == 405
+        create_resp = api_client.post(
+            '/edw/api/data-marts/',
+            {
+                'name': 'Saved Cohort Mart',
+                'slug': 'saved-cohort-mart',
+                'terms_paths': ['pos-branch'],
+                'exclude_terms_paths': ['neg-branch'],
+                'relations_spec': [{'term': 'assigned-lead', 'direction': 'f', 'subjects': [subj_obj.pk]}],
+                'limit': 17,
+                'active': True,
+            },
+            format='json',
+        )
+        assert create_resp.status_code == 201, create_resp.content[:500]
+        created_data = create_resp.json()
+        assert created_data['limit'] == 17
+        assert created_data['terms'] == [pos_term.pk]
+        assert created_data['exclude_terms'] == [neg_term.pk]
+        assert created_data['rel'] == ['{}f'.format(rel_term.pk)]
+        assert created_data['relations_detail'][0]['subjects'] == [subj_obj.pk]
+
+    # 2. Pluggable write_backend intercepts mutations cleanly
+    recorded = []
+
+    class _ProbeWriteBackend(object):
+        def handle_write(self, view, action, request, *args, **kwargs):
+            recorded.append((view.rest_resource_name, action, dict(request.data)))
+            return Response({'intercepted': True, 'action': action}, status=200)
+
+    with override_settings(EDW_REST={'write_backend': _ProbeWriteBackend}):
+        mart_id = created_data['id']
+        patch_resp = api_client.patch(
+            '/edw/api/data-marts/{}/'.format(mart_id),
+            {'name': 'Via Custom Backend'},
+            format='json',
+        )
+        assert patch_resp.status_code == 200
+        assert patch_resp.json() == {'intercepted': True, 'action': 'partial_update'}
+        assert recorded == [('data_mart', 'partial_update', {'name': 'Via Custom Backend'})]

@@ -74,7 +74,10 @@ Host projects harden and scope the entire REST surface via `settings.EDW_REST` (
 
 | Key | Default | Purpose |
 |---|---|---|
-| `read_only` | `False` | Enforces read-only access (`GET`, `HEAD`, `OPTIONS`) across all EDW viewsets; runs authentication and view permissions first so unauthenticated/forbidden callers still receive proper `401`/`403` before `405`. |
+| `read_only` | `False` | Global default read-only toggle (`GET`, `HEAD`, `OPTIONS`) across EDW viewsets; runs authentication and view permissions first so unauthenticated/forbidden callers still receive proper `401`/`403` before `405`. |
+| `resource_read_only` | `{}` | Optional per-resource override map (`{"data_mart": False, "term": False, "entity": False}`) taking precedence over `read_only` via `view.rest_resource_name`. |
+| `resource_permission_classes` | `{}` | Optional per-resource DRF permission class overrides (`{"data_mart": [...], "term": [...], "entity": [...]}`). |
+| `write_backend` | `None` | Optional dotted class/instance implementing `handle_write(view, action, request, *args, **kwargs) -> Response \| None`. Intercepts `create`, `update`, `partial_update`, `destroy`, `bulk_update`, `partial_bulk_update`, and `bulk_destroy` after permission checks (e.g., routing writes through PostgreSQL `SECURITY DEFINER` RPCs while the web DB role retains zero table-level `INSERT`/`UPDATE`/`DELETE` grants). |
 | `enable_auth_urls` | `True` | Toggles `/edw/api/auth/` session/login endpoints. Set `False` when authentication is managed by the host portal. |
 | `enable_rebuild_urls` | `True` | Toggles administrative MPTT tree rebuild endpoints. Set `False` in hardened production/read-only profiles. |
 | `authentication_classes` | `None` | Custom list of DRF authentication classes (or dotted import paths) overriding `REST_FRAMEWORK` defaults for EDW routes. |
@@ -88,6 +91,10 @@ Host projects harden and scope the entire REST surface via `settings.EDW_REST` (
 | `entity_queryset_filter` | `None` | Callable enforcing row-level security (RLS) on `Entity` querysets across list, detail, `pivot`, and `facet-counts`. |
 | `term_facets` | `True` | Controls whether list endpoints compute `potential_terms_ids` / `real_terms_ids` (`?facets=false` skips computation per request). |
 
+### 2.1. Managed REST CRUD, DRF Browsable API & Writable `DataMart` Specs
+- **`EdwBulkSafeMetadata` for DRF Browsable API**: DRF's default `SimpleMetadata` calls `view.get_object()` whenever `PUT` is among `allowed_methods`, which crashes on `BulkModelViewSet` collection routes (`/edw/api/data-marts/`, `/edw/api/terms/`, `/edw/api/entities/`) where `PUT` represents `bulk_update` without a URL `pk`. `BaseModelViewSet` uses `EdwBulkSafeMetadata` so collection `OPTIONS` and DRF Browsable API HTML forms render cleanly across both list and detail endpoints.
+- **Writable `DataMartDetailSerializer` fields**: Full REST CRUD on `/edw/api/data-marts/` supports writable `active`, `limit` (`DataMartLimitField`), positive `terms` / `terms_paths`, negative boolean `NOT` exclusions `exclude_terms` / `exclude_terms_paths`, relational filters `relations_spec` (`[{"term_id": ..., "direction": "f"|"b"|"r", "subject_ids": [...]}]`), and read-only introspection `relations_detail`.
+
 ### Additional Hardening Settings
 - **`REST_FRAMEWORK['UNAUTHENTICATED_USER'] = None`**: Fully supported across all `edw` views, permissions, serializers, and DataMart checks (no assumption that `request.user` is an `AnonymousUser` object, and `None == None` owner comparisons are explicitly guarded).
 - **`EDW_ENTITY_ATTRIBUTES = {'use_additional_characteristics_or_marks': False}`**: Skips queries against optional `AdditionalEntityCharacteristicOrMark` tables when running under least-privilege PostgreSQL roles that do not grant access to unused auxiliary tables.
@@ -97,7 +104,7 @@ Host projects harden and scope the entire REST surface via `settings.EDW_REST` (
 
 ## 3. Bulk Mutation Safety Guarantees (`R1–R5`)
 
-When `read_only=False` and bulk operations ([InfLabs `djangorestframework-bulk` `0.3.0a1`](https://github.com/infolabs/django-rest-framework-bulk/tree/e39983cb549ddc5245e726ab26261e318964258a)) are enabled, `django-edw` enforces strict fail-closed safety invariants verified by **191 mandatory runtime safety tests**:
+When `read_only=False` and bulk operations ([InfLabs `djangorestframework-bulk` `0.3.0a1`](https://github.com/infolabs/django-rest-framework-bulk/tree/e39983cb549ddc5245e726ab26261e318964258a)) are enabled, `django-edw` enforces strict fail-closed safety invariants verified by **193 mandatory runtime safety tests**:
 
 1. **`R1` — Default-Deny Collection `DELETE`**: Unfiltered or undeclared-scope bulk `DELETE` requests on collections are denied by default; bulk deletion requires an explicitly allowed scope and view/object permissions.
 2. **`R2` — Nested URL Scope Binding**: On nested routes (e.g., `/terms/<parent_pk>/children/` or `/data-marts/<mart_pk>/entities/`), payload `parent` / query parameters cannot escape or override the URL parent scope.

@@ -71,12 +71,60 @@ class FakeEdwClient(EdwClient):
             data = {"results": terms, "next": None}
             return data, 150600
 
+        if path == "/edw/api/data-marts/99/entities/":
+            data = {"count": 14, "results": {"meta": {}, "objects": []}}
+            return data, 512
+
         if path.endswith("/entities/"):
             self.last_entities_params = dict(params)
             data = {"count": 43, "results": {"meta": {"real_terms_ids": [100, 101, 200, 201], "aggregation": {"cases": 43}}, "objects": [{"id": 1, "entity_name": "Case BIO-001", "case_id": "BIO-001"}]}}
             return data, 86000
 
+        if path == "/edw/api/data-marts/7/":
+            data = {
+                "id": 7,
+                "slug": "cases-biobank-registry",
+                "path": "cases-biobank-registry",
+                "name": "Реестр клинических случаев",
+                "terms": [100],
+                "exclude_terms": [],
+                "relations_detail": [],
+            }
+            return data, 1024
+
+        if path == "/edw/api/data-marts/7/entities/1/":
+            data = {"id": 1, "entity_name": "Case BIO-001", "terms_ids": [100]}
+            return data, 512
+
         raise EdwApiError(404, f"Unhandled fake path {path}")
+
+    def request_json(
+        self,
+        method: str,
+        path: str,
+        body: Any = None,
+        params: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> tuple[Any, int]:
+        if not hasattr(self, "write_calls"):
+            self.write_calls: list[tuple[str, str, Any]] = []
+        self.write_calls.append((method, path, body))
+        if method == "POST" and path == "/edw/api/data-marts/":
+            out = {"id": 99, **dict(body or {}), "path": body.get("slug"), "data_mart_url": "/edw/api/data-marts/99/"}
+            return out, 512
+        if method == "DELETE" and path.startswith("/edw/api/data-marts/") and path.count("/") == 5:
+            return None, 0
+        if method in ("POST", "PATCH") and path.startswith("/edw/api/terms/"):
+            out = {"id": 501, "name": (body or {}).get("name", "Tag"), "slug": (body or {}).get("slug", "tag"), "path": (body or {}).get("slug", "tag")}
+            return out, 256
+        if method == "DELETE" and path.startswith("/edw/api/terms/"):
+            return None, 0
+        if method in ("POST", "PATCH") and "/entities/" in path:
+            out = {"id": 88, "entity_name": "Tagged Entity", **dict(body or {})}
+            return out, 256
+        if method == "DELETE" and "/entities/" in path:
+            return None, 0
+        raise EdwApiError(404, f"Unhandled write {method} {path}")
 
 
 class EdwMcpTests(unittest.TestCase):
@@ -91,7 +139,18 @@ class EdwMcpTests(unittest.TestCase):
         names = {t["name"] for t in tlist}
         self.assertEqual(
             names,
-            {"edw_list_datamarts", "edw_datamart_map", "edw_search_terms", "edw_query_entities", "edw_pivot", "edw_analytics_workspace"},
+            {
+                "edw_list_datamarts",
+                "edw_datamart_map",
+                "edw_search_terms",
+                "edw_query_entities",
+                "edw_pivot",
+                "edw_analytics_workspace",
+                "edw_save_datamart",
+                "edw_delete_datamart",
+                "edw_manage_term",
+                "edw_tag_entities",
+            },
         )
 
         res_read = srv.handle_message({"jsonrpc": "2.0", "id": 3, "method": "resources/read", "params": {"uri": ANALYTICS_RESOURCE_URI}})
@@ -228,6 +287,89 @@ class EdwMcpTests(unittest.TestCase):
         })["result"]
         self.assertFalse(piv_res["isError"])
         self.assertIn("Полнотекстовый фильтр: «миопатия»", piv_res["content"][0]["text"])
+
+    def test_write_tools_save_datamart_manage_term_tag_entities_and_env_toggle(self):
+        import os
+        from unittest.mock import patch
+
+        with patch.dict(os.environ, {"EDW_MCP_ALLOW_WRITES": "0"}):
+            ro_srv = create_server(client=FakeEdwClient())
+            ro_names = {t["name"] for t in ro_srv.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]}
+            self.assertNotIn("edw_save_datamart", ro_names)
+            self.assertNotIn("edw_tag_entities", ro_names)
+
+        fake = FakeEdwClient()
+        srv = create_server(client=fake)
+
+        # 1. Save filtered cohort as DataMart with Cyrillic auto-slug and NOT exclusion
+        dm_res = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 201,
+            "method": "tools/call",
+            "params": {
+                "name": "edw_save_datamart",
+                "arguments": {
+                    "name": "Ранняя эпилепсия 2026",
+                    "source_mart": "cases-biobank-registry",
+                    "terms": ["orphan-diseases/neuro"],
+                    "exclude_terms": ["added-year/2025"],
+                },
+            },
+        })["result"]
+        self.assertFalse(dm_res["isError"])
+        self.assertEqual(dm_res["structuredContent"]["preview_count"], 14)
+        post_method, post_path, post_body = fake.write_calls[0]
+        self.assertEqual((post_method, post_path), ("POST", "/edw/api/data-marts/"))
+        self.assertEqual(post_body["slug"], "rannyaya-epilepsiya-2026")
+        self.assertEqual(post_body["terms"], [100, 101])
+        self.assertEqual(post_body["exclude_terms"], [201])
+
+        # 2. Create custom classifier term
+        t_res = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 202,
+            "method": "tools/call",
+            "params": {
+                "name": "edw_manage_term",
+                "arguments": {
+                    "action": "create",
+                    "name": "Кандидат на WGS",
+                    "semantic_rule": "OR",
+                    "attributes": ["mark"],
+                },
+            },
+        })["result"]
+        self.assertFalse(t_res["isError"])
+        self.assertEqual(fake.write_calls[1][2]["slug"], "kandidat-na-wgs")
+        self.assertEqual(fake.write_calls[1][2]["attributes"], 2)
+
+        # 3. Tag entity inside DataMart
+        tag_res = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 203,
+            "method": "tools/call",
+            "params": {
+                "name": "edw_tag_entities",
+                "arguments": {
+                    "data_mart": "cases-biobank-registry",
+                    "entity_ids": [1],
+                    "add_terms": ["orphan-diseases/neuro"],
+                },
+            },
+        })["result"]
+        self.assertFalse(tag_res["isError"])
+        self.assertEqual(fake.write_calls[2][0], "PATCH")
+        self.assertEqual(fake.write_calls[2][2]["terms_ids"], [100, 101])
+
+        # 4. Delete custom DataMart
+        del_res = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 204,
+            "method": "tools/call",
+            "params": {"name": "edw_delete_datamart", "arguments": {"data_mart": "cases-biobank-registry"}},
+        })["result"]
+        self.assertFalse(del_res["isError"])
+        self.assertEqual(fake.write_calls[3], ("DELETE", "/edw/api/data-marts/7/", None))
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ import concurrent.futures
 import json
 import os
 import platform
+import re
 import ssl
 import subprocess
 import time
@@ -80,8 +81,28 @@ def resolve_credentials(
     return user, ""
 
 
+_CYR_MAP = {
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo",
+    "ж": "zh", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
+    "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+    "ф": "f", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "shch",
+    "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+}
+
+
+def slugify_identifier(text: str, prefix: str = "mart", max_len: int = 50) -> str:
+    """Convert a human title (RU/EN) into a valid ASCII EDW slug (max 50 chars)."""
+    lowered = str(text or "").strip().lower()
+    translit = "".join(_CYR_MAP.get(ch, ch) for ch in lowered)
+    slug = re.sub(r"[^a-z0-9_-]+", "-", translit).strip("-_")
+    slug = re.sub(r"-{2,}", "-", slug)
+    if not slug:
+        slug = prefix
+    return slug[:max_len].rstrip("-_") or prefix
+
+
 class EdwClient:
-    """Read-only HTTP client for django-edw REST API and domain extensions."""
+    """HTTP client for django-edw REST API (read & authorized CRUD) and domain extensions."""
 
     def __init__(
         self,
@@ -181,6 +202,69 @@ class EdwClient:
                     continue
                 raise EdwApiError(503, f"Connection error to {self.base_url}: {exc}") from exc
         raise EdwApiError(503, f"Request failed: {last_exc}")
+
+    def invalidate_terms_cache(self) -> None:
+        self._terms_cache = None
+
+    def request_json(
+        self,
+        method: str,
+        path: str,
+        body: Any = None,
+        params: dict[str, Any] | None = None,
+        *,
+        extra_headers: dict[str, str] | None = None,
+    ) -> tuple[Any, int]:
+        """Execute an authenticated JSON write/read request (POST/PUT/PATCH/DELETE/GET)."""
+        verb = str(method or "POST").upper()
+        if verb == "GET" and body is None:
+            return self.get_json(path, params=params, extra_headers=extra_headers)
+
+        rel = path if path.startswith("/") else f"/{path}"
+        q: dict[str, Any] = {"format": "json"}
+        if params:
+            for k, v in params.items():
+                if v is not None and v != "":
+                    q[k] = v
+        sep = "&" if "?" in rel else "?"
+        url = f"{self.base_url}{rel}{sep}{urllib.parse.urlencode(q, doseq=True)}"
+
+        headers = {
+            "Accept": "application/json",
+            "User-Agent": "edw-mcp/0.2.0",
+        }
+        raw_body: bytes | None = None
+        if body is not None:
+            raw_body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            headers["Content-Type"] = "application/json; charset=utf-8"
+
+        auth = self._auth_header()
+        if auth:
+            headers["Authorization"] = auth
+        if extra_headers:
+            headers.update(extra_headers)
+
+        req = urllib.request.Request(url, data=raw_body, headers=headers, method=verb)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout, context=self._ssl_ctx) as resp:
+                raw = resp.read()
+                if "/terms" in rel:
+                    self.invalidate_terms_cache()
+                if not raw:
+                    return None, 0
+                return json.loads(raw.decode("utf-8")), len(raw)
+        except urllib.error.HTTPError as exc:
+            raw_err = exc.read()
+            try:
+                parsed = json.loads(raw_err.decode("utf-8", errors="replace"))
+                detail = parsed.get("detail") if isinstance(parsed, dict) else None
+                msg = json.dumps(detail if detail is not None else parsed, ensure_ascii=False)
+            except Exception:
+                parsed = None
+                msg = raw_err.decode("utf-8", errors="replace")[:300] or str(exc.reason)
+            raise EdwApiError(exc.code, msg, payload=parsed) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise EdwApiError(503, f"Connection error to {self.base_url}: {exc}") from exc
 
     # ------------------------------------------------------------------
     # DataMart & Term helpers

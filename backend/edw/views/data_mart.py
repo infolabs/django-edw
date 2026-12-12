@@ -58,6 +58,7 @@ class DataMartViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
         `tree` - retrieve tree action. `GET /edw/api/data-marts/tree/`
     """
     queryset = DataMartModel.objects.all()
+    rest_resource_name = 'data_mart'
     rest_queryset_filter_setting = 'data_mart_queryset_filter'
     _edw_default_permission_classes = (IsSuperuserOrReadOnly,)
     serializer_class = DataMartCommonSerializer

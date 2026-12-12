@@ -2,11 +2,15 @@
 
 from functools import wraps
 
-from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import ImproperlyConfigured, PermissionDenied as DjangoPermissionDenied
 from django.db import DEFAULT_DB_ALIAS, router
 from django.db.models.deletion import Collector, ProtectedError
+from django.http import Http404
 from django.utils.translation import gettext_lazy as _
+from rest_framework import exceptions as drf_exceptions
 from rest_framework.exceptions import ValidationError
+from rest_framework.metadata import SimpleMetadata
+from rest_framework.request import clone_request
 
 from edw import settings as edw_settings
 from edw.rest.permissions import get_data_mart_permissions
@@ -482,17 +486,65 @@ class CustomSerializerViewSetMixin(object):
             return super(CustomSerializerViewSetMixin, self).get_serializer_class()
 
 
+class EdwBulkSafeMetadata(SimpleMetadata):
+    """
+    DRF ``SimpleMetadata`` calls ``view.get_object()`` unconditionally whenever
+    ``PUT`` is in ``view.allowed_methods``, assuming ``PUT`` only exists on
+    detail routes with ``pk`` in ``view.kwargs``.  ``BulkModelViewSet`` also
+    allows ``PUT`` (``bulk_update``) on list routes, so we guard ``get_object()``
+    by presence of the lookup URL kwarg and bind ``view.action`` from
+    ``action_map`` while inspecting ``get_serializer()``.
+    """
+
+    def determine_actions(self, request, view):
+        actions = {}
+        orig_action = getattr(view, 'action', None)
+        action_map = getattr(view, 'action_map', None) or {}
+        lookup_kwarg = getattr(view, 'lookup_url_kwarg', None) or getattr(view, 'lookup_field', 'pk')
+        is_detail = lookup_kwarg in (getattr(view, 'kwargs', None) or {})
+        for method in {'PUT', 'POST'} & set(view.allowed_methods):
+            view.request = clone_request(request, method)
+            view.action = action_map.get(method.lower(), orig_action)
+            try:
+                if hasattr(view, 'check_permissions'):
+                    view.check_permissions(view.request)
+                if method == 'PUT' and is_detail and hasattr(view, 'get_object'):
+                    view.get_object()
+            except (drf_exceptions.APIException, DjangoPermissionDenied, Http404):
+                pass
+            else:
+                serializer = view.get_serializer()
+                actions[method] = self.get_serializer_info(serializer)
+            finally:
+                view.request = request
+                view.action = orig_action
+        return actions
+
+
 class EdwConfigurableViewSetMixin(object):
     """
-    Project-level ``EDW_REST`` policy hooks for read-only mode, authentication,
-    default permissions, response ``Cache-Control`` and base queryset scoping.
+    Project-level ``EDW_REST`` policy hooks for read-only mode (global or per
+    resource), authentication, default/resource permissions, pluggable write
+    backend, response ``Cache-Control`` and base queryset scoping.
     """
+    metadata_class = EdwBulkSafeMetadata
+    rest_resource_name = None
     rest_queryset_filter_setting = None
     _edw_default_permission_classes = None
 
     @property
     def _is_edw_read_only(self):
+        res_map = edw_settings.get_rest_setting('resource_read_only')
+        if (
+            self.rest_resource_name
+            and isinstance(res_map, dict)
+            and res_map.get(self.rest_resource_name) is not None
+        ):
+            return bool(res_map[self.rest_resource_name])
         return bool(edw_settings.get_rest_setting('read_only', False))
+
+    def _get_write_backend(self):
+        return edw_settings.resolve_write_backend(self.rest_resource_name)
 
     def _allowed_methods(self):
         methods = super(EdwConfigurableViewSetMixin, self)._allowed_methods()
@@ -523,6 +575,49 @@ class EdwConfigurableViewSetMixin(object):
             return self.response
         return super(EdwConfigurableViewSetMixin, self).dispatch(request, *args, **kwargs)
 
+    def create(self, request, *args, **kwargs):
+        backend = self._get_write_backend()
+        if backend is not None:
+            return backend.handle_write(self, 'create', request, *args, **kwargs)
+        return super(EdwConfigurableViewSetMixin, self).create(request, *args, **kwargs)
+
+    def update(self, request, *args, **kwargs):
+        backend = self._get_write_backend()
+        if backend is not None:
+            action_name = 'partial_update' if kwargs.get('partial') else 'update'
+            return backend.handle_write(self, action_name, request, *args, **kwargs)
+        return super(EdwConfigurableViewSetMixin, self).update(request, *args, **kwargs)
+
+    def partial_update(self, request, *args, **kwargs):
+        backend = self._get_write_backend()
+        if backend is not None:
+            return backend.handle_write(self, 'partial_update', request, *args, **kwargs)
+        return super(EdwConfigurableViewSetMixin, self).partial_update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        backend = self._get_write_backend()
+        if backend is not None:
+            return backend.handle_write(self, 'destroy', request, *args, **kwargs)
+        return super(EdwConfigurableViewSetMixin, self).destroy(request, *args, **kwargs)
+
+    def bulk_update(self, request, *args, **kwargs):
+        backend = self._get_write_backend()
+        if backend is not None:
+            return backend.handle_write(self, 'bulk_update', request, *args, **kwargs)
+        return super(EdwConfigurableViewSetMixin, self).bulk_update(request, *args, **kwargs)
+
+    def partial_bulk_update(self, request, *args, **kwargs):
+        backend = self._get_write_backend()
+        if backend is not None:
+            return backend.handle_write(self, 'partial_bulk_update', request, *args, **kwargs)
+        return super(EdwConfigurableViewSetMixin, self).partial_bulk_update(request, *args, **kwargs)
+
+    def bulk_destroy(self, request, *args, **kwargs):
+        backend = self._get_write_backend()
+        if backend is not None:
+            return backend.handle_write(self, 'bulk_destroy', request, *args, **kwargs)
+        return super(EdwConfigurableViewSetMixin, self).bulk_destroy(request, *args, **kwargs)
+
     def get_authenticators(self):
         configured = edw_settings.resolve_rest_classes('authentication_classes')
         if configured is not None:
@@ -536,7 +631,7 @@ class EdwConfigurableViewSetMixin(object):
         return super(EdwConfigurableViewSetMixin, self).get_renderers()
 
     def get_permissions(self):
-        configured = edw_settings.resolve_rest_classes('default_permission_classes')
+        configured = edw_settings.resolve_resource_permission_classes(self.rest_resource_name)
         if configured is not None and (
             self._edw_default_permission_classes is None
             or tuple(self.permission_classes) == tuple(self._edw_default_permission_classes)

@@ -30,10 +30,13 @@ def use_additional_characteristics_or_marks():
 
 REST_DEFAULTS = {
     'read_only': False,
+    'resource_read_only': None,
     'enable_auth_urls': True,
     'enable_rebuild_urls': True,
     'authentication_classes': None,
     'default_permission_classes': None,
+    'resource_permission_classes': None,
+    'write_backend': None,
     'renderer_classes': None,
     'cache_control': None,
     'allowed_entity_models': None,
@@ -76,6 +79,27 @@ def resolve_rest_classes(key):
     if raw is None:
         return None
     return [import_string(item) if isinstance(item, str) else item for item in raw]
+
+
+def resolve_resource_permission_classes(resource_name=None):
+    mapping = get_rest_setting('resource_permission_classes')
+    if resource_name and isinstance(mapping, dict) and mapping.get(resource_name) is not None:
+        raw = mapping[resource_name]
+        return [import_string(item) if isinstance(item, str) else item for item in raw]
+    return resolve_rest_classes('default_permission_classes')
+
+
+def resolve_write_backend(resource_name=None):
+    target = get_rest_setting('write_backend')
+    if isinstance(target, dict):
+        target = target.get(resource_name)
+    if target is None:
+        return None
+    if isinstance(target, str):
+        target = import_string(target)
+    if isinstance(target, type):
+        return target()
+    return target
 
 
 def filter_rest_queryset(key, queryset, request=None, view=None):

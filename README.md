@@ -9,7 +9,7 @@ Unlike traditional split architectures where transactional CRUD apps, faceted se
 1. **Polymorphic Master Entities (`Entity`)** — typed domain models (`django-polymorphic`) with `django-fsm-2` lifecycles, typed relations (`EntityRelation`), dynamic characteristics/marks, and batch-prefetched REST serialization.
 2. **Boolean Semantic Classification Tree (`Term`)** — an MPTT hierarchy where every node simultaneously acts as a controlled-vocabulary concept, a dynamic UI facet, a folder composition rule (`OR`, `XOR`, `AND`), an argument to first-class boolean negation (`NOT`), or an exact-match ontology anchor (`system_flags.exact_match`).
 3. **Declarative Data Marts (`DataMart`)** — zero-SQL projections defined by positive `terms` and negative `exclude_terms` that serve **simultaneously** as a human faceted web view, a server-side analytical REST/pivot endpoint, and a sandboxed authorization boundary for AI agents (`data_mart_principal_scope`).
-4. **Native MCP Analytics Layer (`mcp/edw_mcp/`)** — a zero-dependency Model Context Protocol server and interactive MCP App (`ui://edw-mcp/analytics.html`) that lets LLM agents explore schemas, run boolean cohort queries, and compute 2D cross-tabulations without raw SQL or PII exposure (**~98.7% context token reduction** in clinical MDM benchmarks).
+4. **Native MCP Analytics & Managed CRUD Layer (`mcp/edw_mcp/`)** — a zero-dependency Model Context Protocol server and interactive MCP App (`ui://edw-mcp/analytics.html`) with **10 universal tools** (6 analytical read tools + 4 managed CRUD/tagging tools) that lets LLM agents explore schemas, run boolean cohort queries, compute 2D cross-tabulations, compose derived DataMarts, and apply controlled semantic tags without raw SQL or PII exposure (**~98.7% context token reduction** in clinical MDM benchmarks).
 
 ---
 
@@ -26,14 +26,14 @@ flowchart LR
     end
 
     subgraph API["Django 5.2 + DRF 3.18 (EDW_REST Policy)"]
-        REST["Faceted List & Bulk API\n/edw/api/data-marts/<pk>/entities/"]
+        REST["Faceted List, Managed CRUD & Bulk API\n/edw/api/data-marts/ · /terms/ · /entities/"]
         PIVOT["Server-Side Analytics\n/pivot/ & /facet-counts/"]
-        SCOPE["Zero-Trust Hooks\n*_queryset_filter & data_mart_principal_scope"]
+        SCOPE["Zero-Trust Hooks & write_backend\n*_queryset_filter & data_mart_principal_scope"]
     end
 
     subgraph Consumers["Human & AI Consumers"]
-        UI["Portal & React 18 Faceted UI"]
-        MCP["edw-mcp ('Graft for EDW')\n6 Core Tools + MCP App UI"]
+        UI["Portal, DRF Browsable API & React 18 UI"]
+        MCP["edw-mcp ('Graft for EDW')\n10 Core Tools (Read + CRUD) + MCP App UI"]
         EXT["Tier-2 Domain Extensions\n(EDW_MCP_EXTENSIONS)"]
     end
 
@@ -53,8 +53,8 @@ flowchart LR
 | **Ontology & DAG Exact-Match (`exact_match`)** | `BaseTerm.SYSTEM_FLAGS.exact_match` disables automatic subtree expansion on designated branches — enabling asymmetric DAG projections (e.g., upward ancestor closure for positive clinical findings alongside downward descendant closure for verified negative assertions). |
 | **Server-Side Analytics Without SQL** | `GET /edw/api/entities/pivot/` and `/edw/api/data-marts/<pk>/entities/pivot/` compute 1D & 2D cross-tabulations (`rows × cols`) with automatic `bucket_semantics` (`mutually_exclusive` for `XOR` vs `overlapping` for `OR`), `unassigned` counts, marginal unique totals, and `total_distinct_entities`. `GET .../entities/facet-counts/` serves bounded multi-level facet count trees. |
 | **PostgreSQL-Tuned Performance** | Benchmarked on **1,000,000 entities / 7.7M term links**: single-query `SELECT DISTINCT` facet boundary resolution (`2.7s → ~0.15–0.20s`), `OR`-over-`AND` execution (`4.8s → ~0.43s`), migration helper `entity_terms_term_index` for Index-Only Scans, SQL-fingerprinted facet cache keys (`_get_query_fingerprint`), and zero-`N+1` batch attribute prefetching. |
-| **Zero-Trust REST Policy & Bulk Safety** | Central `EDW_REST` configuration (`read_only`, `enable_auth_urls`, `enable_rebuild_urls`, `allowed_entity_models`, `entity_queryset_filter`, `term_queryset_filter`, `data_mart_queryset_filter`, `data_mart_principal_scope`), `UNAUTHENTICATED_USER = None` hardening, least-privilege DB role compatibility, and R1–R5 bulk mutation guards (`191` mandatory runtime safety cases). |
-| **Tier-1 AI Layer ("Graft for EDW")** | `mcp/edw_mcp/` provides `edw_list_datamarts`, `edw_datamart_map`, `edw_search_terms`, `edw_query_entities`, `edw_pivot`, and `edw_analytics_workspace`, interactive chart/heatmap UI resource `ui://edw-mcp/analytics.html`, headless bot mode (`EDW_HEADLESS=1`), built-in Graft token-savings telemetry, and `EDW_MCP_EXTENSIONS` plugin loading. |
+| **Zero-Trust REST Policy, Managed CRUD & Bulk Safety** | Central `EDW_REST` configuration (`read_only`, `resource_read_only`, `resource_permission_classes`, `write_backend`, `enable_auth_urls`, `enable_rebuild_urls`, `allowed_entity_models`, `entity_queryset_filter`, `term_queryset_filter`, `data_mart_queryset_filter`, `data_mart_principal_scope`), `EdwBulkSafeMetadata` for DRF Browsable API write forms on bulk collections, writable `DataMart` `exclude_terms` / `relations_spec`, `UNAUTHENTICATED_USER = None` hardening, least-privilege DB role compatibility, and R1–R5 bulk mutation guards (`193` mandatory runtime safety cases). |
+| **Tier-1 AI Layer ("Graft for EDW")** | `mcp/edw_mcp/` provides 6 analytical read tools (`edw_list_datamarts`, `edw_datamart_map`, `edw_search_terms`, `edw_query_entities`, `edw_pivot`, `edw_analytics_workspace`) + 4 managed CRUD tools (`edw_save_datamart`, `edw_delete_datamart`, `edw_manage_term`, `edw_tag_entities`, gated by `EDW_MCP_ALLOW_WRITES`), interactive chart/heatmap UI resource `ui://edw-mcp/analytics.html`, headless bot mode (`EDW_HEADLESS=1`), built-in Graft token-savings telemetry, and `EDW_MCP_EXTENSIONS` plugin loading. |
 
 ---
 
@@ -104,7 +104,10 @@ Returns exact distinct entity intersections, `row_totals`, `col_totals`, `unassi
 ```python
 # settings.py
 EDW_REST = {
-    "read_only": True,
+    "read_only": False,
+    "resource_read_only": {"data_mart": False, "term": False, "entity": False},
+    # Optional custom write backend (e.g. least-privilege PostgreSQL SECURITY DEFINER RPC):
+    "write_backend": "myapp.edw_crud.ManagedEdwWriteBackend",
     "enable_auth_urls": False,
     "enable_rebuild_urls": False,
     "allowed_entity_models": ("patient", "clinicalcase"),
@@ -146,7 +149,7 @@ In MCP tools (`edw_datamart_map`, `edw_query_entities`, `edw_pivot`), any term s
 ## Verified Runtime Matrix, Isolated Installation & Provenance
 
 - **Verified runtime matrix**: **CPython 3.12.3 · Django 5.2.18 · Django REST Framework 3.18.3**, using [InfLabs `djangorestframework-bulk` `0.3.0a1`](https://github.com/infolabs/django-rest-framework-bulk/tree/e39983cb549ddc5245e726ab26261e318964258a) (exact commit `e39983cb549ddc5245e726ab26261e318964258a`, not upstream PyPI `0.2.1`).
-- **Canonical reproducible build & offline safety gate**: **[INSTALL.md](INSTALL.md)** (`scripts/check_safety.sh` + `scripts/check_clean_source.py`). It requires an offline verified wheelhouse and the pinned React 18 frontend bundle (`scripts/safety-inputs.json`), builds the wheel deterministically twice, verifies SHA-256 and `RECORD` integrity, and runs the **191 mandatory runtime safety cases** (`runtime_tests/` + `runtime_tests_safety_alias/`) plus migration drift checks.
+- **Canonical reproducible build & offline safety gate**: **[INSTALL.md](INSTALL.md)** (`scripts/check_safety.sh` + `scripts/check_clean_source.py`). It requires an offline verified wheelhouse and the pinned React 18 frontend bundle (`scripts/safety-inputs.json`), builds the wheel deterministically twice, verifies SHA-256 and `RECORD` integrity, and runs the **193 mandatory runtime safety cases** (`runtime_tests/` + `runtime_tests_safety_alias/`) plus migration drift checks.
 - **Scope boundaries of the library gate**:
   - `django-edw` is a library core, not a turnkey Service Desk product.
   - Optional extras declared in `pyproject.toml` (`auth`, `admin`, `search`, `task`, `geo`) and auxiliary packages (`email_auth`, `social_extra`) are outside the mandatory runtime gate and require separate validation if enabled by a host project.

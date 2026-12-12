@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from .client import EdwClient
+from .client import EdwClient, slugify_identifier
 from .protocol import (
     ANALYTICS_RESOURCE_URI,
     INLINE_UI_META,
@@ -574,5 +574,514 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
             },
             handler=handle_workspace,
             meta=WORKSPACE_PANE_UI_META,
+        )
+    )
+
+    writes_flag = (os.environ.get("EDW_MCP_ALLOW_WRITES") or "1").strip().lower()
+    if writes_flag in ("0", "false", "no", "off"):
+        return
+
+    # 7. edw_save_datamart
+    def handle_save_datamart(args: dict[str, Any]) -> ToolResult:
+        action = str(args.get("action") or "create").strip().lower()
+        if action not in ("create", "update"):
+            raise ValueError("Параметр 'action' должен быть 'create' или 'update'.")
+
+        name = str(args.get("name") or "").strip()
+        slug_raw = str(args.get("slug") or "").strip()
+        if action == "create" and not name:
+            raise ValueError("Для создания витрины параметр 'name' обязателен.")
+
+        target_mart: dict[str, Any] | None = None
+        if action == "update":
+            ref = args.get("data_mart") or slug_raw
+            if not ref:
+                raise ValueError("Для 'update' укажите 'data_mart' (или 'slug') обновляемой витрины.")
+            target_mart = client.resolve_datamart(ref)
+
+        source_detail: dict[str, Any] | None = None
+        source_ref = args.get("source_mart")
+        if source_ref:
+            src_summary = client.resolve_datamart(source_ref)
+            source_detail, _ = client.get_json(f"/edw/api/data-marts/{src_summary['id']}/")
+
+        pos_ids: list[int] = []
+        excl_ids: list[int] = []
+        if source_detail and args.get("inherit_source_terms", True):
+            for tid in source_detail.get("terms") or []:
+                if int(tid) not in pos_ids:
+                    pos_ids.append(int(tid))
+            for tid in source_detail.get("exclude_terms") or []:
+                if int(tid) not in excl_ids:
+                    excl_ids.append(int(tid))
+
+        has_term_args = ("terms" in args) or ("exclude_terms" in args) or bool(source_detail)
+        for item in args.get("terms") or []:
+            t = client.resolve_term_ref(item)
+            tid = int(t["id"])
+            if t.get("_negated"):
+                if tid not in excl_ids:
+                    excl_ids.append(tid)
+            else:
+                if tid not in pos_ids:
+                    pos_ids.append(tid)
+        for item in args.get("exclude_terms") or []:
+            t = client.resolve_term_ref(item, force_negated=True)
+            tid = int(t["id"])
+            if tid not in excl_ids:
+                excl_ids.append(tid)
+
+        payload: dict[str, Any] = {}
+        if name:
+            payload["name"] = name
+        if action == "create":
+            payload["slug"] = slugify_identifier(slug_raw or name, prefix="cohort")
+        elif slug_raw and target_mart and slug_raw != target_mart.get("slug"):
+            payload["slug"] = slugify_identifier(slug_raw, prefix="cohort")
+
+        if "parent" in args:
+            parent_ref = args.get("parent")
+            if parent_ref in (None, ""):
+                payload["parent_id"] = None
+            else:
+                parent_mart = client.resolve_datamart(parent_ref)
+                payload["parent_id"] = int(parent_mart["id"])
+
+        entity_model = args.get("entity_model")
+        if entity_model:
+            payload["entity_model"] = str(entity_model).strip().lower()
+        elif action == "create" and source_detail and source_detail.get("entities_model"):
+            payload[" entities_model"] = source_detail.get("entities_model")
+        payload.pop(" entities_model", None)
+        if action == "create" and not entity_model and source_detail:
+            # Inherit polymorphic / entity_model hint if backend supports it, or via cloned terms
+            em_hint = source_detail.get("entity_model")
+            if em_hint:
+                payload["entity_model"] = str(em_hint).strip().lower()
+
+        if has_term_args:
+            payload["terms"] = pos_ids
+            payload["exclude_terms"] = excl_ids
+
+        if "relations" in args and args.get("relations") is not None:
+            rels_spec = []
+            for r in args.get("relations") or []:
+                t_obj = client.resolve_term_ref(r["term"])
+                rels_spec.append({
+                    "term": str(t_obj["id"]),
+                    "direction": str(r.get("direction") or "f").lower(),
+                    "subjects": [int(x) for x in (r.get("subjects") or [])],
+                })
+            payload["relations_spec"] = rels_spec
+        elif action == "create" and source_detail and source_detail.get("relations_detail"):
+            payload["relations_spec"] = [
+                {
+                    "term": str(r["term_id"]),
+                    "direction": r.get("direction") or "b",
+                    "subjects": [int(x) for x in (r.get("subjects") or [])],
+                }
+                for r in source_detail["relations_detail"]
+            ]
+
+        for opt_key in ("description", "view_component", "ordering", "view_class", "limit", "active"):
+            if opt_key in args and args[opt_key] is not None:
+                payload[opt_key] = args[opt_key]
+
+        if action == "create":
+            saved, raw_bytes = client.request_json("POST", "/edw/api/data-marts/", body=payload)
+        else:
+            assert target_mart is not None
+            saved, raw_bytes = client.request_json("PATCH", f"/edw/api/data-marts/{target_mart['id']}/", body=payload)
+
+        saved_dict = saved if isinstance(saved, dict) else {}
+        dm_id = saved_dict.get("id")
+        dm_slug = saved_dict.get("slug") or payload.get("slug")
+        preview_count: int | None = None
+        if dm_id is not None:
+            try:
+                ent_probe, probe_bytes = client.get_json(
+                    f"/edw/api/data-marts/{dm_id}/entities/",
+                    {"limit": 1, "facets": "false"},
+                )
+                raw_bytes += probe_bytes
+                if isinstance(ent_probe, dict) and "count" in ent_probe:
+                    preview_count = int(ent_probe["count"] or 0)
+            except Exception:
+                preview_count = None
+
+        verb_ru = "Создана" if action == "create" else "Обновлена"
+        lines = [
+            f"{verb_ru} витрина данных **{saved_dict.get('name') or name}** (`slug={dm_slug}`, `id={dm_id}`):",
+            f"- Путь: `{saved_dict.get('path') or dm_slug}`",
+            f"- Включено терминов: `{len(saved_dict.get('terms') or pos_ids)}` · Исключено (NOT): `{len(saved_dict.get('exclude_terms') or excl_ids)}`",
+        ]
+        if preview_count is not None:
+            lines.append(f"- Совпадающих объектов в витрине сейчас: **{preview_count}**")
+        if saved_dict.get("data_mart_url"):
+            lines.append(f"- API URL: {saved_dict['data_mart_url']}")
+        body = "\n".join(lines)
+        metrics = compute_graft_telemetry(
+            output_text=body,
+            equivalent_rest_calls=5,
+            explicit_baseline_bytes=max(raw_bytes, 14_000),
+        )
+        structured = {
+            "action": action,
+            "data_mart": saved_dict,
+            "preview_count": preview_count,
+            "telemetry": metrics,
+        }
+        return ToolResult(
+            text=clamp_model_text(body, footer=format_telemetry_footer(metrics)),
+            structured_content=structured,
+        )
+
+    server.register_tool(
+        ToolSpec(
+            name="edw_save_datamart",
+            title="Сохранить или обновить витрину данных EDW",
+            description=(
+                "Создаёт новую аналитическую витрину данных (например сохраняет найденную когорту пациентов/объектов) "
+                "или обновляет существующую пользовательскую витрину. Поддерживает клонирование условий `source_mart`, "
+                "положительные термины `terms`, исключения оператора NOT `exclude_terms` и связи `relations`."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["create", "update"], "description": "Действие: `create` (по умолчанию) или `update`."},
+                    "data_mart": {"type": "string", "description": "Для `update`: `slug` или `id` изменяемой витрины."},
+                    "name": {"type": "string", "description": "Человекочитаемое название витрины (обязательно для `create`)."},
+                    "slug": {"type": "string", "description": "Необязательный ASCII-slug (при отсутствии генерируется из `name`)."},
+                    "parent": {"type": "string", "description": "Необязательный `slug` или `id` родительской витрины-папки."},
+                    "source_mart": {"type": "string", "description": "Необязательный `slug` исходной витрины для наследования её базовых терминов/связей/модели."},
+                    "inherit_source_terms": {"type": "boolean", "description": "Наследовать ли термины `source_mart` (по умолчанию `true`)."},
+                    "entity_model": {"type": "string", "description": "Необязательное имя модели объектов витрины (например `patient`, `clinicalcase`, `entity`)."},
+                    "terms": {"type": "array", "items": {"type": "string"}, "description": "Список включаемых терминов (`id`, `slug` или `path`; префикс `!`/`-` переносит термин в исключения NOT)."},
+                    "exclude_terms": {"type": "array", "items": {"type": "string"}, "description": "Список исключаемых терминов (оператор NOT)."},
+                    "relations": {
+                        "type": "array",
+                        "description": "Необязательные фильтры по связям витрины.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "term": {"type": "string"},
+                                "direction": {"type": "string", "enum": ["f", "r", "b"]},
+                                "subjects": {"type": "array", "items": {"type": "integer"}},
+                            },
+                            "required": ["term"],
+                        },
+                    },
+                    "view_component": {"type": "string", "description": "Вид отображения (`tile`, `table`, `list`)."},
+                    "ordering": {"type": "string", "description": "Сортировка по умолчанию (например `-created_at`)."},
+                    "limit": {"type": "integer", "description": "Размер страницы витрины."},
+                    "description": {"type": "string", "description": "Описание критериев витрины / когорты."},
+                    "active": {"type": "boolean", "description": "Признак активности витрины (по умолчанию `true`)."},
+                },
+            },
+            handler=handle_save_datamart,
+            annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
+        )
+    )
+
+    # 8. edw_delete_datamart
+    def handle_delete_datamart(args: dict[str, Any]) -> ToolResult:
+        ref = args.get("data_mart")
+        if not ref:
+            raise ValueError("Параметр 'data_mart' (slug или id удаляемой витрины) обязателен.")
+        dm = client.resolve_datamart(ref)
+        client.request_json("DELETE", f"/edw/api/data-marts/{dm['id']}/")
+        body = f"Удалена пользовательская витрина данных **{dm.get('name')}** (`slug={dm.get('slug')}`, `id={dm['id']}`)."
+        metrics = compute_graft_telemetry(output_text=body, equivalent_rest_calls=2, explicit_baseline_bytes=4096)
+        return ToolResult(
+            text=clamp_model_text(body, footer=format_telemetry_footer(metrics)),
+            structured_content={"deleted": True, "id": dm["id"], "slug": dm.get("slug"), "telemetry": metrics},
+        )
+
+    server.register_tool(
+        ToolSpec(
+            name="edw_delete_datamart",
+            title="Удалить пользовательскую витрину данных EDW",
+            description="Удаляет листовую несистемную витрину данных по `slug` или `id`. Системные и родительские витрины защищены от удаления.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "data_mart": {"type": "string", "description": "Slug или id удаляемой листовой витрины."},
+                },
+                "required": ["data_mart"],
+            },
+            handler=handle_delete_datamart,
+            annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
+        )
+    )
+
+    # 9. edw_manage_term
+    def handle_manage_term(args: dict[str, Any]) -> ToolResult:
+        action = str(args.get("action") or "create").strip().lower()
+        if action not in ("create", "update", "delete"):
+            raise ValueError("Параметр 'action' должен быть 'create', 'update' или 'delete'.")
+
+        if action == "delete":
+            ref = args.get("term")
+            if not ref:
+                raise ValueError("Для 'delete' укажите параметр 'term' (id, slug или path).")
+            t_obj = client.resolve_term_ref(ref)
+            client.request_json("DELETE", f"/edw/api/terms/{t_obj['id']}/")
+            body = f"Удалён пользовательский термин **{t_obj.get('name')}** (`path={t_obj.get('path')}`, `id={t_obj['id']}`)."
+            metrics = compute_graft_telemetry(output_text=body, equivalent_rest_calls=2, explicit_baseline_bytes=4096)
+            return ToolResult(
+                text=clamp_model_text(body, footer=format_telemetry_footer(metrics)),
+                structured_content={"action": "delete", "deleted_id": t_obj["id"], "path": t_obj.get("path"), "telemetry": metrics},
+            )
+
+        rule_map = {"OR": 10, "10": 10, "XOR": 20, "20": 20, "AND": 30, "30": 30}
+        attr_bits = {"characteristic": 1, "is_characteristic": 1, "mark": 2, "is_mark": 2, "relation": 4, "is_relation": 4}
+
+        payload: dict[str, Any] = {}
+        name = str(args.get("name") or "").strip()
+        if action == "create" and not name:
+            raise ValueError("Для создания термина параметр 'name' обязателен.")
+        if name:
+            payload["name"] = name
+
+        slug_raw = str(args.get("slug") or "").strip()
+        if action == "create":
+            payload["slug"] = slugify_identifier(slug_raw or name, prefix="term")
+        elif slug_raw:
+            payload["slug"] = slugify_identifier(slug_raw, prefix="term")
+
+        if "parent" in args:
+            p_ref = args.get("parent")
+            if p_ref in (None, ""):
+                payload["parent_id"] = None
+            else:
+                p_obj = client.resolve_term_ref(p_ref)
+                payload["parent_id"] = int(p_obj["id"])
+
+        if "semantic_rule" in args and args["semantic_rule"] is not None:
+            r_key = str(args["semantic_rule"]).strip().upper()
+            if r_key not in rule_map:
+                raise ValueError("Допустимые значения 'semantic_rule': 'OR', 'XOR', 'AND'.")
+            payload["semantic_rule"] = rule_map[r_key]
+
+        if "attributes" in args and args["attributes"] is not None:
+            raw_attrs = args["attributes"]
+            if isinstance(raw_attrs, int):
+                payload["attributes"] = raw_attrs
+            elif isinstance(raw_attrs, list):
+                mask = 0
+                for a in raw_attrs:
+                    key = str(a).strip().lower()
+                    if key not in attr_bits:
+                        raise ValueError(f"Неизвестный флаг атрибута '{a}' (допустимы: characteristic, mark, relation).")
+                    mask |= attr_bits[key]
+                payload["attributes"] = mask
+
+        for opt in ("view_class", "description", "active"):
+            if opt in args and args[opt] is not None and args[opt] != "":
+                payload[opt] = args[opt]
+
+        if action == "create":
+            saved, raw_bytes = client.request_json("POST", "/edw/api/terms/", body=payload)
+        else:
+            ref = args.get("term")
+            if not ref:
+                raise ValueError("Для 'update' укажите параметр 'term' (id, slug или path).")
+            t_obj = client.resolve_term_ref(ref)
+            saved, raw_bytes = client.request_json("PATCH", f"/edw/api/terms/{t_obj['id']}/", body=payload)
+
+        s_dict = saved if isinstance(saved, dict) else {}
+        verb_ru = "Создан" if action == "create" else "Обновлён"
+        body = (
+            f"{verb_ru} термин **{s_dict.get('name') or name}** "
+            f"(`id={s_dict.get('id')}`, `path={s_dict.get('path') or s_dict.get('slug')}`)."
+        )
+        metrics = compute_graft_telemetry(output_text=body, equivalent_rest_calls=3, explicit_baseline_bytes=max(raw_bytes, 6144))
+        return ToolResult(
+            text=clamp_model_text(body, footer=format_telemetry_footer(metrics)),
+            structured_content={"action": action, "term": s_dict, "telemetry": metrics},
+        )
+
+    server.register_tool(
+        ToolSpec(
+            name="edw_manage_term",
+            title="Управление деревом пользовательских терминов EDW",
+            description=(
+                "Создаёт, обновляет или удаляет прикладные узлы семантического дерева терминов "
+                "(классификаторы, теги, характеристики, метки, типы связей). Системные онтологии защищены от изменений."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["create", "update", "delete"], "description": "Операция: `create`, `update` или `delete`."},
+                    "term": {"type": "string", "description": "Для `update` / `delete`: `id`, `slug` или `path` целевого термина."},
+                    "parent": {"type": "string", "description": "Необязательный `id`, `slug` или `path` родительского термина (пустая строка — корневой узел)."},
+                    "name": {"type": "string", "description": "Название термина (обязательно для `create`)."},
+                    "slug": {"type": "string", "description": "Необязательный ASCII-slug."},
+                    "semantic_rule": {"type": "string", "enum": ["OR", "XOR", "AND"], "description": "Логическое правило ветки (`OR`, `XOR`, `AND`)."},
+                    "attributes": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": ["characteristic", "mark", "relation"]},
+                        "description": "Специальные флаги термина (`characteristic`, `mark`, `relation`).",
+                    },
+                    "view_class": {"type": "string", "description": "CSS/иконочные классы представления через пробел."},
+                    "description": {"type": "string", "description": "Описание термина."},
+                    "active": {"type": "boolean", "description": "Признак активности термина."},
+                },
+                "required": ["action"],
+            },
+            handler=handle_manage_term,
+            annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
+        )
+    )
+
+    # 10. edw_tag_entities
+    def handle_tag_entities(args: dict[str, Any]) -> ToolResult:
+        dm_ref = args.get("data_mart")
+        if not dm_ref:
+            raise ValueError("Параметр 'data_mart' (slug или id витрины) обязателен для проверки прав записи.")
+        dm = client.resolve_datamart(dm_ref)
+        dm_pk = int(dm["id"])
+
+        action = str(args.get("action") or "tag").strip().lower()
+        if action not in ("tag", "untag", "set_attributes", "create_entity", "delete_entity"):
+            raise ValueError("Допустимые значения 'action': 'tag', 'untag', 'set_attributes', 'create_entity', 'delete_entity'.")
+
+        add_term_ids = [int(client.resolve_term_ref(r)["id"]) for r in (args.get("add_terms") or [])]
+        rem_term_ids = [int(client.resolve_term_ref(r)["id"]) for r in (args.get("remove_terms") or [])]
+
+        if action == "create_entity":
+            body_payload = dict(args.get("fields") or {})
+            if add_term_ids:
+                body_payload["terms_ids"] = add_term_ids
+            for k in ("characteristics", "marks", "relations"):
+                if args.get(k) is not None:
+                    body_payload[k] = args[k]
+            created, raw_bytes = client.request_json(
+                "POST",
+                f"/edw/api/data-marts/{dm_pk}/entities/",
+                body=body_payload,
+            )
+            c_dict = created if isinstance(created, dict) else {}
+            txt = f"Создан объект EDW `id={c_dict.get('id')}` (**{c_dict.get('entity_name') or c_dict.get('name') or 'Entity'}**) в витрине `{dm.get('slug')}`."
+            metrics = compute_graft_telemetry(output_text=txt, equivalent_rest_calls=3, explicit_baseline_bytes=max(raw_bytes, 6144))
+            return ToolResult(
+                text=clamp_model_text(txt, footer=format_telemetry_footer(metrics)),
+                structured_content={"action": action, "entity": c_dict, "telemetry": metrics},
+            )
+
+        entity_ids = [int(x) for x in (args.get("entity_ids") or [])]
+        if not entity_ids:
+            raise ValueError("Укажите непустой список 'entity_ids' (до 100 идентификаторов за вызов).")
+        if len(entity_ids) > 100:
+            raise ValueError("За один вызов допускается не более 100 объектов в 'entity_ids'.")
+
+        if action == "delete_entity":
+            for eid in entity_ids:
+                client.request_json("DELETE", f"/edw/api/data-marts/{dm_pk}/entities/{eid}/")
+            txt = f"Удалено объектов из витрины `{dm.get('slug')}`: **{len(entity_ids)}** (`ids={entity_ids[:15]}`)."
+            metrics = compute_graft_telemetry(output_text=txt, equivalent_rest_calls=len(entity_ids) + 1, explicit_baseline_bytes=len(entity_ids) * 2048)
+            return ToolResult(
+                text=clamp_model_text(txt, footer=format_telemetry_footer(metrics)),
+                structured_content={"action": action, "deleted_ids": entity_ids, "telemetry": metrics},
+            )
+
+        updated_ids: list[int] = []
+        total_bytes = 0
+        for eid in entity_ids:
+            patch_body = dict(args.get("fields") or {})
+            if action == "untag" and add_term_ids and not rem_term_ids:
+                eff_remove = set(add_term_ids)
+                eff_add: list[int] = []
+            else:
+                eff_add = list(add_term_ids)
+                eff_remove = set(rem_term_ids)
+
+            if eff_add or eff_remove:
+                cur_detail, b_get = client.get_json(f"/edw/api/data-marts/{dm_pk}/entities/{eid}/")
+                total_bytes += b_get
+                raw_cur_terms = (
+                    cur_detail.get("terms_ids")
+                    if isinstance(cur_detail, dict) and "terms_ids" in cur_detail
+                    else (cur_detail.get("active_terms_ids") if isinstance(cur_detail, dict) else None)
+                )
+                cur_tids = [int(x) for x in (raw_cur_terms or [])]
+                next_tids = [t for t in cur_tids if t not in eff_remove]
+                for t in eff_add:
+                    if t not in next_tids:
+                        next_tids.append(t)
+                patch_body["terms_ids"] = next_tids
+
+            for k in ("characteristics", "marks", "relations"):
+                if args.get(k) is not None:
+                    patch_body[k] = args[k]
+
+            _, b_patch = client.request_json(
+                "PATCH",
+                f"/edw/api/data-marts/{dm_pk}/entities/{eid}/",
+                body=patch_body,
+            )
+            total_bytes += b_patch
+            updated_ids.append(eid)
+
+        txt = (
+            f"Обновлена семантическая разметка EDW для **{len(updated_ids)}** объект(ов) "
+            f"в витрине `{dm.get('slug')}` (`ids={updated_ids[:15]}`)."
+        )
+        metrics = compute_graft_telemetry(
+            output_text=txt,
+            equivalent_rest_calls=len(updated_ids) * 2 + 1,
+            explicit_baseline_bytes=max(total_bytes, len(updated_ids) * 4096),
+        )
+        return ToolResult(
+            text=clamp_model_text(txt, footer=format_telemetry_footer(metrics)),
+            structured_content={"action": action, "data_mart": dm.get("slug"), "updated_ids": updated_ids, "telemetry": metrics},
+        )
+
+    server.register_tool(
+        ToolSpec(
+            name="edw_tag_entities",
+            title="Семантическая разметка и CRUD объектов EDW в витрине",
+            description=(
+                "Добавляет или снимает прикладные термины (`add_terms`, `remove_terms`), характеристики (`characteristics`), "
+                "метки (`marks`) и пользовательские связи (`relations`) на объектах внутри указанной витрины данных, "
+                "а также создаёт/удаляет базовые объекты `Entity` при наличии соответствующих прав витрины."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "data_mart": {"type": "string", "description": "Slug или id витрины данных, задающей контекст прав."},
+                    "action": {
+                        "type": "string",
+                        "enum": ["tag", "untag", "set_attributes", "create_entity", "delete_entity"],
+                        "description": "Операция (`tag` по умолчанию).",
+                    },
+                    "entity_ids": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "Список идентификаторов объектов (до 100 за вызов).",
+                    },
+                    "add_terms": {"type": "array", "items": {"type": "string"}, "description": "Прикладные термины (`id`, `slug`, `path`) для привязки."},
+                    "remove_terms": {"type": "array", "items": {"type": "string"}, "description": "Прикладные термины (`id`, `slug`, `path`) для снятия."},
+                    "characteristics": {
+                        "type": "array",
+                        "description": "Характеристики вида `[{'path': '...', 'values': ['...']}]`.",
+                        "items": {"type": "object"},
+                    },
+                    "marks": {
+                        "type": "array",
+                        "description": "Метки вида `[{'path': '...', 'values': ['...']}]`.",
+                        "items": {"type": "object"},
+                    },
+                    "relations": {
+                        "type": "array",
+                        "description": "Связи вида `[{'rel': '<term_id>f', 'subj': [<entity_id>]}]`.",
+                        "items": {"type": "object"},
+                    },
+                    "fields": {"type": "object", "description": "Поля объекта (для `create_entity` или разрешённых скалярных атрибутов)."},
+                },
+                "required": ["data_mart"],
+            },
+            handler=handle_tag_entities,
+            annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
         )
     )

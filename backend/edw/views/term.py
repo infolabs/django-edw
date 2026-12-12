@@ -60,6 +60,7 @@ class TermViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
         `tree` - retrieve tree action. `GET /edw/api/terms/tree/`
     """
     queryset = TermModel.objects.all()
+    rest_resource_name = 'term'
     rest_queryset_filter_setting = 'term_queryset_filter'
     _edw_default_permission_classes = (IsSuperuserOrReadOnly,)
     serializer_class = TermSerializer

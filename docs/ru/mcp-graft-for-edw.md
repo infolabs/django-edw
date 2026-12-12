@@ -11,7 +11,7 @@
 2. **Ошибки обхода онтологий и пересекающихся множеств**: языковые модели регулярно ошибаются при ручном сворачивании DAG-графов (десятки тысяч рёбер) в контексте или складывают доли пересекающихся `OR`-групп до `100%`.
 3. **Риск утечки ПДн и нарушения прав**: выдача агенту прямого SQL-доступа или полных карточек объектов грозит попаданием ФИО, номеров карт и сырых текстов в контекст модели.
 
-По аналогии с кодовыми графами **Graft / Trail**, пакет **`edw_mcp`** (`mcp/edw_mcp/`) превращает витрины `django-edw` в **компактный, безопасный (read-only, Zero-SQL) семантический интерфейс** для ИИ-агентов.
+По аналогии с кодовыми графами **Graft / Trail**, пакет **`edw_mcp`** (`mcp/edw_mcp/`) превращает витрины `django-edw` в **компактный, безопасный (Zero-SQL, с гранулярным серверным контролем записи) семантический интерфейс аналитики и управляемого CRUD** для ИИ-агентов.
 
 ---
 
@@ -21,7 +21,7 @@
 
 | Уровень | Пакет | Зона ответственности | Инструменты / Ресурсы |
 |---|---|---|---|
-| **Уровень 1 — Базовое ядро EDW** | `edw-mcp` (`mcp/edw_mcp/`, входит в этот репозиторий) | Переиспользуется **в любом проекте** на `django-edw` (MDM, e-commerce, биобанки, реестры). Не имеет внешних Python-зависимостей (чистый stdlib JSON-RPC сервер + встроенный интерактивный виджет MCP App). | `edw_list_datamarts`, `edw_datamart_map`, `edw_search_terms`, `edw_query_entities`, `edw_pivot`, `edw_analytics_workspace` + `ui://edw-mcp/analytics.html` |
+| **Уровень 1 — Базовое ядро EDW** | `edw-mcp` (`mcp/edw_mcp/`, входит в этот репозиторий) | Переиспользуется **в любом проекте** на `django-edw` (MDM, e-commerce, биобанки, реестры). Не имеет внешних Python-зависимостей (чистый stdlib JSON-RPC сервер + встроенный интерактивный виджет MCP App). | **Чтение (6)**: `edw_list_datamarts`, `edw_datamart_map`, `edw_search_terms`, `edw_query_entities`, `edw_pivot`, `edw_analytics_workspace` · **Управляемый CRUD (4)**: `edw_save_datamart`, `edw_delete_datamart`, `edw_manage_term`, `edw_tag_entities` + `ui://edw-mcp/analytics.html` |
 | **Уровень 2 — Доменный плагин** | Внешний пакет проекта, подключаемый через `EDW_MCP_EXTENSIONS=mydomain_mcp` | Добавляет узкоспециализированные статистические и интеграционные тулы, переиспользуя `EdwClient`, загрузку секретов/TLS, телеметрию Graft и UI-виджет `ui://edw-mcp/analytics.html`. | Пример (`gogen_mcp`): `gogen_resolve_clinical_concepts`, `gogen_diagnosis_timeline`, `gogen_phenotype_profile` (точный тест Фишера + BH-FDR), `gogen_export_phenopackets`, `gogen_beacon_query` |
 
 ---
@@ -36,6 +36,12 @@
 | `edw_query_entities` | Булева выборка объектов (`terms` с поддержкой отрицаний `!slug` / `-id`, `exclude_terms`, `search`, `ordering`, `limit`) с компактной сводкой и агрегатами витрины (`edw_aggregations`). |
 | `edw_pivot` | Серверная 1D/2D-кросс-табуляция (`data_mart`, `rows`, `cols`, `terms`, `exclude_terms`, `top_n`, `include_empty`, `order`): в контекст LLM отдаётся компактная Markdown-таблица, а полная матрица уходит в `structuredContent` для интерактивной отрисовки. |
 | `edw_analytics_workspace` | Открывает боковую интерактивную панель **MCP App** (`ui://edw-mcp/analytics.html` — графики, 2D-тепловые карты, сравнение когорт) в совместимых IDE. Автоматически скрывается при `EDW_HEADLESS=1` (например, в Telegram-ботах). |
+| `edw_save_datamart` | *(Управляемая запись)* Создаёт или обновляет декларативную витрину `DataMart` (`action="create"\|"update"`, `name`, `slug`, наследование от `source_mart`, `terms`, исключения `NOT` `exclude_terms`, `relations_spec`, `ordering`, `view_component`, `active`) и сразу возвращает `preview_count`. |
+| `edw_delete_datamart` | *(Управляемая запись)* Удаляет пользовательскую/агентскую витрину данных (`data_mart`, требует `confirm=true`). Системные витрины (`delete_restriction`) защищены на сервере. |
+| `edw_manage_term` | *(Управляемая запись)* Создаёт, переименовывает или удаляет прикладные узлы дерева `Term` (`action="create"\|"update"\|"delete"`, `parent`, `name`, `slug`, `semantic_rule="OR"\|"XOR"\|"AND"`, `attributes=["characteristic","mark","relation"]`). Под `AND`-корнем контейнера фасетов (например, `stand-themes`) сначала создаётся папка-ось (`OR`/`XOR`), а внутри неё — листовые теги. |
+| `edw_tag_entities` | *(Управляемая запись)* Пакетная семантическая разметка и CRUD базовых `Entity` в контексте витрины (`data_mart`, `action="tag"\|"untag"\|"set_attributes"\|"create_entity"\|"delete_entity"`, `entity_ids` до 100 за вызов, `add_terms`, `remove_terms`, `characteristics`, `marks`, `relations`, `fields`). |
+
+> **Управление регистрацией write-тулов (`EDW_MCP_ALLOW_WRITES`)**: При `EDW_MCP_ALLOW_WRITES=1` (по умолчанию) регистрируются все 10 инструментов; при `EDW_MCP_ALLOW_WRITES=0` 4 мутирующих тула полностью исключаются из `tools/list` (например, для публичных/чат-сессий только на чтение). Авторитетная проверка прав записи всегда выполняется на сервере политикой `EDW_REST` / `write_backend` (например, флагами `AgentWritePolicy` в GoGen MDM).
 
 > **Обратная совместимость (Stage-0 Fallback)**: Если `edw_mcp` подключён к более старому инстансу `django-edw`, где ещё нет серверных маршрутов `/entities/pivot/` или `/entities/facet-counts/` (`HTTP 404`), `EdwClient` автоматически переключается на параллельный клиентский обход через `/entities/?limit=1` и `/terms/tree/`.
 

@@ -74,7 +74,10 @@
 
 | Ключ | По умолчанию | Назначение |
 |---|---|---|
-| `read_only` | `False` | Переводит все ViewSet'ы EDW в режим только чтения (`GET`, `HEAD`, `OPTIONS`); предварительно выполняет аутентификацию и проверку прав представления, чтобы неавторизованные запросы корректно получали `401`/`403` до `405`. |
+| `read_only` | `False` | Глобальный флаг режима только чтения (`GET`, `HEAD`, `OPTIONS`) для всех ViewSet'ов EDW; предварительно выполняет аутентификацию и проверку прав представления, чтобы неавторизованные запросы корректно получали `401`/`403` до `405`. |
+| `resource_read_only` | `{}` | Поресурсное переопределение режима чтения (`{"data_mart": False, "term": False, "entity": False}`), имеющее приоритет над глобальным `read_only` по `view.rest_resource_name`. |
+| `resource_permission_classes` | `{}` | Поресурсные списки классов разрешений DRF (`{"data_mart": [...], "term": [...], "entity": [...]}`). |
+| `write_backend` | `None` | Точечный путь к классу или объекту с методом `handle_write(view, action, request, *args, **kwargs) -> Response \| None`. Перехватывает `create`, `update`, `partial_update`, `destroy`, `bulk_update`, `partial_bulk_update`, `bulk_destroy` после проверки DRF-прав (например, делегируя запись в PostgreSQL `SECURITY DEFINER` RPC при полном отсутствии прямых `INSERT`/`UPDATE`/`DELETE` у веб-роли БД). |
 | `enable_auth_urls` | `True` | Включает/отключает маршруты `/edw/api/auth/`. Устанавливайте `False`, если аутентификацией управляет внешний портал. |
 | `enable_rebuild_urls` | `True` | Включает/отключает сервисные URL перестроения MPTT-деревьев. Рекомендуется `False` в защищённых контурах. |
 | `authentication_classes` | `None` | Список классов аутентификации DRF (или строковых путей импорта) специально для маршрутов EDW. |
@@ -88,6 +91,10 @@
 | `entity_queryset_filter` | `None` | Функция построчной изоляции объектов `Entity` (RLS) во всех списках, карточках и аналитических агрегатах. |
 | `term_facets` | `True` | Управляет расчётом `potential_terms_ids` / `real_terms_ids` в списках (`?facets=false` отключает расчёт для одиночного запроса). |
 
+### 2.1. Управляемый REST CRUD, DRF Browsable API и запись спецификаций `DataMart`
+- **`EdwBulkSafeMetadata` для DRF Browsable API**: Стандартный `SimpleMetadata` в DRF вызывает `view.get_object()`, если метод `PUT` разрешён на представлении, что приводило к ошибке на коллекциях `BulkModelViewSet` (`/edw/api/data-marts/`, `/edw/api/terms/`, `/edw/api/entities/`), где `PUT` отвечает за `bulk_update` без `pk` в URL. `BaseModelViewSet` использует `EdwBulkSafeMetadata`, обеспечивая корректную работу `OPTIONS` и HTML-форм `POST / PUT / PATCH / DELETE` в DRF Browsable API как на коллекциях, так и на карточках ресурсов.
+- **Записываемые поля `DataMartDetailSerializer`**: Полный REST CRUD на `/edw/api/data-marts/` принимает `active`, `limit` (`DataMartLimitField`), положительные фасеты `terms` / `terms_paths`, исключения булева оператора `NOT` `exclude_terms` / `exclude_terms_paths`, реляционные условия `relations_spec` (`[{"term_id": ..., "direction": "f"|"b"|"r", "subject_ids": [...]}]`) и возвращает развёрнутое описание `relations_detail`.
+
 ### Дополнительные механизмы защиты
 - **Поддержка `REST_FRAMEWORK['UNAUTHENTICATED_USER'] = None`**: Все представления, классы разрешений (`IsOwnerOrReadOnly` и др.), сериализаторы и методы витрин корректно обрабатывают `request.user is None` (исключая ложное срабатывание `obj.owner == request.user` при `None == None`).
 - **Least-privilege роли БД (`EDW_ENTITY_ATTRIBUTES`)**: Настройка `EDW_ENTITY_ATTRIBUTES = {'use_additional_characteristics_or_marks': False}` отключает обращения к таблицам дополнительных характеристик, если прикладной проект использует минимальные SQL-привилегии.
@@ -97,7 +104,7 @@
 
 ## 3. Инварианты безопасности массовых операций (`R1–R5`)
 
-В проектах, где включены запись (`read_only=False`) и пакетные операции ([InfLabs `djangorestframework-bulk` `0.3.0a1`](https://github.com/infolabs/django-rest-framework-bulk/tree/e39983cb549ddc5245e726ab26261e318964258a)), ядро `django-edw` обеспечивает fail-closed барьеры, покрытые **191 обязательным runtime-тестом**:
+В проектах, где включены запись (`read_only=False`) и пакетные операции ([InfLabs `djangorestframework-bulk` `0.3.0a1`](https://github.com/infolabs/django-rest-framework-bulk/tree/e39983cb549ddc5245e726ab26261e318964258a)), ядро `django-edw` обеспечивает fail-closed барьеры, покрытые **193 обязательными runtime-тестами**:
 
 1. **`R1` — Запрет массового `DELETE` по умолчанию (Default-Deny)**: Пакетное удаление коллекции без явно разрешённого фильтра области видимости и прав на удаление блокируется.
 2. **`R2` — Привязка к родительскому scope вложенного URL**: Во вложенных маршрутах (`/terms/<parent_pk>/children/`, `/data-marts/<mart_pk>/entities/`) тело запроса и query-параметры не могут подменить родителя или витрину из URL.

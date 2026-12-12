@@ -9,13 +9,18 @@
 ## Features
 
 - **Zero external Python dependencies**: runs out of the box with system or virtualenv CPython `>=3.10`.
-- **6 universal read-only tools**:
+- **6 universal read-only analytical tools**:
   1. `edw_list_datamarts` — discover DataMarts scoped to the agent principal (`EDW_REST['data_mart_principal_scope']`).
   2. `edw_datamart_map` — token-budgeted hierarchical facet map with entity counts and `OR`/`XOR`/`AND` rule labels.
   3. `edw_search_terms` — lexical term resolver (`slug`, `path`, `id`, `semantic_rule`).
   4. `edw_query_entities` — boolean cohort search supporting `!slug` / `-id` negation and `exclude_terms`.
   5. `edw_pivot` — server-side 1D/2D cross-tabulation (`rows × cols`) with `overlapping` vs `mutually_exclusive` axis metadata.
   6. `edw_analytics_workspace` — launches the interactive chart/heatmap side-panel (`ui://edw-mcp/analytics.html`); automatically suppressed when `EDW_HEADLESS=1`.
+- **4 universal managed CRUD & semantic write tools** *(enabled when `EDW_MCP_ALLOW_WRITES=1`, enforced by server-side `EDW_REST` permissions / `write_backend`)*:
+  7. `edw_save_datamart` — create or update declarative `DataMart` projections (including `source_mart` inheritance, boolean `NOT` `exclude_terms`, and `relations_spec`) with instant `preview_count`.
+  8. `edw_delete_datamart` — delete custom/agent-owned `DataMart` views (`confirm=true`).
+  9. `edw_manage_term` — create, update, or delete custom `Term` classifier axes and tags (`OR`/`XOR`/`AND`, `characteristic`/`mark`/`relation`).
+  10. `edw_tag_entities` — batch tag/untag entities (`add_terms`, `remove_terms`), set `characteristics`/`marks`/`relations`, and create/delete base `Entity` records within an authorized `DataMart`.
 - **Secure credential chain** (`edw_mcp.client.resolve_credentials`):
   1. `EDW_PASSWORD` environment variable;
   2. macOS Keychain (`security find-generic-password -s $EDW_KEYCHAIN_SERVICE -a $EDW_USER`);
@@ -45,6 +50,7 @@ PYTHONPATH=/path/to/django-edw/mcp python3 -m edw_mcp.server
 | `EDW_TLS_VERIFY` | `true` | TLS certificate verification (`false` only for local dev probes). |
 | `EDW_TIMEOUT` | `10.0` | HTTP request timeout in seconds. |
 | `EDW_HEADLESS` | `0` | Set to `1` in chat/Telegram bots to hide IDE-only `edw_analytics_workspace` and inline UI metadata. |
+| `EDW_MCP_ALLOW_WRITES` | `1` | Set to `0` to omit the 4 mutating CRUD tools (`edw_save_datamart`, `edw_delete_datamart`, `edw_manage_term`, `edw_tag_entities`) from `tools/list` in strictly read-only client sessions. |
 | `EDW_MCP_EXTENSIONS` | *(empty)* | Comma-separated Tier-2 Python packages exposing `register_extension(server, client)`. |
 
 ---

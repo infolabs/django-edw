@@ -14,6 +14,7 @@
         "runtime_tests.test_edw_rest_policy::test_edw_rest_queryset_scoping_tree_depth_and_disabled_additional_attrs",
         "runtime_tests.test_edw_rest_policy::test_edw_rest_read_only_permissions_and_cache_control",
         "runtime_tests.test_edw_rest_policy::test_excluded_fields_are_stripped_from_entity_ordering",
+        "runtime_tests.test_edw_rest_policy::test_granular_resource_read_only_write_backend_and_datamart_write_specs",
         "runtime_tests.test_edw_rest_policy::test_multitable_entity_list_and_related_terms_ids",
         "runtime_tests.test_runtime_bulk::test_bulk_post_ambiguous_identity_is_refused",
         "runtime_tests.test_runtime_bulk::test_bulk_post_creates_and_upserts_inside_scope",

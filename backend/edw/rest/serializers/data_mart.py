@@ -26,6 +26,9 @@ from rest_framework_recursive.fields import RecursiveField
 from edw.utils.common import unicode_to_repr
 from edw import settings as edw_settings
 from edw.models.data_mart import DataMartModel
+from edw.models.entity import EntityModel
+from edw.models.related import DataMartRelationModel
+from edw.models.term import TermModel
 from edw.models.rest import (
     DynamicFieldsSerializerMixin,
     DynamicFieldsListSerializerMixin,
@@ -123,8 +126,12 @@ class DataMartValidator(object):
 
         attr_errors = {}
 
-        # parent__slug
+        # parent__slug & write-only / M2M fields (handled after instance save)
         parent__slug = validated_data.pop('parent__slug', None)
+        for extra_key in ('terms_paths', 'exclude_terms_paths', 'relations_spec'):
+            validated_data.pop(extra_key, None)
+        for m2m_field in model._meta.many_to_many:
+            validated_data.pop(m2m_field.name, None)
         if parent__slug is not None:
             try:
                 DataMartModel.objects.get(slug=parent__slug)
@@ -158,6 +165,30 @@ class DataMartValidator(object):
         ))
 
 
+class DataMartRelationSpecSerializer(serializers.Serializer):
+    term = serializers.CharField()
+    direction = serializers.ChoiceField(choices=('f', 'r', 'b'), default='b', required=False)
+    subjects = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        default=list,
+    )
+
+
+class DataMartLimitField(serializers.IntegerField):
+    def __init__(self, **kwargs):
+        kwargs.setdefault('min_value', 1)
+        kwargs.setdefault('required', False)
+        kwargs.setdefault('allow_null', True)
+        super(DataMartLimitField, self).__init__(**kwargs)
+
+    def get_attribute(self, instance):
+        val = getattr(instance, 'limit', None)
+        if val is not None:
+            return val
+        return edw_settings.REST_PAGINATION['entity_default_limit']
+
+
 class DataMartCommonSerializer(CheckPermissionsSerializerMixin,
                                BulkSerializerMixin,
                                serializers.ModelSerializer):
@@ -176,6 +207,21 @@ class DataMartCommonSerializer(CheckPermissionsSerializerMixin,
     short_description = serializers.SerializerMethodField()
     parent__slug = serializers.SlugField(max_length=50, min_length=None, allow_null=True,
                                          allow_blank=True, write_only=True, required=False)
+    terms_paths = serializers.ListField(
+        child=serializers.CharField(),
+        write_only=True,
+        required=False,
+    )
+    exclude_terms_paths = serializers.ListField(
+        child=serializers.CharField(),
+        write_only=True,
+        required=False,
+    )
+    relations_spec = DataMartRelationSpecSerializer(
+        many=True,
+        write_only=True,
+        required=False,
+    )
 
     class Meta:
         fields = '__all__'
@@ -184,6 +230,117 @@ class DataMartCommonSerializer(CheckPermissionsSerializerMixin,
         list_serializer_class = DataMartBulkListSerializer
         validators = [DataMartValidator()]
         need_add_lookup_fields_request_methods = True
+
+    def _scoped_terms_queryset(self):
+        qs = TermModel.objects.active()
+        return edw_settings.filter_rest_queryset(
+            'term_queryset_filter',
+            qs,
+            request=self.context.get('request'),
+            view=self.context.get('view'),
+        )
+
+    def _resolve_term_ref(self, raw_ref, field_name, relation_only=False):
+        qs = self._scoped_terms_queryset()
+        if relation_only:
+            qs = qs.filter(attributes=TermModel.attributes.is_relation)
+        token = str(raw_ref).strip()
+        if not token:
+            raise serializers.ValidationError({field_name: _('Empty term reference.')})
+        try:
+            if token.isdigit():
+                term = qs.get(pk=int(token))
+            elif '/' in token:
+                term = qs.get(path=token)
+            else:
+                term = qs.get(slug=token)
+        except (ObjectDoesNotExist, MultipleObjectsReturned) as exc:
+            raise serializers.ValidationError({field_name: str(exc)})
+        return term
+
+    def _extract_m2m_and_relations(self, validated_data):
+        terms_direct = validated_data.pop('terms', empty)
+        excl_direct = validated_data.pop('exclude_terms', empty)
+        terms_paths = validated_data.pop('terms_paths', empty)
+        excl_paths = validated_data.pop('exclude_terms_paths', empty)
+        relations_spec = validated_data.pop('relations_spec', empty)
+
+        final_terms = None
+        if terms_direct != empty or terms_paths != empty:
+            merged_ids = []
+            if terms_direct != empty and terms_direct is not None:
+                for t in terms_direct:
+                    tid = t.pk if hasattr(t, 'pk') else int(t)
+                    if tid not in merged_ids:
+                        merged_ids.append(tid)
+            if terms_paths != empty and terms_paths is not None:
+                for ref in terms_paths:
+                    term = self._resolve_term_ref(ref, 'terms_paths')
+                    if term.pk not in merged_ids:
+                        merged_ids.append(term.pk)
+            final_terms = merged_ids
+
+        final_excl = None
+        if excl_direct != empty or excl_paths != empty:
+            merged_excl = []
+            if excl_direct != empty and excl_direct is not None:
+                for t in excl_direct:
+                    tid = t.pk if hasattr(t, 'pk') else int(t)
+                    if tid not in merged_excl:
+                        merged_excl.append(tid)
+            if excl_paths != empty and excl_paths is not None:
+                for ref in excl_paths:
+                    term = self._resolve_term_ref(ref, 'exclude_terms_paths')
+                    if term.pk not in merged_excl:
+                        merged_excl.append(term.pk)
+            final_excl = merged_excl
+
+        final_rels = None
+        if relations_spec != empty and relations_spec is not None:
+            parsed_rels = []
+            seen_keys = set()
+            subj_qs = edw_settings.filter_rest_queryset(
+                'entity_queryset_filter',
+                EntityModel.objects.all(),
+                request=self.context.get('request'),
+                view=self.context.get('view'),
+            )
+            for item in relations_spec:
+                rel_term = self._resolve_term_ref(item['term'], 'relations_spec', relation_only=True)
+                direction = item.get('direction') or 'b'
+                key = (rel_term.pk, direction)
+                if key in seen_keys:
+                    raise serializers.ValidationError({
+                        'relations_spec': _('Duplicate relation term and direction pair.')
+                    })
+                seen_keys.add(key)
+                subj_ids = sorted({int(pk) for pk in (item.get('subjects') or ())})
+                if subj_ids:
+                    found_cnt = subj_qs.filter(pk__in=subj_ids).count()
+                    if found_cnt != len(subj_ids):
+                        raise serializers.ValidationError({
+                            'relations_spec': _('One or more relation subject entities do not exist or are not accessible.')
+                        })
+                parsed_rels.append((rel_term, direction, subj_ids))
+            final_rels = parsed_rels
+
+        return final_terms, final_excl, final_rels
+
+    def _apply_m2m_and_relations(self, instance, final_terms, final_excl, final_rels):
+        if final_terms is not None:
+            instance.terms.set(final_terms)
+        if final_excl is not None:
+            instance.exclude_terms.set(final_excl)
+        if final_rels is not None:
+            DataMartRelationModel.objects.filter(data_mart=instance).delete()
+            for rel_term, direction, subj_ids in final_rels:
+                rel_obj = DataMartRelationModel.objects.create(
+                    data_mart=instance,
+                    term=rel_term,
+                    direction=direction,
+                )
+                if subj_ids:
+                    rel_obj.subjects.set(subj_ids)
 
     def __prepare_validated_data(self, validated_data):
         parent__slug = validated_data.pop('parent__slug', empty)
@@ -216,11 +373,17 @@ class DataMartCommonSerializer(CheckPermissionsSerializerMixin,
         up through the global manager.
         """
         validated_data = self.__prepare_validated_data(validated_data)
-        return DataMartModel.objects.create(**validated_data)
+        final_terms, final_excl, final_rels = self._extract_m2m_and_relations(validated_data)
+        instance = DataMartModel.objects.create(**validated_data)
+        self._apply_m2m_and_relations(instance, final_terms, final_excl, final_rels)
+        return instance
 
     def update(self, instance, validated_data):
         validated_data = self.__prepare_validated_data(validated_data)
-        return super(DataMartCommonSerializer, self).update(instance, validated_data)
+        final_terms, final_excl, final_rels = self._extract_m2m_and_relations(validated_data)
+        instance = super(DataMartCommonSerializer, self).update(instance, validated_data)
+        self._apply_m2m_and_relations(instance, final_terms, final_excl, final_rels)
+        return instance
 
     HTML_SNIPPET_CACHE_KEY_PATTERN = 'data_mart:{0}|{1}-{2}-{3}-{4}-{5}'
 
@@ -311,7 +474,8 @@ class DataMartDetailSerializerBase(DataMartDynamicMetaMixin,
     ordering_modes = serializers.SerializerMethodField()
     view_components = serializers.SerializerMethodField()
     rel = serializers.SerializerMethodField()
-    limit = serializers.SerializerMethodField()
+    relations_detail = serializers.SerializerMethodField()
+    limit = DataMartLimitField()
     max_limit = serializers.SerializerMethodField()
 
     def __init__(self, *args, **kwargs):
@@ -353,8 +517,17 @@ class DataMartDetailSerializerBase(DataMartDynamicMetaMixin,
     def get_rel(self, instance):
         return ['{}{}'.format(relation.term_id, relation.direction) for relation in instance.relations.all()]
 
-    def get_limit(self, instance):
-        return instance.limit if instance.limit is not None else edw_settings.REST_PAGINATION['entity_default_limit']
+    def get_relations_detail(self, instance):
+        out = []
+        for relation in instance.relations.select_related('term').prefetch_related('subjects').all():
+            out.append({
+                'id': relation.id,
+                'term_id': relation.term_id,
+                'term_slug': relation.term.slug,
+                'direction': relation.direction,
+                'subjects': [s.pk for s in relation.subjects.all()],
+            })
+        return out
 
     def get_max_limit(self, instance):
         return edw_settings.REST_PAGINATION['entity_max_limit']
@@ -362,8 +535,6 @@ class DataMartDetailSerializerBase(DataMartDynamicMetaMixin,
 
 class DataMartDetailSerializer(DataMartDetailSerializerBase):
     media = serializers.SerializerMethodField()
-
-    active = None
 
     class Meta(DataMartCommonSerializer.Meta):
         exclude = ('polymorphic_ctype', '_relations', 'lft', 'rght', 'tree_id', 'level',)

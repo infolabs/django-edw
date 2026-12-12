@@ -60,6 +60,7 @@ class EntityViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
         `data_mart` - retrieve data mart for entity. `GET /edw/api/entities/<id>/data-mart/`
     """
     queryset = EntityModel.objects.all()
+    rest_resource_name = 'entity'
     rest_queryset_filter_setting = 'entity_queryset_filter'
     _edw_default_permission_classes = (IsReadOnly,)
     serializer_class = EntityCommonSerializer
