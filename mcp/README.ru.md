@@ -1,0 +1,77 @@
+# `edw-mcp` — Универсальный MCP-сервер и интерактивный аналитический виджет для `django-edw`
+
+🌐 **[English](README.md)** | **Русский** · [Архитектурное руководство](../docs/ru/mcp-graft-for-edw.md) · [Корневой README](../README.ru.md)
+
+`edw-mcp` (`0.2.0`) — это автономный Python-сервер (`>=3.10`, только стандартная библиотека, **0 внешних зависимостей**) протокола **Model Context Protocol (MCP)** со встроенным интерактивным виджетом **MCP App** (`ui://edw-mcp/analytics.html`) для любых проектов на `django-edw`.
+
+---
+
+## Ключевые возможности
+
+- **Отсутствие сторонних Python-зависимостей**: запускается любым системным интерпретатором CPython `>=3.10`.
+- **6 базовых read-only инструментов**:
+  1. `edw_list_datamarts` — список витрин данных, разрешённых принципалу агента (`EDW_REST['data_mart_principal_scope']`).
+  2. `edw_datamart_map` — компактная иерархическая карта фасетов со счётчиками объектов и правилами `OR`/`XOR`/`AND`.
+  3. `edw_search_terms` — поиск терминов классификатора по названию, `slug`, `path` или `id`.
+  4. `edw_query_entities` — булевы выборки с поддержкой отрицаний `!slug` / `-id` и `exclude_terms`.
+  5. `edw_pivot` — серверная 1D/2D-кросс-табуляция (`rows × cols`) с контролем семантики осей (`overlapping` vs `mutually_exclusive`).
+  6. `edw_analytics_workspace` — вызов интерактивной панели графиков и тепловых карт (`ui://edw-mcp/analytics.html`); автоматически скрывается при `EDW_HEADLESS=1`.
+- **Безопасная цепочка загрузки учётных данных** (`edw_mcp.client.resolve_credentials`):
+  1. переменная окружения `EDW_PASSWORD`;
+  2. связка ключей macOS Keychain (`security find-generic-password -s $EDW_KEYCHAIN_SERVICE -a $EDW_USER`);
+  3. защищённый файл с правами `0600` (`$EDW_CREDENTIALS_FILE` или `$EDW_DATA_DIR/credentials`).
+- **Плагинный механизм доменных расширений (`EDW_MCP_EXTENSIONS`)**: динамическая подгрузка пакетов Уровня 2 (`<pkg>.extension:register_extension(server, client)`).
+- **Stage-0 Fallback**: автоматический переход на клиентские запросы `/entities/?limit=1` + `/terms/tree/`, если целевой стенд работает на старой версии `django-edw` без `/pivot/` и `/facet-counts/`.
+
+---
+
+## Переменные окружения и CLI
+
+```bash
+edw-mcp [--data-dir /path/to/plugin_data] [--extensions pkg1,pkg2]
+# либо без установки консольного скрипта:
+PYTHONPATH=/path/to/django-edw/mcp python3 -m edw_mcp.server
+```
+
+| Переменная | По умолчанию | Назначение |
+|---|---|---|
+| `EDW_BASE_URL` | `http://127.0.0.1:8000` | Базовый URL сервера `django-edw`. |
+| `EDW_USER` | `mcp_analyst` | Логин сервисной учётной записи (Basic Auth). |
+| `EDW_PASSWORD` | *(пусто)* | Пароль (рекомендуется хранить в Keychain или файле `0600`). |
+| `EDW_KEYCHAIN_SERVICE` | `edw-mcp` | Имя сервиса в macOS Keychain. |
+| `EDW_DATA_DIR` | *(не задано)* | Каталог с файлом `credentials` (`0600`) и корневыми сертификатами. |
+| `EDW_CREDENTIALS_FILE` | `$EDW_DATA_DIR/credentials` | Явный путь к файлу секретов (`user:pass` или `KEY=VALUE`). |
+| `EDW_CA_FILE` | *(системное хранилище)* | Путь к PEM-сертификату внутреннего CA стенда. |
+| `EDW_TLS_VERIFY` | `true` | Проверка TLS-сертификата (`false` — только для локальной отладки). |
+| `EDW_TIMEOUT` | `10.0` | Таймаут HTTP-запросов в секундах. |
+| `EDW_HEADLESS` | `0` | Значение `1` скрывает IDE-виджет `edw_analytics_workspace` и UI-метаданные (режим Telegram/чат-ботов). |
+| `EDW_MCP_EXTENSIONS` | *(пусто)* | Список доменных Python-пакетов Уровня 2 через запятую. |
+
+---
+
+## Пример конфигурации MCP-клиента (`mcp_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "edw-analytics": {
+      "command": "python3",
+      "args": ["-m", "edw_mcp.server"],
+      "env": {
+        "PYTHONPATH": "/opt/django-edw/mcp",
+        "EDW_BASE_URL": "https://mdm.example.internal",
+        "EDW_USER": "mcp_analyst",
+        "EDW_DATA_DIR": "/etc/edw-mcp"
+      }
+    }
+  }
+}
+```
+
+---
+
+## Запуск тестов
+
+```bash
+python3 -m unittest discover -s mcp/tests -p "test_*.py" -v
+```

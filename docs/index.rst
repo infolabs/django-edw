@@ -1,58 +1,53 @@
-.. Django EDW documentation master file, created by
-   sphinx-quickstart on Tue Feb 12 15:09:42 2019.
-   You can adapt this file completely to your liking, but it should at least
-   contain the root `toctree` directive.
+.. Django EDW documentation master file
 
-Документация Django EDW
-=======================
+====================================================
+Django EDW Documentation / Документация Django EDW
+====================================================
 
 .. important::
 
-   Эта страница описывает предметные механизмы, а не установку.
-   Поддерживаемый состав ветки приведён в корневом ``README.md``.
-   Единственный актуальный путь изолированной установки и проверки —
-   ``INSTALL.md`` в корне репозитория. Сгенерированные ``docs/_build/``
-   являются историческим снимком и не обновляются этой проверкой.
+   **Canonical Isolated Build & Verification / Каноническая установка и проверка:**
+   Единственный актуальный путь изолированной сборки wheel и запуска 191 обязательного
+   runtime-теста на матрице Django 5.2 описан в корневом ``INSTALL.md``.
+   The canonical offline wheel build and 191-case safety gate procedure for the Django 5.2
+   matrix is documented in the root ``INSTALL.md``. Pre-built files under ``docs/_build/``
+   are preserved strictly as historical snapshots.
 
-Что это такое
-=============
-
-Django EDW -- это пакет для Django, который систематизирует объекты в системе:
-
-- Делает сложные семантические выборки
-- Сортирует и группирует экземпляры разных моделей по общим признакам
-- Генерирует REST API
-
-
-Подключение и проверка: см. ``INSTALL.md`` в корне репозитория.
-
-Как это работает
+Overview / Обзор
 ================
 
-Главная часть EDW -- это дерево терминов. **Термин** -- это дополнительное свойство, которое может быть у объекта. Например, для книги можно создать термины "Вид" -- "Электронная" или "Бумажная" и "Жанр" -- "Детектив", "Фантастика" и так далее. 
+**Django EDW (0.2.0)** — это семантическое операционно-аналитическое ядро
+(**Operational Semantic MDM, Faceted DataMart Engine & Native MCP Layer**) для
+**Django 5.2**, **DRF 3.18** и **PostgreSQL**:
 
-**Дерево терминов** -- это структура, которую образуют свойства всех объектов в системе:
+- **Entity** — полиморфные мастер-сущности с состояниями ``django-fsm-2``, графом связей
+  ``EntityRelation`` и пакетной предзагрузкой характеристик без ``N+1``.
+- **Term** — булево дерево классификации MPTT с правилами групп ``OR`` / ``XOR`` / ``AND``,
+  оператором исключения первого класса ``NOT`` (``SemanticNode('not')`` → ``NOT EXISTS``)
+  и системным флагом ``exact_match`` для асимметричных DAG-онтологий.
+- **DataMart** — декларативные витрины данных (``terms`` + ``exclude_terms``), работающие
+  одновременно как веб-интерфейс, аналитический REST API (``/pivot/``, ``/facet-counts/``)
+  и граница песочницы ИИ-агента (``EDW_REST['data_mart_principal_scope']``).
+- **edw-mcp ("Graft for EDW")** — штатный аналитический MCP-сервер (``mcp/edw_mcp/``)
+  с интерактивным виджетом ``ui://edw-mcp/analytics.html``, телеметрией экономии токенов
+  и плагинным механизмом доменных расширений ``EDW_MCP_EXTENSIONS``.
 
-.. image:: images/create-term-tree.png
+Guides (English)
+================
 
-На этой картинке "Объект" и всё что в него вложено -- это термины, которые система сгенерировала сама, изучив модели. "Тематика", "Категория" и всё что в них вложено -- это термины, которые добавил и настроил администратор сайта.
-    
-У каждой модели, подключенной к EDW, есть поле "Термины". Представим, что администратор новостного сайта добавляет новость о том, что в центре города открылся музей. Администратор указывает термины "Новость" и "Культура":
+- ``README.md`` — Root architectural overview, quick-start API examples, and matrix boundaries.
+- ``docs/en/architecture-and-applicability.md`` — Zero-ETL architecture, 1M-entity PostgreSQL benchmarks, and open-source comparison (``i2b2``, ``OMOP``, ``MOLGENIS``, ``Pathling``, ``Wren/Cube``, ``Pimcore``).
+- ``docs/en/semantic-algebra-and-datamarts.md`` — Boolean tree algebra (``OR/XOR/AND/NOT``), ``exact_match`` DAG projection pattern, and ``DataMart`` modeling.
+- ``docs/en/rest-analytics-and-security.md`` — ``/pivot/`` and ``/facet-counts/`` reference, ``EDW_REST`` zero-trust configuration, and ``R1–R5`` bulk safety guarantees.
+- ``docs/en/mcp-graft-for-edw.md`` & ``mcp/README.md`` — Native MCP server, interactive UI resource, token-savings telemetry, and Tier-2 extensions.
+- ``docs/en/use-cases.md`` — Enterprise MDM/B2B catalogs, clinical genetics & HPO biobanks, and Zero-PII AI benchmarks (98.7% token reduction).
 
-.. image:: images/filled-terms-field.png
+Руководства (Русский)
+=====================
 
-Порядок установки терминов определяется семантическим правилом их родителя. У терминов "Статья" и "Новость" есть родитель "Категория", у которого задано семантическое правило "Исключающее или". Это значит, что свойство "Категория" в одном объекте может иметь только одно значение из дочерних терминов: либо "Статья", либо "Новость". Для того, чтобы можно было выбрать несколько значений, правило нужно изменить. Например, на "Или".
-
-Если у объекта выбрать родительский термин "Категория", это будет означать, что объект относится ко всем дочерним категориям одновременно.
-
-Термины нужны для того, чтобы формировать по ним витрины данных.
-
-**Витрина данных** -- это, по сути, набор правил для отбора объектов. Термины витрины сравниваются с терминами объектов, и получается выборка с определенными свойствами, например, только фоторепортажи на тему культуры. Ещё прямо в витрине можно выбрать порядок сортировки, внешний вид представления, добавить зависимости. 
-
-В EDW уже есть теги для основных операций вроде получения витрины по id или символьному slug'у, и некоторые фильтры для валидации данных. 
-
-
-REST API
----------------
-
-API туть: /edw/api/. 
+- ``README.ru.md`` — Корневой обзор архитектуры, быстрые примеры API и границы применимости.
+- ``docs/ru/architecture-and-applicability.md`` — Архитектура Zero-ETL, бенчмарки PostgreSQL на 1 млн сущностей и сравнение с open-source аналогами.
+- ``docs/ru/semantic-algebra-and-datamarts.md`` — Булева алгебра дерева терминов (``OR/XOR/AND/NOT``), флаг ``exact_match`` для DAG-онтологий и проектирование витрин ``DataMart``.
+- ``docs/ru/rest-analytics-and-security.md`` — Справочник ``/pivot/`` и ``/facet-counts/``, Zero-Trust настройки ``EDW_REST`` и гарантии безопасности массовых операций ``R1–R5``.
+- ``docs/ru/mcp-graft-for-edw.md`` и ``mcp/README.ru.md`` — Аналитический MCP-контур «Graft для EDW», виджет MCP App, телеметрия и расширения ``EDW_MCP_EXTENSIONS``.
+- ``docs/ru/use-cases.md`` и ``docs/edw_bioinformatics_overview.md`` — Практические кейсы (MDM/каталоги, клиническая генетика и биобанки HPO, Zero-PII ИИ-аналитика).

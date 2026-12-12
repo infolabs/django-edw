@@ -5,13 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "django-edw"
 version = "0.2.0"
-description = "A RESTful Django Enterprise Data Warehouse"
+description = "Operational Semantic MDM, Faceted DataMart Engine, and Native MCP Layer for Django & PostgreSQL"
 readme = "README.md"
 authors = [
     {name = "InfoLabs LLC", email = "team@infolabs.ru"},
 ]
 license = {file = "LICENSE.txt"}
-urls = {Homepage = "https://bitbucket.org/info-labs/django-edw.git"}
+urls = {Homepage = "https://github.com/infolabs/django-edw", Repository = "https://gl.infolabs.ru/infolabs/django-edw"}
 classifiers = [
     "Environment :: Web Environment",
     "Framework :: Django",

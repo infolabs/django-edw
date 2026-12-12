@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "edw-mcp"
 version = "0.2.0"
 description = "Universal MCP server and interactive MCP App analytics UI for django-edw data marts"
+readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
 

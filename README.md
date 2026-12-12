@@ -1,37 +1,159 @@
-# Django EDW — исследовательская ветка Django 5.2
+# Django EDW (`0.2.0`)
 
-EDW — библиотека для классификации объектов, семантических выборок, витрин данных и REST API. Это **не готовое приложение Service Desk** и не универсально проверенная миграция всего исторического репозитория.
+🌐 **English** | **[Русский (README.ru.md)](README.ru.md)**
 
-## Поддерживаемый состав этой ветки
+**Django EDW** is an **Operational Semantic Master Data Management (MDM), Faceted DataMart Engine, and Native AI-Agent Layer ("Graft for EDW")** built on **Django 5.2**, **Django REST Framework 3.18**, and **PostgreSQL**.
 
-Проверяемый контур: `backend/edw`, модели Term/Entity/DataMart, REST/bulk/nested операции, обязательные зависимости из `pyproject.toml`, synthetic contract app и suites `runtime_tests/`, `runtime_tests_safety_alias/`. Проверки используют SQLite и locmem cache.
+Unlike traditional split architectures where transactional CRUD apps, faceted search engines, and BI semantic layers are separated by fragile ETL pipelines, `django-edw` unifies them on a single PostgreSQL database:
 
-Зафиксированная исследовательская матрица: **Python 3.12.3, Django 5.2.18, DRF 3.18.3**. Используется [InfLabs djangorestframework-bulk](https://github.com/infolabs/django-rest-framework-bulk/tree/e39983cb549ddc5245e726ab26261e318964258a) `0.3.0a1`, exact source `e39983cb549ddc5245e726ab26261e318964258a`, а не обычный PyPI bulk `0.2.1`.
+1. **Polymorphic Master Entities (`Entity`)** — typed domain models (`django-polymorphic`) with `django-fsm-2` lifecycles, typed relations (`EntityRelation`), dynamic characteristics/marks, and batch-prefetched REST serialization.
+2. **Boolean Semantic Classification Tree (`Term`)** — an MPTT hierarchy where every node simultaneously acts as a controlled-vocabulary concept, a dynamic UI facet, a folder composition rule (`OR`, `XOR`, `AND`), an argument to first-class boolean negation (`NOT`), or an exact-match ontology anchor (`system_flags.exact_match`).
+3. **Declarative Data Marts (`DataMart`)** — zero-SQL projections defined by positive `terms` and negative `exclude_terms` that serve **simultaneously** as a human faceted web view, a server-side analytical REST/pivot endpoint, and a sandboxed authorization boundary for AI agents (`data_mart_principal_scope`).
+4. **Native MCP Analytics Layer (`mcp/edw_mcp/`)** — a zero-dependency Model Context Protocol server and interactive MCP App (`ui://edw-mcp/analytics.html`) that lets LLM agents explore schemas, run boolean cohort queries, and compute 2D cross-tabulations without raw SQL or PII exposure (**~98.7% context token reduction** in clinical MDM benchmarks).
 
-**Единственный описанный здесь путь сборки, изолированной установки и проверки: [INSTALL.md](INSTALL.md).** Он требует заранее подготовленных wheelhouse и закреплённого frontend bundle. Ветка сама по себе не является самодостаточным offline kit. Не подставляйте случайные версии из package index и не устанавливайте её поверх рабочего окружения.
+---
 
-## Что не поддерживается этим результатом
+## Architecture at a Glance
 
-- Старые демонстрационные приложения Django 1.9 и их инструкции удалены из текущего дерева. Они доступны только в истории Git; переносить их в новый проект не следует. [Объём очистки](docs/legacy-cleanup/README.md).
-- Extras `auth`, `admin`, `search`, `task`, `geo`, а также упакованные `email_auth`/`social_extra` не получили полной runtime-приёмки. Наличие исходника или extra не означает подтверждённую совместимость.
-- PostgreSQL concurrency/deadlocks, production migration, внешние события, нагрузка, полноценная браузерная работа и готовность SD-процессов не подтверждены.
-- Старые `scripts/check.sh` и `scripts/check_runtime.sh` — исторические инструменты, не актуальный путь установки. Их известные ограничения описаны в [архиве анализа](docs/neural-analysis/LIMITATIONS.md). Для текущей проверки используется `scripts/check_safety.sh` согласно INSTALL.
-- `runtime_tests/*settings.py` и synthetic contract app — только тестовый контур, не production settings и не образец настройки доступа.
+```mermaid
+flowchart LR
+    subgraph PG["PostgreSQL 16 (Zero-ETL Operational + Analytical Core)"]
+        E["Polymorphic Entities\n(FSM · Relations · Attributes)"]
+        T["Boolean Term Tree (MPTT)\nOR · XOR · AND · NOT · exact_match"]
+        DM["Declarative DataMarts\nterms + exclude_terms"]
+        E <--> T
+        T --> DM
+    end
 
-## Проверки и происхождение
+    subgraph API["Django 5.2 + DRF 3.18 (EDW_REST Policy)"]
+        REST["Faceted List & Bulk API\n/edw/api/data-marts/<pk>/entities/"]
+        PIVOT["Server-Side Analytics\n/pivot/ & /facet-counts/"]
+        SCOPE["Zero-Trust Hooks\n*_queryset_filter & data_mart_principal_scope"]
+    end
 
-- [Установка и запуск проверок](INSTALL.md).
-- [Проверка удаления legacy](docs/legacy-cleanup/README.md).
-- [Исторический E12-пакет для анализа SD](docs/neural-analysis/README.md): неизменённый snapshot публикации `3a02c052d4146c0c3d09f0df02fe4533126e0221`, относящийся к exact source `50d26164383dc1df77795a5a079ffe2be1e2a9da`. Его описание «docs-only tip» относится к той публикации, не к последующим коммитам очистки.
-- `edw-inventory.json`, `edw-runtime-report.json`, `edw-safety-report.json`, `docs/neural-analysis/` и сгенерированные `docs/_build/` сохранены как исторические материалы. Их старые пути и команды не являются актуальной инструкцией установки. Новые результаты не переписывают эти файлы.
+    subgraph Consumers["Human & AI Consumers"]
+        UI["Portal & React 18 Faceted UI"]
+        MCP["edw-mcp ('Graft for EDW')\n6 Core Tools + MCP App UI"]
+        EXT["Tier-2 Domain Extensions\n(EDW_MCP_EXTENSIONS)"]
+    end
 
-## Механизмы EDW
+    DM --> SCOPE --> REST & PIVOT
+    REST & PIVOT --> UI
+    REST & PIVOT --> MCP
+    MCP <--> EXT
+```
 
-- **Term:** дерево признаков и семантических правил.
-- **Entity:** классифицированные объекты и отношения.
-- **DataMart:** правила отбора и представления объектов.
-- **REST API:** сериализация, фильтры, вложенные и массовые операции в пределах реализованной политики доступа.
+---
 
-Подробнее о предметных понятиях — [docs/index.rst](docs/index.rst). Наличие механизмов сокращает часть инфраструктурной работы, но не заменяет доменную модель и проверку конкретного приложения.
+## Key Capabilities in `0.2.0` (`mission/edw-modernize`)
 
-Лицензия — [BSD-3-Clause](LICENSE.txt). Публикация ветки не является релизом, обещанием production readiness или разрешением на развёртывание.
+| Subsystem | Capabilities |
+|---|---|
+| **Full Boolean Tree Algebra** | Folder rules `OR_RULE`, `XOR_RULE`, `AND_RULE` plus first-class boolean negation **`NOT`** (`SemanticNode('not')` compiled to a single De Morgan `NOT EXISTS` anti-join). Supports `DataMart.exclude_terms`, `?exclude_terms=`, signed `?terms=51,-52`, and `EDW_SEMANTIC_FILTER['cnf_limit']` (`16`) to prevent CNF explosion on `OR`-over-`AND` trees. |
+| **Ontology & DAG Exact-Match (`exact_match`)** | `BaseTerm.SYSTEM_FLAGS.exact_match` disables automatic subtree expansion on designated branches — enabling asymmetric DAG projections (e.g., upward ancestor closure for positive clinical findings alongside downward descendant closure for verified negative assertions). |
+| **Server-Side Analytics Without SQL** | `GET /edw/api/entities/pivot/` and `/edw/api/data-marts/<pk>/entities/pivot/` compute 1D & 2D cross-tabulations (`rows × cols`) with automatic `bucket_semantics` (`mutually_exclusive` for `XOR` vs `overlapping` for `OR`), `unassigned` counts, marginal unique totals, and `total_distinct_entities`. `GET .../entities/facet-counts/` serves bounded multi-level facet count trees. |
+| **PostgreSQL-Tuned Performance** | Benchmarked on **1,000,000 entities / 7.7M term links**: single-query `SELECT DISTINCT` facet boundary resolution (`2.7s → ~0.15–0.20s`), `OR`-over-`AND` execution (`4.8s → ~0.43s`), migration helper `entity_terms_term_index` for Index-Only Scans, SQL-fingerprinted facet cache keys (`_get_query_fingerprint`), and zero-`N+1` batch attribute prefetching. |
+| **Zero-Trust REST Policy & Bulk Safety** | Central `EDW_REST` configuration (`read_only`, `enable_auth_urls`, `enable_rebuild_urls`, `allowed_entity_models`, `entity_queryset_filter`, `term_queryset_filter`, `data_mart_queryset_filter`, `data_mart_principal_scope`), `UNAUTHENTICATED_USER = None` hardening, least-privilege DB role compatibility, and R1–R5 bulk mutation guards (`191` mandatory runtime safety cases). |
+| **Tier-1 AI Layer ("Graft for EDW")** | `mcp/edw_mcp/` provides `edw_list_datamarts`, `edw_datamart_map`, `edw_search_terms`, `edw_query_entities`, `edw_pivot`, and `edw_analytics_workspace`, interactive chart/heatmap UI resource `ui://edw-mcp/analytics.html`, headless bot mode (`EDW_HEADLESS=1`), built-in Graft token-savings telemetry, and `EDW_MCP_EXTENSIONS` plugin loading. |
+
+---
+
+## Applicability & Open-Source Positioning
+
+`django-edw` is **not** a columnar big-data warehouse (`ClickHouse`, `Greenplum`) and **not** a simple flat tagging library (`django-taggit`). It occupies the intersection of **operational MDM**, **ontological cohort engines**, and **AI semantic layers**:
+
+| System Class / Examples | Where `django-edw` Wins | Where the Alternative Fits Better |
+|---|---|---|
+| **Clinical Cohort Warehouses** (`i2b2`, `OHDSI OMOP + ATLAS`, `CSIRO Pathling`) | **Zero-ETL unity**: live operational intake, FSM workflows, clinician/operator UI, and analytical DataMarts run on one compact PostgreSQL node (~600 MB RAM, no JVM/Spark/Athena multi-GB ETL). Native `OR/XOR/AND/NOT` + `exact_match` handles 37k-edge DAG ontologies (such as HPO) in milliseconds. | Temporal event-sequence cohort definitions (*"Event A occurred ≥180 days before Event B"*) across `10⁷–10⁸` multi-hospital EHR rows (`OMOP ATLAS`, `Pathling` on Spark). |
+| **Scientific & Biobank Registries** (`MOLGENIS EMX2`) | Deep Django ORM customization, `django-fsm-2` state machines, boolean MPTT facet algebra with automatic active-facet calculation, and built-in Zero-PII MCP server (`edw_mcp`). | Turnkey tabular registry/form generation from CSV/EMX2 schemas without writing Python/Django models. |
+| **Headless BI & MCP Semantic Layers** (`Wren AI`, `Cube Core`) | Native hierarchical/DAG subsumption, `XOR` vs `OR` bucket semantics, built-in human web DataMarts alongside MCP, and per-agent DataMart sandboxing (`data_mart_principal_scope`). | Flat relational SQL BI metrics (revenue, orders, dimensions) and pre-aggregations over external cloud data warehouses. |
+| **Enterprise PIM / MDM** (`Pimcore`, `OpenDXP`) | Python 3.12 / Django 5.2 ecosystem, BSD-3-Clause open-source license, first-class analytical `/pivot/` API, and native AI-agent tooling. | Turnkey e-commerce DAM/CMS publishing suites on PHP/MySQL. |
+
+### Sweet Spot vs Honest Architectural Boundaries
+- **Optimal scale**: **`10³ – 10⁶` entities** (and up to `~10⁷` entity-term links) on PostgreSQL 15/16 — enterprise MDM/reference-data hubs, clinical & rare-disease registries, biobanks, engineering & B2B product catalogs, and multi-tenant analytical portals.
+- **Measured AI efficiency**: across 9 benchmarked clinical genetics queries on a live 736-patient / 37k-edge HPO registry, the two-tier `edw_mcp` + domain extension stack compressed **416 equivalent REST calls (`341,944` tokens)** into **9 MCP calls (`4,280` tokens)** — saving **98.7% of context window tokens** with **0 PII records exposed**.
+- **When NOT to use `django-edw` alone**:
+  - High-volume append-only telemetry or `10⁸+`-row OLAP scans (pair with `ClickHouse` or `DuckDB`).
+  - Native longitudinal interval algebra in the base filter (implement domain-specific timeline endpoints as Tier-2 extensions).
+
+---
+
+## Quick Usage Examples
+
+### 1. Boolean Faceted Queries (`OR` / `XOR` / `AND` + `NOT`) via REST
+
+```http
+# Include entities in branch 51 (and its active descendants),
+# while excluding subtrees 221 and 223 via a single NOT EXISTS anti-join:
+GET /edw/api/data-marts/cohort-registry/entities/?terms=51,-221,-223
+
+# Equivalent explicit exclusion parameter (accepts term IDs):
+GET /edw/api/data-marts/cohort-registry/entities/?terms=51&exclude_terms=221,223
+```
+
+### 2. Server-Side 2D Cross-Tabulation (`pivot`) Without SQL
+
+```http
+GET /edw/api/data-marts/cohort-registry/entities/pivot/?rows=clinical-sections&cols=inheritance&exclude_terms=1042&top_n=20
+```
+
+Returns exact distinct entity intersections, `row_totals`, `col_totals`, `unassigned`, `total_distinct_entities`, and explicit axis `bucket_semantics` (`"overlapping"` for `OR` axes so clients/LLMs never falsely sum overlapping percentages to 100%, vs `"mutually_exclusive"` for `XOR` axes).
+
+### 3. Zero-Trust `EDW_REST` Policy & AI-Agent DataMart Sandboxing
+
+```python
+# settings.py
+EDW_REST = {
+    "read_only": True,
+    "enable_auth_urls": False,
+    "enable_rebuild_urls": False,
+    "allowed_entity_models": ("patient", "clinicalcase"),
+    "entity_queryset_filter": "myapp.edw_policy.filter_entities",
+    "term_queryset_filter": "myapp.edw_policy.filter_terms",
+    "data_mart_queryset_filter": "myapp.edw_policy.filter_datamarts",
+    # Restricts AI service accounts to an explicit allow-list of DataMarts
+    # without hiding those DataMarts from human clinicians/analysts:
+    "data_mart_principal_scope": "myapp.edw_policy.scope_agent_datamarts",
+}
+```
+
+### 4. Launching the Native MCP Server (`edw-mcp`)
+
+```bash
+EDW_BASE_URL=https://mdm.example.internal \
+EDW_USER=mcp_analyst \
+EDW_KEYCHAIN_SERVICE=edw-mcp \
+python -m edw_mcp.server --extensions mydomain_mcp
+```
+
+In MCP tools (`edw_datamart_map`, `edw_query_entities`, `edw_pivot`), any term slug, path, or ID can be negated with `!` or `-` (for example `terms=["neurodevelopmental", "!hp-0001250"]` or `exclude_terms=["kin-proband"]`).
+
+---
+
+## Documentation Guides
+
+| Topic | English | Русский |
+|---|---|---|
+| **Architecture, Benchmarks & Open-Source Comparison** | [docs/en/architecture-and-applicability.md](docs/en/architecture-and-applicability.md) | [docs/ru/architecture-and-applicability.md](docs/ru/architecture-and-applicability.md) |
+| **Boolean Semantic Algebra (`OR/XOR/AND/NOT`, `exact_match`) & DataMarts** | [docs/en/semantic-algebra-and-datamarts.md](docs/en/semantic-algebra-and-datamarts.md) | [docs/ru/semantic-algebra-and-datamarts.md](docs/ru/semantic-algebra-and-datamarts.md) |
+| **Analytical REST API (`pivot`, `facet-counts`), `EDW_REST` Security & Bulk Safety** | [docs/en/rest-analytics-and-security.md](docs/en/rest-analytics-and-security.md) | [docs/ru/rest-analytics-and-security.md](docs/ru/rest-analytics-and-security.md) |
+| **AI / MCP Layer — "Graft for EDW" (`edw_mcp` & `EDW_MCP_EXTENSIONS`)** | [docs/en/mcp-graft-for-edw.md](docs/en/mcp-graft-for-edw.md) · [mcp/README.md](mcp/README.md) | [docs/ru/mcp-graft-for-edw.md](docs/ru/mcp-graft-for-edw.md) · [mcp/README.ru.md](mcp/README.ru.md) |
+| **Real-World Patterns & Case Studies (MDM, Bioinformatics/HPO, Zero-PII AI)** | [docs/en/use-cases.md](docs/en/use-cases.md) | [docs/ru/use-cases.md](docs/ru/use-cases.md) · [docs/edw_bioinformatics_overview.md](docs/edw_bioinformatics_overview.md) |
+| **Sphinx Concept Index & Frontend Build Notes** | [docs/index.rst](docs/index.rst) · [frontend/docs/readme.txt](frontend/docs/readme.txt) | [docs/index.rst](docs/index.rst) · [frontend/docs/readme.txt](frontend/docs/readme.txt) |
+
+---
+
+## Verified Runtime Matrix, Isolated Installation & Provenance
+
+- **Verified runtime matrix**: **CPython 3.12.3 · Django 5.2.18 · Django REST Framework 3.18.3**, using [InfLabs `djangorestframework-bulk` `0.3.0a1`](https://github.com/infolabs/django-rest-framework-bulk/tree/e39983cb549ddc5245e726ab26261e318964258a) (exact commit `e39983cb549ddc5245e726ab26261e318964258a`, not upstream PyPI `0.2.1`).
+- **Canonical reproducible build & offline safety gate**: **[INSTALL.md](INSTALL.md)** (`scripts/check_safety.sh` + `scripts/check_clean_source.py`). It requires an offline verified wheelhouse and the pinned React 18 frontend bundle (`scripts/safety-inputs.json`), builds the wheel deterministically twice, verifies SHA-256 and `RECORD` integrity, and runs the **191 mandatory runtime safety cases** (`runtime_tests/` + `runtime_tests_safety_alias/`) plus migration drift checks.
+- **Scope boundaries of the library gate**:
+  - `django-edw` is a library core, not a turnkey Service Desk product.
+  - Optional extras declared in `pyproject.toml` (`auth`, `admin`, `search`, `task`, `geo`) and auxiliary packages (`email_auth`, `social_extra`) are outside the mandatory runtime gate and require separate validation if enabled by a host project.
+  - Legacy Django 1.9 sample apps were intentionally removed from the active tree ([docs/legacy-cleanup/README.md](docs/legacy-cleanup/README.md)). Historical E12 audit snapshots in [docs/neural-analysis/README.md](docs/neural-analysis/README.md), `docs/legacy-cleanup/`, `docs/_build/`, and root `edw-*-report.json` files are preserved unmodified as provenance artifacts.
+
+---
+
+## License
+
+Released under the [BSD-3-Clause License](LICENSE.txt).

@@ -1,0 +1,159 @@
+# Django EDW (`0.2.0`)
+
+🌐 **[English (README.md)](README.md)** | **Русский**
+
+**Django EDW** — это **семантическое операционно-аналитическое ядро (Operational Semantic MDM & Faceted DataMart Engine) со штатным MCP-контуром для ИИ-агентов («Graft для EDW»)** на стеке **Django 5.2**, **Django REST Framework 3.18** и **PostgreSQL**.
+
+В отличие от классических разрозненных архитектур, где транзакционное приложение, поисковый движок и аналитический BI-слой разделены хрупкими ETL-пайплайнами, `django-edw` объединяет их поверх одной базы PostgreSQL в режиме **Zero-ETL**:
+
+1. **Полиморфные мастер-сущности (`Entity`)** — типизированные доменные модели (`django-polymorphic`) с жизненным циклом `django-fsm-2`, связями (`EntityRelation`), динамическими характеристиками/метками и пакетной предзагрузкой атрибутов в REST API без проблемы `N+1`.
+2. **Булево дерево классификации (`Term`)** — иерархия MPTT, в которой каждый узел одновременно выступает понятием контролируемого словаря, динамическим UI-фасетом, правилом композиции группы (`OR`, `XOR`, `AND`), аргументом булева отрицания первого класса (`NOT`) или узлом точного сопоставления онтологии (`system_flags.exact_match`).
+3. **Декларативные витрины данных (`DataMart`)** — собираемые без SQL проекции из положительных терминов `terms` и исключений `exclude_terms`, которые **одновременно** работают как фасетный веб-интерфейс пользователя, аналитический REST/pivot-эндпоинт и граница безопасности песочницы ИИ-агента (`data_mart_principal_scope`).
+4. **Штатный аналитический MCP-контур (`mcp/edw_mcp/`)** — сервер Model Context Protocol без внешних Python-зависимостей со встроенным интерактивным виджетом **MCP App** (`ui://edw-mcp/analytics.html`), позволяющий LLM-агентам исследовать структуру витрин, строить булевы выборки и считать 2D-кросс-табуляции без сырого SQL и риска утечки ПДн (**экономия ~98.7% токенов контекста** на реальных клинико-генетических задачах).
+
+---
+
+## Архитектурная схема
+
+```mermaid
+flowchart LR
+    subgraph PG["PostgreSQL 16 (Единое операционное и аналитическое ядро · Zero-ETL)"]
+        E["Полиморфные сущности Entity\n(FSM · Связи · Характеристики)"]
+        T["Булево дерево Term (MPTT)\nOR · XOR · AND · NOT · exact_match"]
+        DM["Витрины данных DataMart\nterms + exclude_terms"]
+        E <--> T
+        T --> DM
+    end
+
+    subgraph API["Django 5.2 + DRF 3.18 (Политика EDW_REST)"]
+        REST["Фасетные списки и Bulk API\n/edw/api/data-marts/<pk>/entities/"]
+        PIVOT["Серверная аналитика\n/pivot/ и /facet-counts/"]
+        SCOPE["Zero-Trust хуки\n*_queryset_filter и data_mart_principal_scope"]
+    end
+
+    subgraph Consumers["Потребители (Люди и ИИ-агенты)"]
+        UI["Веб-портал и React 18 UI витрин"]
+        MCP["edw-mcp («Graft для EDW»)\n6 базовых тулов + MCP App UI"]
+        EXT["Доменные расширения Уровня 2\n(EDW_MCP_EXTENSIONS)"]
+    end
+
+    DM --> SCOPE --> REST & PIVOT
+    REST & PIVOT --> UI
+    REST & PIVOT --> MCP
+    MCP <--> EXT
+```
+
+---
+
+## Ключевые возможности версии `0.2.0` (`mission/edw-modernize`)
+
+| Подсистема | Реализованные механизмы |
+|---|---|
+| **Полная булева алгебра на дереве** | Правила папок `OR_RULE`, `XOR_RULE`, `AND_RULE` + булев оператор исключения **`NOT`** первого класса (`SemanticNode('not')` → единый анти-джойн `NOT EXISTS` по закону де Моргана). Поддерживаются `DataMart.exclude_terms`, `?exclude_terms=`, знаковые `?terms=51,-52` и защита от комбинаторного взрыва КНФ `EDW_SEMANTIC_FILTER['cnf_limit']` (`16`). |
+| **Точное сопоставление для DAG-онтологий (`exact_match`)** | Системный флаг `BaseTerm.SYSTEM_FLAGS.exact_match` отключает авторасширение поддерева на специальных ветках — это позволяет сочетать восходящее замыкание положительных признаков с нисходящим замыканием подтверждённых отрицаний в глубоких DAG-графах (например, HPO). |
+| **Серверная аналитика без SQL** | Эндпоинты `GET /edw/api/entities/pivot/` и `/edw/api/data-marts/<pk>/entities/pivot/` строят 1D- и 2D-кросс-табуляции (`rows × cols`) с автоматической разметкой семантики осей (`mutually_exclusive` для `XOR` vs `overlapping` для `OR`), подсчётом `unassigned`, краевых уникальных итогов и `total_distinct_entities`. `GET .../entities/facet-counts/` возвращает иерархическую карту фасетов со счётчиками. |
+| **Оптимизация под PostgreSQL 16** | Проверено бенчмарком на **1 000 000 сущностей и 7,7 млн связей**: расчёт активных фасетов за один `SELECT DISTINCT` (`2.7 с → ~0.15–0.20 с`), сложный профиль `OR поверх AND` (`4.8 с → ~0.43 с`), миграционная операция `entity_terms_term_index` под Index-Only Scan, SQL-фингерпринтинг ключей фасетного кэша (`_get_query_fingerprint`) и пакетная загрузка атрибутов страницы. |
+| **Zero-Trust политика `EDW_REST` и безопасность Bulk API** | Централизованная настройка `EDW_REST` (`read_only`, `enable_auth_urls`, `enable_rebuild_urls`, `allowed_entity_models`, `entity_queryset_filter`, `term_queryset_filter`, `data_mart_queryset_filter`, `data_mart_principal_scope`), поддержка `UNAUTHENTICATED_USER = None`, работа под least-privilege ролями БД и защита массовых операций `R1–R5` (**191** обязательный runtime-тест безопасности). |
+| **ИИ-контур «Graft для EDW» (`edw_mcp`)** | Пакет `mcp/edw_mcp/` предоставляет 6 универсальных инструментов (`edw_list_datamarts`, `edw_datamart_map`, `edw_search_terms`, `edw_query_entities`, `edw_pivot`, `edw_analytics_workspace`), интерактивный UI-ресурс `ui://edw-mcp/analytics.html`, headless-режим для чат-ботов (`EDW_HEADLESS=1`), телеметрию экономии токенов и подключение доменных плагинов Уровня 2 через `EDW_MCP_EXTENSIONS`. |
+
+---
+
+## Применимость и позиционирование среди open-source систем
+
+`django-edw` — это **не** колоночное аналитическое хранилище больших данных (`ClickHouse`, `Greenplum`) и **не** простая библиотека плоских тегов (`django-taggit`). Система закрывает нишу на стыке **операционного MDM/НСИ**, **онтологических конструкторов когорт** и **семантических прослоек для ИИ-агентов**:
+
+| Класс систем и примеры | В чём выигрывает `django-edw` | Когда альтернатива подходит лучше |
+|---|---|---|
+| **Клинические когортные хранилища** (`i2b2`, `OHDSI OMOP + ATLAS`, `CSIRO Pathling`) | **Единство транзакционного и аналитического контуров (Zero-ETL)**: живой приём данных, FSM-процессы, рабочее место специалиста и аналитические витрины работают на одном компактном узле PostgreSQL (~600 МБ RAM, без JVM, Spark и многогигабайтных словарей Athena). Алгебра `OR/XOR/AND/NOT` + `exact_match` сворачивает DAG из 37 тыс. рёбер (HPO) за миллисекунды. | Темпоральные последовательности событий (*«событие А произошло минимум за 180 дней до события Б»*) на федеративных выборках `10⁷–10⁸` ЭМК-записей (`OMOP ATLAS`, `Pathling` поверх Spark). |
+| **Научные реестры и платформы биобанков** (`MOLGENIS EMX2`) | Гибкая доменная логика на Python/Django ORM, конечные автоматы `django-fsm-2`, булево дерево фасетов с динамическим расчётом достижимых подмножеств и готовый Zero-PII MCP-сервер (`edw_mcp`). | Быстрая автогенерация табличных реестров и форм ввода по CSV/EMX2-схемам без разработки Python-моделей. |
+| **Headless BI и MCP-семантические слои** (`Wren AI`, `Cube Core`) | Нативная работа с глубокими иерархиями/DAG, различение `XOR` и `OR` осей, готовые веб-витрины для людей одновременно с MCP и изоляция витрин для сервисных принципалов (`data_mart_principal_scope`). | Классическая плоская BI-аналитика (выручка, заказы, регионы) и предрасчитанные кубы поверх облачных DWH. |
+| **Корпоративные PIM / MDM** (`Pimcore`, `OpenDXP`) | Экосистема Python 3.12 / Django 5.2, открытая лицензия BSD-3-Clause, встроенный аналитический `/pivot/` API и нативная готовность к ИИ-агентам. | Коробочные e-commerce CMS/DAM-комбайны на стеке PHP/MySQL. |
+
+### Целевой масштаб и честные архитектурные границы
+- **Оптимальный масштаб**: **`10³ – 10⁶` сущностей** (до `~10⁷` связей `entity_terms`) на PostgreSQL 15/16 — корпоративные системы MDM/НСИ, клинико-генетические и научные реестры, биобанки, сложные инженерные и B2B-каталоги, мультиролевые аналитические порталы.
+- **Измеренная эффективность для ИИ**: на серии из 9 эталонных аналитических задач по реальному клинико-генетическому реестру (736 пациентов, DAG онтологии HPO на 37 тыс. рёбер) двухуровневый контур `edw_mcp` + доменное расширение сжал **416 эквивалентных REST-запросов (`341 944` токена)** в **9 вызовов MCP (`4 280` токенов)** — **экономия 98.7% контекстного окна** при **0 раскрытых записей ПДн**.
+- **Где НЕ следует применять базовый `django-edw` в одиночку**:
+  - потоковая логовая телеметрия и колоночные OLAP-сканы на `10⁸+` строк (используйте `ClickHouse` или `DuckDB`);
+  - сложная интервально-временна́я логика последовательностей событий в базовом фильтре (реализуется целевыми эндпоинтами расширения Уровня 2).
+
+---
+
+## Краткие примеры использования
+
+### 1. Булевы выборки (`OR` / `XOR` / `AND` + `NOT`) в REST API
+
+```http
+# Включить объекты ветки 51 (вместе с активными потомками),
+# исключив поддеревья 221 и 223 одним анти-джойном NOT EXISTS:
+GET /edw/api/data-marts/cohort-registry/entities/?terms=51,-221,-223
+
+# Эквивалентная явная запись параметра исключений:
+GET /edw/api/data-marts/cohort-registry/entities/?terms=51&exclude_terms=221,223
+```
+
+### 2. Серверная 2D-кросс-табуляция (`pivot`) без SQL
+
+```http
+GET /edw/api/data-marts/cohort-registry/entities/pivot/?rows=clinical-sections&cols=inheritance&exclude_terms=1042&top_n=20
+```
+
+Возвращает матрицу уникальных пересечений, `row_totals`, `col_totals`, `unassigned`, `total_distinct_entities` и явную метку `bucket_semantics` по каждой оси (`"overlapping"` для `OR`-групп, защищающую клиента и LLM от ошибочного суммирования пересекающихся долей до 100%, против `"mutually_exclusive"` для `XOR`-групп).
+
+### 3. Zero-Trust настройка `EDW_REST` и песочница ИИ-агента
+
+```python
+# settings.py
+EDW_REST = {
+    "read_only": True,
+    "enable_auth_urls": False,
+    "enable_rebuild_urls": False,
+    "allowed_entity_models": ("patient", "clinicalcase"),
+    "entity_queryset_filter": "myapp.edw_policy.filter_entities",
+    "term_queryset_filter": "myapp.edw_policy.filter_terms",
+    "data_mart_queryset_filter": "myapp.edw_policy.filter_datamarts",
+    # Ограничивает сервисного ИИ-принципала явным allow-списком витрин,
+    # не скрывая эти витрины от обычных пользователей:
+    "data_mart_principal_scope": "myapp.edw_policy.scope_agent_datamarts",
+}
+```
+
+### 4. Запуск аналитического MCP-сервера (`edw-mcp`)
+
+```bash
+EDW_BASE_URL=https://mdm.example.internal \
+EDW_USER=mcp_analyst \
+EDW_KEYCHAIN_SERVICE=edw-mcp \
+python -m edw_mcp.server --extensions mydomain_mcp
+```
+
+Во всех инструментах `edw_mcp` (`edw_datamart_map`, `edw_query_entities`, `edw_pivot`) любой `slug`, `path` или `id` термина можно инвертировать префиксом `!` или `-` (например: `terms=["neurodevelopmental", "!hp-0001250"]` или `exclude_terms=["kin-proband"]`).
+
+---
+
+## Навигация по документации
+
+| Раздел | Русский | English |
+|---|---|---|
+| **Архитектура, бенчмарки PostgreSQL и сравнение с open-source аналогами** | [docs/ru/architecture-and-applicability.md](docs/ru/architecture-and-applicability.md) | [docs/en/architecture-and-applicability.md](docs/en/architecture-and-applicability.md) |
+| **Булева семантическая алгебра (`OR/XOR/AND/NOT`, `exact_match`) и витрины `DataMart`** | [docs/ru/semantic-algebra-and-datamarts.md](docs/ru/semantic-algebra-and-datamarts.md) | [docs/en/semantic-algebra-and-datamarts.md](docs/en/semantic-algebra-and-datamarts.md) |
+| **Аналитический REST API (`pivot`, `facet-counts`), политика `EDW_REST` и Bulk-безопасность** | [docs/ru/rest-analytics-and-security.md](docs/ru/rest-analytics-and-security.md) | [docs/en/rest-analytics-and-security.md](docs/en/rest-analytics-and-security.md) |
+| **ИИ / MCP-контур «Graft для EDW» (`edw_mcp` и `EDW_MCP_EXTENSIONS`)** | [docs/ru/mcp-graft-for-edw.md](docs/ru/mcp-graft-for-edw.md) · [mcp/README.ru.md](mcp/README.ru.md) | [docs/en/mcp-graft-for-edw.md](docs/en/mcp-graft-for-edw.md) · [mcp/README.md](mcp/README.md) |
+| **Прикладные паттерны и кейсы (MDM/каталоги, биоинформатика/HPO, Zero-PII ИИ)** | [docs/ru/use-cases.md](docs/ru/use-cases.md) · [docs/edw_bioinformatics_overview.md](docs/edw_bioinformatics_overview.md) | [docs/en/use-cases.md](docs/en/use-cases.md) |
+| **Sphinx-оглавление и сборка фронтенда** | [docs/index.rst](docs/index.rst) · [frontend/docs/readme.txt](frontend/docs/readme.txt) | [docs/index.rst](docs/index.rst) · [frontend/docs/readme.txt](frontend/docs/readme.txt) |
+
+---
+
+## Проверенная матрица окружения, изолированная установка и provenance
+
+- **Зафиксированная матрица runtime-проверки**: **CPython 3.12.3 · Django 5.2.18 · Django REST Framework 3.18.3**, пакет массовых операций [InfLabs `djangorestframework-bulk` `0.3.0a1`](https://github.com/infolabs/django-rest-framework-bulk/tree/e39983cb549ddc5245e726ab26261e318964258a) (точный коммит `e39983cb549ddc5245e726ab26261e318964258a`, не публичный PyPI `0.2.1`).
+- **Канонический путь воспроизводимой сборки и изолированной проверки**: **[INSTALL.md](INSTALL.md)** (`scripts/check_safety.sh` + `scripts/check_clean_source.py`). Сборка выполняется офлайн из проверенного wheelhouse и закреплённого React 18 frontend-бандла (`scripts/safety-inputs.json`), дважды пересобирает wheel для сверки SHA-256 и `RECORD`, проверяет отсутствие миграционного дрейфа и прогоняет **191 обязательный runtime-тест безопасности** (`runtime_tests/` + `runtime_tests_safety_alias/`).
+- **Границы библиотечного контура**:
+  - `django-edw` является встраиваемым библиотечным ядром, а не готовым коробочным приложением Service Desk.
+  - Опциональные extras в `pyproject.toml` (`auth`, `admin`, `search`, `task`, `geo`) и сопутствующие пакеты (`email_auth`, `social_extra`) не входят в обязательный runtime-gate и требуют отдельной приёмки при подключении в конечном проекте.
+  - Устаревшие демонстрационные приложения эпохи старого Django удалены из рабочего дерева ([docs/legacy-cleanup/README.md](docs/legacy-cleanup/README.md)). Исторические пакеты свидетельств [docs/neural-analysis/README.md](docs/neural-analysis/README.md), `docs/legacy-cleanup/`, `docs/_build/` и корневые `edw-*-report.json` сохранены без изменений как архив provenance.
+
+---
+
+## Лицензия
+
+Распространяется на условиях [BSD-3-Clause](LICENSE.txt).

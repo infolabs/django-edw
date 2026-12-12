@@ -1,0 +1,77 @@
+# `edw-mcp` — Universal MCP Server & Interactive Analytics App for `django-edw`
+
+🌐 **English** | **[Русский](README.ru.md)** · [Architecture Guide](../docs/en/mcp-graft-for-edw.md) · [Root README](../README.md)
+
+`edw-mcp` (`0.2.0`) is a zero-dependency Python (`>=3.10`, pure standard library) **Model Context Protocol (MCP)** stdio server and bundled **MCP App** (`ui://edw-mcp/analytics.html`) for any `django-edw` deployment.
+
+---
+
+## Features
+
+- **Zero external Python dependencies**: runs out of the box with system or virtualenv CPython `>=3.10`.
+- **6 universal read-only tools**:
+  1. `edw_list_datamarts` — discover DataMarts scoped to the agent principal (`EDW_REST['data_mart_principal_scope']`).
+  2. `edw_datamart_map` — token-budgeted hierarchical facet map with entity counts and `OR`/`XOR`/`AND` rule labels.
+  3. `edw_search_terms` — lexical term resolver (`slug`, `path`, `id`, `semantic_rule`).
+  4. `edw_query_entities` — boolean cohort search supporting `!slug` / `-id` negation and `exclude_terms`.
+  5. `edw_pivot` — server-side 1D/2D cross-tabulation (`rows × cols`) with `overlapping` vs `mutually_exclusive` axis metadata.
+  6. `edw_analytics_workspace` — launches the interactive chart/heatmap side-panel (`ui://edw-mcp/analytics.html`); automatically suppressed when `EDW_HEADLESS=1`.
+- **Secure credential chain** (`edw_mcp.client.resolve_credentials`):
+  1. `EDW_PASSWORD` environment variable;
+  2. macOS Keychain (`security find-generic-password -s $EDW_KEYCHAIN_SERVICE -a $EDW_USER`);
+  3. `0600` credentials file (`$EDW_CREDENTIALS_FILE` or `$EDW_DATA_DIR/credentials`).
+- **Domain Extension Plugin Hook (`EDW_MCP_EXTENSIONS`)**: dynamically loads Tier-2 domain packages (`<pkg>.extension:register_extension(server, client)`).
+- **Stage-0 Fallback**: transparently degrades to bounded `/entities/?limit=1` + `/terms/tree/` probes if connected to an older `django-edw` backend without `/pivot/` or `/facet-counts/`.
+
+---
+
+## Environment Variables & CLI
+
+```bash
+edw-mcp [--data-dir /path/to/plugin_data] [--extensions pkg1,pkg2]
+# or without installing console script:
+PYTHONPATH=/path/to/django-edw/mcp python3 -m edw_mcp.server
+```
+
+| Variable | Default | Description |
+|---|---|---|
+| `EDW_BASE_URL` | `http://127.0.0.1:8000` | Base URL of the target `django-edw` server. |
+| `EDW_USER` | `mcp_analyst` | Service account username for Basic Auth. |
+| `EDW_PASSWORD` | *(empty)* | Optional password override (prefer Keychain or `0600` file). |
+| `EDW_KEYCHAIN_SERVICE` | `edw-mcp` | macOS Keychain service name lookup. |
+| `EDW_DATA_DIR` | *(unset)* | Directory containing `credentials` (`0600`) and optional CA files. |
+| `EDW_CREDENTIALS_FILE` | `$EDW_DATA_DIR/credentials` | Explicit path to credentials file (`user:pass` or `KEY=VALUE`). |
+| `EDW_CA_FILE` | *(system trust store)* | Custom PEM CA bundle path for internal HTTPS deployments. |
+| `EDW_TLS_VERIFY` | `true` | TLS certificate verification (`false` only for local dev probes). |
+| `EDW_TIMEOUT` | `10.0` | HTTP request timeout in seconds. |
+| `EDW_HEADLESS` | `0` | Set to `1` in chat/Telegram bots to hide IDE-only `edw_analytics_workspace` and inline UI metadata. |
+| `EDW_MCP_EXTENSIONS` | *(empty)* | Comma-separated Tier-2 Python packages exposing `register_extension(server, client)`. |
+
+---
+
+## Example MCP Client Configuration (`mcp_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "edw-analytics": {
+      "command": "python3",
+      "args": ["-m", "edw_mcp.server"],
+      "env": {
+        "PYTHONPATH": "/opt/django-edw/mcp",
+        "EDW_BASE_URL": "https://mdm.example.internal",
+        "EDW_USER": "mcp_analyst",
+        "EDW_DATA_DIR": "/etc/edw-mcp"
+      }
+    }
+  }
+}
+```
+
+---
+
+## Running Unit Tests
+
+```bash
+python3 -m unittest discover -s mcp/tests -p "test_*.py" -v
+```
