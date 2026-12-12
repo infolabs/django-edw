@@ -25,6 +25,7 @@ from edw.rest.serializers.term import (
 )
 from edw.rest.filters.term import TermFilter
 from edw.rest.filters.backends import EDWFilterBackend
+from edw.search.filters import EDWTermSearchFilter
 from edw import settings as edw_settings
 from edw.models.data_mart import DataMartModel
 from edw.models.term import TermModel
@@ -76,7 +77,7 @@ class TermViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
     permission_classes = [IsSuperuserOrReadOnly]
 
     filterset_class = TermFilter
-    filter_backends = (filters.SearchFilter, EDWFilterBackend, filters.OrderingFilter,)
+    filter_backends = (EDWTermSearchFilter, EDWFilterBackend, filters.OrderingFilter,)
     search_fields = ('name', 'slug')
     ordering_fields = ('name', )
 

@@ -53,3 +53,62 @@ def entity_terms_term_index(app_label, model_name, concurrently=False):
         schema_editor.execute('DROP INDEX IF EXISTS {}'.format(schema_editor.quote_name(name)))
 
     return migrations.RunPython(forwards, backwards, elidable=False)
+
+
+def _term_fts_index_names(apps, app_label, model_name):
+    model = apps.get_model(app_label, model_name)
+    table = model._meta.db_table
+    slug_col = model._meta.get_field('slug').column
+    name_col = model._meta.get_field('name').column
+    path_col = model._meta.get_field('path').column
+    idx_name = '{}_edw_fts_gin_idx'.format(table)
+    if len(idx_name) > 63:
+        idx_name = '{}_{}_fts_idx'.format(table[:45], hashlib.md5(table.encode('utf-8')).hexdigest()[:8])
+    return table, slug_col, name_col, path_col, idx_name
+
+
+def term_fts_index(app_label, model_name='Term', concurrently=False):
+    """
+    RUS: Функциональный GIN-индекс полнотекстового поиска PostgreSQL (RU + EN + slug/path)
+    для материализованной модели термина без сторонних ``pg_extension`` и без изменения схемы колонок.
+    На SQLite операция безопасно пропускается.
+    """
+    def forwards(apps, schema_editor):
+        if schema_editor.connection.vendor != 'postgresql':
+            return
+        table, slug_col, name_col, path_col, idx_name = _term_fts_index_names(apps, app_label, model_name)
+        qn = schema_editor.quote_name
+        concurrent = 'CONCURRENTLY ' if concurrently else ''
+        expr = (
+            "(setweight(to_tsvector('simple'::regconfig, coalesce({slug}, '')), 'A') || "
+            "setweight(to_tsvector('russian'::regconfig, translate(coalesce({name}, ''), 'Ёё', 'ее')), 'B') || "
+            "setweight(to_tsvector('english'::regconfig, coalesce({name}, '')), 'B') || "
+            "setweight(to_tsvector('simple'::regconfig, coalesce({path}, '')), 'C'))"
+        ).format(
+            slug=qn(slug_col),
+            name=qn(name_col),
+            path=qn(path_col),
+        )
+        schema_editor.execute(
+            'CREATE INDEX {concurrent}IF NOT EXISTS {idx} ON {table} USING gin ({expr})'.format(
+                concurrent=concurrent,
+                idx=qn(idx_name),
+                table=qn(table),
+                expr=expr,
+            )
+        )
+
+    def backwards(apps, schema_editor):
+        if schema_editor.connection.vendor != 'postgresql':
+            return
+        idx_name = _term_fts_index_names(apps, app_label, model_name)[4]
+        concurrent = 'CONCURRENTLY ' if concurrently else ''
+        schema_editor.execute(
+            'DROP INDEX {concurrent}IF EXISTS {idx}'.format(
+                concurrent=concurrent,
+                idx=schema_editor.quote_name(idx_name),
+            )
+        )
+
+    return migrations.RunPython(forwards, backwards, elidable=False)
+

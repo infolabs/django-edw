@@ -237,10 +237,11 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
     server.register_tool(
         ToolSpec(
             name="edw_search_terms",
-            title="Поиск терминов в классификаторах EDW",
+            title="Полнотекстовый и нечёткий поиск терминов в классификаторах EDW",
             description=(
-                "Ищет термины семантического дерева EDW по названию или slug и возвращает их точные `path` "
-                "для передачи в `edw_query_entities` и `edw_pivot`. Никогда не угадывайте числовые `id` терминов."
+                "Выполняет полнотекстовый (RU/EN морфология, любой порядок слов, унификация ё/е) и нечёткий "
+                "(устойчивый к опечаткам 3-граммный) поиск терминов семантического дерева EDW по названию, коду или slug "
+                "и возвращает ранжированные `path` для `edw_query_entities` и `edw_pivot`. Никогда не угадывайте числовые `id`."
             ),
             input_schema={
                 "type": "object",
@@ -293,6 +294,9 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                 for t in resolved_terms
             )
             lines.append(f"Семантический фильтр: {applied}")
+        search_txt = str(args.get("search") or "").strip()
+        if search_txt:
+            lines.append(f"Полнотекстовый фильтр: «{search_txt}»")
         if agg:
             agg_pairs = [f"{k}=`{v}`" for k, v in list(agg.items())[:10]]
             if agg_pairs:
@@ -349,7 +353,7 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                         "items": {"type": "string"},
                         "description": "Список исключаемых `path` или `slug` терминов (оператор NOT: исключает объекты с этим термином или любым его активным потомком).",
                     },
-                    "search": {"type": "string", "description": "Поиск по публичным кодам/референсам объектов."},
+                    "search": {"type": "string", "description": "Полнотекстовый фильтр по обезличенным публичным полям, кодам, диагнозам и характеристикам объектов (RU/EN морфология, многословный AND, унификация ё/е)."},
                     "ordering": {"type": "string", "description": "Поле сортировки (например `-created_at`)."},
                     "limit": {"type": "integer", "description": "Размер страницы превью (1..50, по умолчанию 15)."},
                     "offset": {"type": "integer", "description": "Смещение пагинации (по умолчанию 0)."},
@@ -424,6 +428,9 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                     for t in resolved_terms
                 )
             )
+        pivot_search_txt = str(args.get("search") or "").strip()
+        if pivot_search_txt:
+            lines.append(f"- Полнотекстовый фильтр: «{pivot_search_txt}»")
 
         if c_axis and cols_list:
             shown_cols = cols_list[:12]
@@ -496,7 +503,7 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                         "items": {"type": "string"},
                         "description": "Необязательный список исключаемых терминов (оператор NOT: исключает ветку и её активных потомков из когорты перед построением среза).",
                     },
-                    "search": {"type": "string", "description": "Необязательный фильтр по коду/референсу."},
+                    "search": {"type": "string", "description": "Необязательный полнотекстовый предфильтр когорты по кодам/диагнозам/характеристикам (RU/EN морфология, многословный AND)."},
                     "top_n": {"type": "integer", "description": "Максимум корзин по каждой оси (1..200, по умолчанию 30)."},
                     "include_empty": {"type": "boolean", "description": "Включать ли пустые корзины (рекомендуется `true` для календарных осей `added-year` и `added-month`)."},
                     "chart_type": {

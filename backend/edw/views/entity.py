@@ -19,6 +19,7 @@ from edw.rest.filters.entity import (
     EntityOrderingFilter
 )
 from edw.rest.filters.backends import EDWFilterBackend
+from edw.search.filters import EDWEntitySearchFilter
 from edw.rest.pagination import EntityPagination
 from edw.rest.permissions import IsReadOnly
 from edw.rest.serializers.data_mart import DataMartDetailSerializer
@@ -88,8 +89,8 @@ class EntityViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
     renderer_classes = (JSONRenderer, BrowsableAPIRenderer, TemplateHTMLRenderer)
 
     filterset_class = EntityFilter
-    filter_backends = (EDWFilterBackend, EntityDynamicFilter, EntityMetaFilter, EntityGroupByFilter,
-                       EntityOrderingFilter)
+    filter_backends = (EDWFilterBackend, EntityDynamicFilter, EDWEntitySearchFilter, EntityMetaFilter,
+                       EntityGroupByFilter, EntityOrderingFilter)
     ordering_fields = '__all__'
 
     pagination_class = EntityPagination

@@ -208,6 +208,27 @@ class EdwMcpTests(unittest.TestCase):
         self.assertTrue(by_short_slug["_negated"])
         self.assertEqual(by_short_slug["path"], "kin-proband")
 
+        # Verify edw_query_entities and edw_pivot surface full-text search filter in output summary
+        fake_client = FakeEdwClient()
+        srv = create_server(client=fake_client)
+        ent_res = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 91,
+            "method": "tools/call",
+            "params": {"name": "edw_query_entities", "arguments": {"data_mart": "cases-biobank-registry", "search": "кардиомиопатия"}},
+        })["result"]
+        self.assertFalse(ent_res["isError"])
+        self.assertEqual(fake_client.last_entities_params.get("search"), "кардиомиопатия")
+        self.assertIn("Полнотекстовый фильтр: «кардиомиопатия»", ent_res["content"][0]["text"])
+        piv_res = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 92,
+            "method": "tools/call",
+            "params": {"name": "edw_pivot", "arguments": {"data_mart": "cases-biobank-registry", "rows": "orphan-diseases", "search": "миопатия"}},
+        })["result"]
+        self.assertFalse(piv_res["isError"])
+        self.assertIn("Полнотекстовый фильтр: «миопатия»", piv_res["content"][0]["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

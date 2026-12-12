@@ -389,3 +389,70 @@ def test_semantic_not_operator_signed_terms_exclude_terms_and_datamart_exclusion
             {'exclude_terms': 'secret-not'},
         )
         assert excl_secret_slug.status_code == 400
+
+
+def test_fulltext_and_fuzzy_term_and_entity_search(api_client, entity_types):
+    from edw.search.normalize import build_prefix_tsquery, fold_search_text, trigram_word_similarity
+
+    hpo_root = Term.objects.create(name='Фенотипы HPO', slug='fts-hpo-root', semantic_rule=Term.OR_RULE, active=True)
+    t_seiz = Term.objects.create(
+        name='Судороги', slug='hp-0001250', parent=hpo_root, semantic_rule=Term.OR_RULE, active=True,
+    )
+    t_hcm = Term.objects.create(
+        name='Гипертрофическая кардиомиопатия', slug='hp-0001639', parent=hpo_root,
+        semantic_rule=Term.OR_RULE, active=True,
+    )
+    t_micro = Term.objects.create(
+        name='Врождённая микроцефалия', slug='hp-0000252', parent=hpo_root,
+        semantic_rule=Term.OR_RULE, active=True,
+    )
+    t_cleft = Term.objects.create(
+        name='Расщелина мягкого нёба', slug='hp-0000185', parent=hpo_root,
+        semantic_rule=Term.OR_RULE, active=True,
+    )
+
+    assert fold_search_text('Расщелина НЁБА') == 'расщелина неба'
+    assert build_prefix_tsquery('G40.9 & (эпилепсия | !тест):*') == 'g40:* & эпилепсия:* & тест:*'
+    assert trigram_word_similarity('микроцефолия', 'Врождённая микроцефалия') >= 0.45
+
+    # 1) Word-order permutation + inflectional endings
+    resp_perm = api_client.get('/edw/api/terms/', {'search': 'кардиомиопатии гипертрофической'}).json()
+    slugs_perm = [item['slug'] for item in resp_perm['results']]
+    assert 'hp-0001639' in slugs_perm
+    assert slugs_perm[0] == 'hp-0001639'
+
+    # 2) Derivational / inflectional Russian root ('судорожный' -> 'Судороги')
+    resp_stem = api_client.get('/edw/api/terms/', {'search': 'судорожный'}).json()
+    assert any(item['slug'] == 'hp-0001250' for item in resp_stem['results'])
+
+    # 3) ё / е folding ('расщелина неба' -> 'Расщелина мягкого нёба')
+    resp_yo = api_client.get('/edw/api/terms/', {'search': 'расщелина неба'}).json()
+    assert any(item['slug'] == 'hp-0000185' for item in resp_yo['results'])
+
+    # 4) 3-gram typo tolerance ('микроцефолия' -> 'Врождённая микроцефалия')
+    resp_typo = api_client.get('/edw/api/terms/', {'search': 'микроцефолия'}).json()
+    assert any(item['slug'] == 'hp-0000252' for item in resp_typo['results'])
+
+    # 5) Entity full-text search (?search= and ?q=) combined with DataMart, NOT, and pivot
+    ent_a = ContractEntity.objects.create(name='FTS-A', active=True)
+    ent_a.terms.add(t_hcm, t_seiz)
+    ent_b = ContractEntity.objects.create(name='FTS-B', active=True)
+    ent_b.terms.add(t_hcm, t_cleft)
+
+    mart = DataMart.objects.create(name='FTS Mart', slug='fts-mart', active=True)
+    mart.terms.add(entity_types['root'], hpo_root)
+
+    # Search entities via generic term-backed entity search + ?q= alias
+    ent_search = api_client.get(
+        '/edw/api/data-marts/{}/entities/'.format(mart.pk),
+        {'q': 'кардиомиопатия нёба'},
+    ).json()
+    assert [o['id'] for o in ent_search['results']['objects']] == [ent_b.pk]
+
+    # Combine ?search= with boolean NOT (exclude_terms) and pivot
+    piv_resp = api_client.get(
+        '/edw/api/data-marts/{}/entities/pivot/'.format(mart.pk),
+        {'rows': 'fts-hpo-root', 'search': 'кардиомиопатия', 'exclude_terms': 'hp-0000185'},
+    ).json()
+    assert piv_resp['total_distinct_entities'] == 1
+

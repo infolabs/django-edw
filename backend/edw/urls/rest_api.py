@@ -11,10 +11,6 @@ from edw.views.term import TermViewSet
 from edw.rest import routers
 from edw.views.data_mart import DataMartViewSet
 from edw.views.entity import EntityViewSet, EntitySubjectViewSet
-try:
-    from edw.search.views import EntitySearchViewSet
-except ImportError:
-    pass
 
 
 #==============================================================================
@@ -25,10 +21,6 @@ router = routers.DefaultBulkRouter()
 router.register(r'data-marts', DataMartViewSet)
 router.register(r'terms', TermViewSet)
 router.register(r'entities', EntityViewSet)
-try:
-    router.register(r'search', EntitySearchViewSet, basename='search')
-except NameError:
-    pass
 
 data_mart_nested_router = routers.NestedSimpleBulkRouter(router, r'data-marts', lookup='data_mart')
 

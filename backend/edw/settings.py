@@ -164,6 +164,27 @@ def get_semantic_filter_setting(key):
     return value[key]
 
 
+SEARCH_DEFAULTS = {
+    'backend': 'edw.search.backends.DefaultSearchBackend',
+    'max_query_length': 200,
+    'fuzzy_enabled': True,
+    'fuzzy_threshold': 0.38,
+    'fuzzy_min_primary_hits': 3,
+    'fuzzy_max_candidates': 400,
+}
+
+
+def get_search_settings():
+    """Pluggable full-text & fuzzy search settings (re-read per call for override_settings)."""
+    merged = dict(SEARCH_DEFAULTS)
+    merged.update(getattr(settings, 'EDW_SEARCH', {}) or {})
+    return merged
+
+
+def get_search_setting(key, default=None):
+    return get_search_settings().get(key, default)
+
+
 CLASSIFY = {
     # баланс между точностью и полнотой
     # принимает значения в диапазоне 0<β<1 если вы хотите отдать приоритет точности,
