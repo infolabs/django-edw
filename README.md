@@ -1,3 +1,14 @@
+> [!WARNING]
+> ### ⚠️ DEPRECATED — Legacy Django 3 Branch (`master`)
+>
+> **RU:** Ветка `master` предназначена для устаревшего стека **Django 3** и переведена в статус **Deprecated** (поддерживаются только точечные исправления для ранее развёрнутых инсталляций; новые проекты на ней начинать не следует).
+> **Дальнейшее развитие проекта** ведётся на базе модернизированной архитектуры **Django 5.2 / Python 3.12 / PostgreSQL 16** (булева алгебра `OR/XOR/AND/NOT` + `exact_match`, серверная аналитика `pivot` / `facet-counts`, Zero-Trust политика `EDW_REST` и штатный ИИ/MCP-контур `edw_mcp`) в ветке **[`mission/edw-modernize`](https://github.com/infolabs/django-edw/tree/mission/edw-modernize)** ([русская документация](https://github.com/infolabs/django-edw/blob/mission/edw-modernize/README.ru.md)).
+>
+> **EN:** The `master` branch targets the legacy **Django 3** stack and is **Deprecated** (maintenance-only for existing deployments; do not use for new projects).
+> **All active development** continues on the modernized **Django 5.2 / Python 3.12 / PostgreSQL 16** architecture (full boolean facet algebra `OR/XOR/AND/NOT` + `exact_match`, server-side `pivot` / `facet-counts`, Zero-Trust `EDW_REST` security, and native MCP layer `edw_mcp`) on branch **[`mission/edw-modernize`](https://github.com/infolabs/django-edw/tree/mission/edw-modernize)**.
+
+---
+
 Документация Django EDW
 =======================
 
