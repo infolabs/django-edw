@@ -1,41 +1,21 @@
-import React, { Component } from 'react';
-import { connect } from 'react-redux';
-import { bindActionCreators } from 'redux';
-import Actions from '../actions/index';
+import React from 'react';
+import { useSelector } from 'react-redux';
 
 
-class Statistics extends Component {
-  render() {
-    const meta = this.props.entities.items.meta;
+const Statistics = React.memo(function Statistics() {
+  const total = useSelector((state) => state.entities?.items?.meta?.count);
+  const offset = useSelector((state) => state.entities?.items?.meta?.offset);
+  const limit = useSelector((state) => state.entities?.items?.meta?.limit);
 
-    let ret = <span/>;
-    if (meta.count) {
-      const total = meta.count,
-            offset = meta.offset,
-            limit = meta.limit;
+  if (!total)
+    return <span/>;
 
-      let to = offset + limit;
-      to = total < to ? total : to;
+  const start = (offset || 0) + 1;
+  const to = Math.min(total, (offset || 0) + (limit || 0));
 
-      ret = (
-        <span>{offset + 1} - {to} {gettext('from')} {total}</span>
-      );
-    }
-    return ret;
-  }
-}
+  return (
+    <span>{start} - {to} {gettext('from')} {total}</span>
+  );
+});
 
-function mapState(state) {
-  return {
-    entities: state.entities,
-  };
-}
-
-function mapDispatch(dispatch) {
-  return {
-    actions: bindActionCreators(Actions, dispatch),
-    dispatch: dispatch,
-  };
-}
-
-export default connect(mapState, mapDispatch)(Statistics);
+export default Statistics;

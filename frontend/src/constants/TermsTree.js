@@ -9,6 +9,7 @@ export const RESET_TERM = 'RESET_TERM';
 export const SHOW_INFO = 'SHOW_TERM_INFO';
 export const HIDE_INFO = 'HIDE_TERM_INFO';
 export const NOTIFY_LOADING_TERMS = 'NOTIFY_LOADING_TERMS';
+export const FAIL_LOADING_TERMS = 'FAIL_LOADING_TERMS';
 // Native
 export const SET_PREV_TAGGED_ITEMS = 'SET_PREV_TAGGED_ITEMS';
 

@@ -1,50 +1,30 @@
-import React, { Component } from 'react';
-import { connect } from 'react-redux';
-import { bindActionCreators } from 'redux';
-import Actions from '../actions/index';
+import React from 'react';
+import { useSelector } from 'react-redux';
 
 
-class Aggregation extends Component {
-  render() {
-    const aggregation = this.props.entities.items.meta.aggregation;
+const Aggregation = React.memo(function Aggregation() {
+  const aggregation = useSelector((state) => state.entities?.items?.meta?.aggregation);
 
-    let ret = <span/>;
-    if (aggregation && Object.keys(aggregation).length) {
-      let aggr = {};
-      for (let k of Object.keys(aggregation)) {
-        if (aggregation[k].name != null && aggregation[k].value != null)
-          aggr[k] = aggregation[k];
-      }
+  if (!aggregation || typeof aggregation !== 'object')
+    return <span/>;
 
-      if (Object.keys(aggr).length) {
-        ret = (
-          <ul className="ex-aggregation-attrs">
-            {Object.keys(aggr).map(
-                (k, i) => <li key={i} data-slug={k}>
-                  <strong>{aggregation[k].name}:</strong>&nbsp;
-                  {aggregation[k].value}
-                </li>
-            )}
-          </ul>
-        );
-      }
-    }
-    return ret;
-  }
-}
+  const validKeys = Object.keys(aggregation).filter(
+    (k) => aggregation[k] && aggregation[k].name != null && aggregation[k].value != null
+  );
 
+  if (!validKeys.length)
+    return <span/>;
 
-function mapState(state) {
-  return {
-    entities: state.entities,
-  };
-}
+  return (
+    <ul className="ex-aggregation-attrs">
+      {validKeys.map((k) => (
+        <li key={k} data-slug={k}>
+          <strong>{aggregation[k].name}:</strong>&nbsp;
+          {aggregation[k].value}
+        </li>
+      ))}
+    </ul>
+  );
+});
 
-function mapDispatch(dispatch) {
-  return {
-    actions: bindActionCreators(Actions, dispatch),
-    dispatch: dispatch,
-  };
-}
-
-export default connect(mapState, mapDispatch)(Aggregation);
+export default Aggregation;

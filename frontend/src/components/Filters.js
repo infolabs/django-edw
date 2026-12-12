@@ -1,36 +1,37 @@
-import React from 'react';
-import { connect } from 'react-redux';
-import { bindActionCreators } from 'redux';
+import React, { useCallback } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
 import TermsTree from 'components/TermsTree';
-import ActionCreators from '../actions/index';
+import { toggleFilters } from '../actions/TermsTreeActions';
 
 
-const Filters = props => {
-  const {filters, entry_points, entry_point_id} = props;
+const Filters = React.memo(function Filters({ entry_points, entry_point_id }) {
+  const dispatch = useDispatch();
+  const active = useSelector((state) => Boolean(state.terms && state.terms.filters && state.terms.filters.active));
+
+  const handleToggle = useCallback(() => {
+    dispatch(toggleFilters());
+  }, [dispatch]);
 
   return (
     <>
       <div className="ex-btn-group visible-xs" role="group">
-        <a className={'ex-btn ex-btn-default ' + (filters.active ? 'active' : '')} onClick={() => props.toggleFilters()}>
+        <a
+          className={'ex-btn ex-btn-default ' + (active ? 'active' : '')}
+          onClick={handleToggle}
+        >
           <i className="fa fa-filter"/>&nbsp;<span>{gettext('Filters')}</span>
         </a>
-        {filters.active &&
-          <a className="ex-btn ex-btn-default" onClick={() => props.toggleFilters()}>
+        {active && (
+          <a className="ex-btn ex-btn-default" onClick={handleToggle}>
             <i className="fa fa-times" aria-hidden="true"/>
           </a>
-        }
+        )}
       </div>
-      <div className={filters.active ? '' : 'hidden-xs'}>
+      <div className={active ? '' : 'hidden-xs'}>
         <TermsTree entry_points={entry_points} entry_point_id={entry_point_id} />
       </div>
     </>
   );
-};
-
-
-const mapStateToProps = state => ({
-  filters: state.terms.filters,
 });
-const mapDispatchToProps = dispatch => bindActionCreators(ActionCreators, dispatch);
 
-export default connect(mapStateToProps, mapDispatchToProps)(Filters);
+export default Filters;

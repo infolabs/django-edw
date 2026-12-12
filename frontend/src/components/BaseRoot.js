@@ -6,86 +6,122 @@ import DataMart from 'components/BaseRoot/DataMart';
 import Related from 'components/BaseRoot/Related';
 
 
-class BaseRoot extends Component {
+function safeJsonParse(raw, fallback) {
+  if (!raw || typeof raw !== 'string')
+    return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch (_err) {
+    return fallback;
+  }
+}
 
-  static getTemplates() {
+
+class BaseRootInner extends Component {
+  constructor(props) {
+    super(props);
+    const getTemplates = props.getTemplates || BaseRoot.getTemplates;
+    this.templates = getTemplates();
+    this._cachedEntryPointsRaw = undefined;
+    this._cachedEntryPoints = {};
+    this._cachedComponentAttrsRaw = undefined;
+    this._cachedComponentAttrs = {};
+  }
+
+  _resolveDomConfig(dom_attrs) {
+    const entryPointsItem = dom_attrs && dom_attrs.getNamedItem('data-entry-points');
+    const entryPointsRaw = entryPointsItem ? entryPointsItem.value : '';
+    if (entryPointsRaw !== this._cachedEntryPointsRaw) {
+      this._cachedEntryPointsRaw = entryPointsRaw;
+      this._cachedEntryPoints = safeJsonParse(entryPointsRaw, {});
+    }
+
+    const compAttrsItem = dom_attrs && dom_attrs.getNamedItem('data-component-attrs');
+    const compAttrsRaw = compAttrsItem ? compAttrsItem.value : '';
+    if (compAttrsRaw !== this._cachedComponentAttrsRaw) {
+      this._cachedComponentAttrsRaw = compAttrsRaw;
+      this._cachedComponentAttrs = compAttrsRaw ? safeJsonParse(compAttrsRaw, {}) : {};
+    }
+
+    const entryPointIdAttr = dom_attrs && dom_attrs.getNamedItem('data-selected-entry-point-id');
+    let entry_points = this._cachedEntryPoints;
+    if (Object.keys(entry_points).length === 0 && entryPointIdAttr) {
+      entry_points = {[entryPointIdAttr.value]: {}};
+    }
+
     return {
-      'data_mart': DataMart,
-      'related': Related,
+      entry_points,
+      component_attrs: this._cachedComponentAttrs,
+      selectedAttrValue: entryPointIdAttr ? entryPointIdAttr.value : null,
     };
   }
 
-  static defaultProps = {
-    getTemplates: BaseRoot.getTemplates,
-  };
-
-  constructor(props) {
-    super(props);
-    this.templates = this.props.getTemplates();
-  }
-
   render() {
-
-    const {store, dom_attrs, actions, datamart_list} = this.props,
-          entry_points_item = dom_attrs.getNamedItem('data-entry-points'),
-          entry_points = entry_points_item
-            ? JSON.parse(dom_attrs.getNamedItem('data-entry-points').value) : {},
-          entry_point_id_attr = dom_attrs.getNamedItem('data-selected-entry-point-id');
-    let component_attrs = dom_attrs.getNamedItem('data-component-attrs') || {};
-
-    if (Object.keys(entry_points).length === 0 && entry_point_id_attr)
-      entry_points[entry_point_id_attr.value] = {};
-
-    if (component_attrs.value)
-      component_attrs = JSON.parse(component_attrs.value);
+    const { dom_attrs, actions, active_mart_id } = this.props;
+    const { entry_points, component_attrs, selectedAttrValue } = this._resolveDomConfig(dom_attrs);
 
     let entry_point_id;
-
-    if (datamart_list.active_mart_id) {
-      entry_point_id = datamart_list.active_mart_id;
-    } else if (entry_point_id_attr) {
-      entry_point_id = entry_point_id_attr.value;
+    if (active_mart_id != null && active_mart_id !== '') {
+      entry_point_id = active_mart_id;
+    } else if (selectedAttrValue != null) {
+      entry_point_id = selectedAttrValue;
     } else {
-      for (var key in entry_points) {
-        entry_point_id = parseInt(key, 10);
-        if (!isNaN(entry_point_id)) break;
+      for (const key of Object.keys(entry_points)) {
+        const parsed = parseInt(key, 10);
+        if (!Number.isNaN(parsed)) {
+          entry_point_id = key;
+          break;
+        }
       }
     }
 
-    const template_name = entry_points[entry_point_id].template_name || 'data_mart',
-          component = this.templates[template_name];
+    const activeEntryPoint = (entry_point_id != null && entry_points[entry_point_id]) || {};
+    const template_name = activeEntryPoint.template_name || 'data_mart';
+    const TemplateComponent = this.templates[template_name] || DataMart;
 
-    const container_render = React.createElement(
-      component, {
-        entry_points: entry_points,
-        entry_point_id: entry_point_id,
-        actions: actions,
-        component_attrs: component_attrs,
-      }
-    );
-
-    return (
-      <Provider store={store}>
-        {container_render}
-      </Provider>
-    );
+    return React.createElement(TemplateComponent, {
+      entry_points,
+      entry_point_id,
+      actions,
+      component_attrs,
+    });
   }
-
 }
 
 
 function mapState(state) {
   return {
-    datamart_list: state.datamart_list,
+    active_mart_id: state.datamart_list && state.datamart_list.active_mart_id,
   };
 }
 
 function mapDispatch(dispatch) {
   return {
     actions: bindActionCreators(Actions, dispatch),
-    dispatch: dispatch,
+    dispatch,
   };
 }
 
+const ConnectedBaseRootInner = connect(mapState, mapDispatch)(BaseRootInner);
 
-export default connect(mapState, mapDispatch)(BaseRoot);
+
+export default class BaseRoot extends Component {
+  static getTemplates() {
+    return {
+      data_mart: DataMart,
+      related: Related,
+    };
+  }
+
+  render() {
+    const { store, getTemplates, ...rest } = this.props;
+    const resolvedGetTemplates = getTemplates || this.constructor.getTemplates || BaseRoot.getTemplates;
+    const content = (
+      <ConnectedBaseRootInner
+        {...rest}
+        getTemplates={resolvedGetTemplates}
+      />
+    );
+    return store ? <Provider store={store}>{content}</Provider> : content;
+  }
+}

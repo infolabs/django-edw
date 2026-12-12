@@ -13,15 +13,26 @@ import cookieKey from '../utils/hashUtils';
 import { getDatamartsData } from '../utils/locationHash';
 
 
-class BaseEntities extends Component {
+function safeDecodeCookie(raw) {
+  if (typeof raw !== 'string')
+    return raw;
+  try {
+    return decodeURIComponent(raw);
+  } catch (_err) {
+    try {
+      return decodeURI(raw);
+    } catch (_err2) {
+      return raw;
+    }
+  }
+}
 
+
+class BaseEntities extends Component {
   state = {
     initialized: false,
   };
 
-  // Ссылка на дочерний компонент шаблона (Tile/List/Map/YMap) вместо
-  // поиска узла по инстансу: каждый шаблон отдаёт свой корневой DOM-узел
-  // через getAreaNode().
   setTemplateRef = (component) => {
     this.templates_instance = component;
   };
@@ -33,28 +44,33 @@ class BaseEntities extends Component {
 
   static getTemplates() {
     return {
-      'tile': Tile,
-      'list': List,
-      'map': Map,
-      'ymap': YMap,
+      tile: Tile,
+      list: List,
+      map: Map,
+      ymap: YMap,
     };
   }
 
-  static defaultProps = {
-    getTemplates: BaseEntities.getTemplates,
-  };
+  _resolveTemplates() {
+    if (!this.templates) {
+      const getTemplates = this.props.getTemplates || this.constructor.getTemplates || BaseEntities.getTemplates;
+      this.templates = getTemplates();
+    }
+    return this.templates;
+  }
 
   getCookiePreferences() {
-    const {entry_point_id} = this.props,
-          cookie_data = cookie.loadAll(),
-          prefix = cookieKey(entry_point_id, document.location.pathname, '');
+    if (typeof document === 'undefined' || !document.location)
+      return {};
+    const { entry_point_id } = this.props,
+      cookie_data = cookie.loadAll() || {},
+      prefix = cookieKey(entry_point_id, document.location.pathname || '/', '');
 
-    let preferences = {};
-
+    const preferences = {};
     for (const k of Object.keys(cookie_data)) {
       if (k.startsWith(prefix)) {
         const meta_key = k.slice(prefix.length);
-        preferences[meta_key] = decodeURI(cookie_data[k]);
+        preferences[meta_key] = safeDecodeCookie(cookie_data[k]);
       }
     }
 
@@ -62,17 +78,15 @@ class BaseEntities extends Component {
   }
 
   componentDidMount() {
-    this.templates = this.props.getTemplates();
+    this._resolveTemplates();
 
-    const {entry_points, entry_point_id} = this.props;
+    const { entry_points, entry_point_id, items, hasTermsTree } = this.props;
+    const entry = (entry_points && entry_points[entry_point_id]) || {};
+    const { term_ids, subj_ids, limit, options_arr } = parseRequestParams(entry.request_params || []);
 
-    let request_params = entry_points[entry_point_id].request_params || [];
-
-    request_params = parseRequestParams(request_params);
-
-    const {term_ids, subj_ids, limit, options_arr} = request_params;
-
-    let request_options = this.props.entities.items.meta.request_options;
+    const request_options = {
+      ...((items && items.meta && items.meta.request_options) || {}),
+    };
 
     if (limit > -1)
       request_options.limit = limit;
@@ -80,57 +94,51 @@ class BaseEntities extends Component {
     if (term_ids.length)
       request_options.terms = term_ids;
 
-
-    let preferences = this.getCookiePreferences();
-    request_options = Object.assign(request_options, preferences);
+    Object.assign(request_options, this.getCookiePreferences());
 
     this.props.actions.notifyLoadingEntities();
 
-    // if there's no tree and there's an offset in the location hash, make a request
-    if (this.props.terms.tree.root.children.length <= 0) {
+    if (!hasTermsTree) {
       const dataMartData = getDatamartsData()[entry_point_id];
       if (dataMartData?.offset && dataMartData.offset !== request_options.offset) {
         request_options.offset = dataMartData.offset;
-        const params = {
+        this.props.actions.getEntities({
           mart_id: entry_point_id,
           options_obj: request_options,
           subj_ids,
-          options_arr
-        };
-        this.props.actions.getEntities(params);
+          options_arr,
+        });
         return;
       }
     }
 
-    const params = {
+    this.props.actions.readEntities({
       mart_id: entry_point_id,
       options_obj: request_options,
       subj_ids,
-      options_arr
-    };
-
-    this.props.actions.readEntities(params);
+      options_arr,
+    });
   }
 
-  componentDidUpdate(prevProps, prevState) {
-    const {entities, entry_point_id} = this.props;
-    const dataMartData = getDatamartsData()[entry_point_id];
-    const {meta} = entities.items;
+  componentDidUpdate(prevProps) {
+    const { items, entry_point_id } = this.props;
+    const { meta } = items;
 
-    if (!entities.items.loading && prevProps.entities.items.loading) {
-      const {initialized} = this.state,
-            area = this.getAreaNode();
+    if (!items.loading && prevProps.items.loading) {
+      const dataMartData = getDatamartsData()[entry_point_id];
+      const { initialized } = this.state,
+        area = this.getAreaNode();
 
       if (dataMartData?.alike && !meta.alike?.id) {
         this.props.actions.notifyLoadingEntities();
         this.props.actions.expandGroup(dataMartData.alike, meta);
       }
 
-      if (initialized && area) {
+      if (initialized && area && typeof document !== 'undefined' && document.body && typeof window !== 'undefined') {
         const areaRect = area.getBoundingClientRect(),
-              bodyRect = document.body.getBoundingClientRect(),
-              areaOffsetTop = areaRect.top - bodyRect.top,
-              screenHeight = window.innerHeight;
+          bodyRect = document.body.getBoundingClientRect(),
+          areaOffsetTop = areaRect.top - bodyRect.top,
+          screenHeight = window.innerHeight;
 
         if ((areaRect.top < 0 && areaRect.top < 0.667 * (screenHeight - areaRect.height)) || areaRect.top > screenHeight) {
           const dY = Math.min(Math.round(0.25 * screenHeight), Math.abs(areaRect.top));
@@ -141,57 +149,53 @@ class BaseEntities extends Component {
             smooth: true,
           });
         }
-      } else {
-        this.setState({initialized: true});
+      } else if (!initialized) {
+        this.setState({ initialized: true });
       }
     }
   }
 
   render() {
-    const {entities, actions, entry_points, entry_point_id, component_attrs} = this.props;
+    const { items: entityItemsState, descriptions, actions, entry_points, entry_point_id, component_attrs } = this.props;
 
-    const items = entities.items.objects || [],
-        {loading, meta} = entities.items,
-        {descriptions} = entities;
+    const list = entityItemsState.objects || [],
+      { loading, meta } = entityItemsState;
 
-    // set the first available component if the requested one isn't in the list
-    let component_name = entities.items.component;
+    let component_name = entityItemsState.component;
     if (meta.data_mart && meta.data_mart.view_components) {
-      let view_components = Object.keys(meta.data_mart.view_components);
+      const view_components = Object.keys(meta.data_mart.view_components);
       if (view_components.length && view_components.indexOf(component_name) < 0)
         component_name = view_components[0];
-
     }
 
-    let ret = <div/>;
-    if (component_name) {
-      if (!this.templates)
-        this.templates = this.props.getTemplates();
+    if (!component_name)
+      return <div/>;
 
-      const component = this.templates[component_name];
-      ret = React.createElement(
-        component, {
-          ref: this.setTemplateRef,
-          items: items,
-          actions: actions,
-          meta: meta,
-          loading: loading,
-          descriptions: descriptions,
-          data_mart: entry_points[entry_point_id],
-          component_attrs: component_attrs,
-        }
-      );
-    }
+    const templates = this._resolveTemplates();
+    const TemplateComponent = templates[component_name];
+    if (!TemplateComponent)
+      return <div/>;
 
-    return ret;
+    return React.createElement(TemplateComponent, {
+      ref: this.setTemplateRef,
+      items: list,
+      actions,
+      meta,
+      loading,
+      descriptions,
+      data_mart: entry_points && entry_points[entry_point_id],
+      component_attrs,
+    });
   }
 }
 
 
 function mapState(state) {
+  const treeChildren = state.terms && state.terms.tree && state.terms.tree.root && state.terms.tree.root.children;
   return {
-    terms: state.terms,
-    entities: state.entities,
+    hasTermsTree: Boolean(treeChildren && treeChildren.length > 0),
+    items: state.entities.items,
+    descriptions: state.entities.descriptions,
   };
 }
 
@@ -199,7 +203,7 @@ function mapState(state) {
 function mapDispatch(dispatch) {
   return {
     actions: bindActionCreators(Actions, dispatch),
-    dispatch: dispatch,
+    dispatch,
   };
 }
 

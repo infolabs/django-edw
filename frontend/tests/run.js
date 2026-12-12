@@ -6,6 +6,7 @@
  */
 import dataMartTest from './datamart.test.js';
 import filtersTest from './filters.test.js';
+import regressionsTest from './regressions.test.js';
 import termsTreeTest from './terms-tree.test.js';
 
 
@@ -13,6 +14,7 @@ const SUITES = [
   ['terms-tree', termsTreeTest],
   ['filters', filtersTest],
   ['datamart', dataMartTest],
+  ['regressions', regressionsTest],
 ];
 
 

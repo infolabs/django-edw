@@ -9,6 +9,7 @@ import {
   SHOW_INFO,
   HIDE_INFO,
   NOTIFY_LOADING_TERMS,
+  FAIL_LOADING_TERMS,
   SET_PREV_TAGGED_ITEMS,
 } from '../constants/TermsTree';
 import reCache from '../utils/reCache';
@@ -17,41 +18,65 @@ import getUrl from '../utils/getUrl';
 import uniFetch from '../utils/uniFetch';
 
 
-export const getTermsTree = (type, mart_id, selected = []) => dispatch => {
+const inFlightTermUrls = new Set();
+
+function checkJsonResponse(response) {
+  if (!response.ok)
+    throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
+
+export const getTermsTree = (type, mart_id, selected = []) => (dispatch) => {
   let url = getUrl('edw:data-mart-term-tree', [mart_id, 'json']);
   url = reCache(url);
 
-  if (selected && selected.length > 0)
-    url += '&selected=' + selected.join();
+  if (Array.isArray(selected) && selected.length > 0)
+    url += '&selected=' + selected.map((item) => encodeURIComponent(item)).join(',');
 
   return uniFetch(url, {
+    credentials: 'include',
     method: 'get',
     headers: {
       'Accept': 'application/json',
       'Content-Type': 'application/json',
     },
-  }).then(response => response.json())
-    .then(json => {
-      dispatch({type, json})
+  })
+    .then(checkJsonResponse)
+    .then((json) => {
+      dispatch({type, json});
+    })
+    .catch(() => {
+      dispatch({type: FAIL_LOADING_TERMS});
     });
 };
 
 
-export const getTerm = url => dispatch => {
-  uniFetch(reCache(url), {
+export const getTerm = (url) => (dispatch) => {
+  if (!url || inFlightTermUrls.has(url))
+    return Promise.resolve();
+
+  inFlightTermUrls.add(url);
+  return uniFetch(reCache(url), {
+    credentials: 'include',
     method: 'get',
     headers: {
       'Accept': 'application/json',
       'Content-Type': 'application/json',
     },
-  }).then(response => response.json())
-    .then(json => {
-      dispatch({type: LOAD_TERM, json})
+  })
+    .then(checkJsonResponse)
+    .then((json) => {
+      dispatch({type: LOAD_TERM, json});
+    })
+    .catch(() => null)
+    .finally(() => {
+      inFlightTermUrls.delete(url);
     });
 };
 
 
-export const notifyLoadingTerms = () => dispatch => {
+export const notifyLoadingTerms = () => (dispatch) => {
   dispatch({type: NOTIFY_LOADING_TERMS});
 };
 
@@ -72,44 +97,43 @@ export function readTree(mart_id, selected = []) {
   const globalStore = Singleton.getInstance();
   if (globalStore.initial_trees && globalStore.initial_trees[mart_id]) {
     const json = globalStore.initial_trees[mart_id];
-    return dispatch => {
-      dispatch({ type, json });
+    return (dispatch) => {
+      dispatch({type, json});
     };
-  } else {
-    return getTermsTree(type, mart_id, selected);
   }
+  return getTermsTree(type, mart_id, selected);
 }
 
 
-export const toggleFilters = () => dispatch => {
+export const toggleFilters = () => (dispatch) => {
   dispatch({type: TOGGLE_FILTERS});
 };
 
 
-export const toggleTerm = (term = {}) => dispatch => {
+export const toggleTerm = (term = {}) => (dispatch) => {
   dispatch({type: TOGGLE_TERM, term});
 };
 
 
-export const resetTerm = (term = {}) => dispatch => {
+export const resetTerm = (term = {}) => (dispatch) => {
   dispatch({type: RESET_TERM, term});
 };
 
-export const resetBranch = (term = {}) => dispatch => {
+export const resetBranch = (term = {}) => (dispatch) => {
   dispatch({type: RESET_BRANCH, term});
 };
 
 
-export const showInfo = (term = {}) => dispatch => {
+export const showInfo = (term = {}) => (dispatch) => {
   dispatch({type: SHOW_INFO, term});
 };
 
 
-export const hideInfo = (term = {}) => dispatch => {
+export const hideInfo = (term = {}) => (dispatch) => {
   dispatch({type: HIDE_INFO, term});
 };
 
 
-export const setPrevTaggedItems = () => dispatch => {
+export const setPrevTaggedItems = () => (dispatch) => {
   dispatch({type: SET_PREV_TAGGED_ITEMS});
 };

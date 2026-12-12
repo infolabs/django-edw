@@ -1,115 +1,113 @@
-import React, {Component} from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import cookie from 'react-cookies';
 import cookieKey from '../utils/hashUtils';
 import parseRequestParams from 'utils/parseRequestParams';
 
 
-export default class Dropdown extends Component {
+const COOKIE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-  fixOffset(options = {}) {
-    const total = this.props.count,
-      offset = options.offset,
-      limit = options.limit;
-    if (total && offset && limit && total < offset + limit)
-      options.offset = total - limit - total % limit;
+export function fixPaginationOffset(options = {}, total) {
+  const next = { ...options };
+  const offset = next.offset;
+  const limit = next.limit;
+  if (total && offset && limit && total < offset + limit)
+    next.offset = total - limit - (total % limit);
+  return next;
+}
 
-    return options;
-  }
+export function savePreferenceCookie(entry_point_id, request_var, value) {
+  if (typeof document === 'undefined' || !document.location)
+    return;
+  const key = cookieKey(entry_point_id, document.location.pathname || '/', request_var);
+  const expires = new Date(Date.now() + COOKIE_TTL_MS);
+  cookie.save(key, encodeURIComponent(value), { path: '/', expires });
+}
 
-  selectItem(value) {
-    const {actions, entry_point_id, subj_ids, name, request_var, request_options, entry_points} = this.props;
 
-    let option = {};
-    option[request_var] = value;
-    let options = Object.assign(request_options, option);
+const Dropdown = React.memo(function Dropdown({
+  actions,
+  entry_point_id,
+  entry_points,
+  subj_ids,
+  name,
+  request_var,
+  request_options,
+  count,
+  selected,
+  options = {},
+  open,
+}) {
+  const areaRef = useRef(null);
+
+  useEffect(() => {
+    if (!open || typeof document === 'undefined' || !document.body)
+      return undefined;
+
+    const handleBodyClick = (e) => {
+      const area = areaRef.current;
+      if (area && !area.contains(e.target)) {
+        e.preventDefault();
+        e.stopPropagation();
+        actions.toggleDropdown(name);
+      }
+    };
+
+    document.body.addEventListener('click', handleBodyClick);
+    return () => {
+      document.body.removeEventListener('click', handleBodyClick);
+    };
+  }, [open, actions, name]);
+
+  const handleSelectedClick = useCallback((e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    actions.toggleDropdown(name);
+  }, [actions, name]);
+
+  const handleOptionClick = useCallback((e, value) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const mergedOptions = fixPaginationOffset(
+      { ...(request_options || {}), [request_var]: value },
+      count
+    );
     actions.selectDropdown(name, value);
     actions.notifyLoadingEntities();
+
     const params = {
       mart_id: entry_point_id,
-      options_obj: this.fixOffset(options),
+      options_obj: mergedOptions,
       subj_ids,
     };
-    if (entry_points) {
-      let request_params = entry_points[entry_point_id].request_params || [];
-      request_params = parseRequestParams(request_params);
-      const {options_arr} = request_params;
+    if (entry_points && entry_points[entry_point_id]) {
+      const { options_arr } = parseRequestParams(entry_points[entry_point_id].request_params || []);
       params.options_arr = options_arr;
     }
     actions.getEntities(params);
-  }
+    savePreferenceCookie(entry_point_id, request_var, value);
+  }, [actions, count, entry_point_id, entry_points, name, request_options, request_var, subj_ids]);
 
-  // Ссылка на корневой DOM-узел: поиск узла по инстансу не поддерживается
-  // в StrictMode (React 18.3) и удалён в React 19.
-  setAreaRef = (area) => {
-    this._area = area;
-  };
+  const optionKeys = Object.keys(options).filter((k) => options[k] !== selected);
 
-  componentDidMount() {
-    document.body.addEventListener('click', this.handleBodyClick);
-  }
+  return (
+    <div className="ex-sort-dropdown" ref={areaRef}>
+      <a
+        href="#"
+        className="ex-btn ex-btn-default"
+        onClick={handleSelectedClick}
+      >
+        {selected}<span className="ex-icon-caret-down"/>
+      </a>
+      <ul className={open ? 'ex-dropdown-menu2' : 'ex-dropdown-menu2 ex-dropdown-hide'}>
+        {optionKeys.map((k) => (
+          <li key={k} onClick={(e) => handleOptionClick(e, k)}>
+            <a href="#">{options[k]}</a>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+});
 
-  componentWillUnmount() {
-    document.body.removeEventListener('click', this.handleBodyClick);
-  }
-
-  handleBodyClick = (e) => {
-    const area = this._area,
-      {actions, name, open} = this.props;
-    if (!area)
-      return;
-    if (!area.contains(e.target) && open) {
-      e.preventDefault();
-      e.stopPropagation();
-      actions.toggleDropdown(name);
-    }
-  };
-
-  handleOptionClick(e, value) {
-    e.preventDefault();
-    e.stopPropagation();
-    const {entry_point_id, request_var} = this.props;
-    this.selectItem(value);
-    const cookie_key = cookieKey(entry_point_id, document.location.pathname, request_var);
-    let expires = new Date();
-    expires.setTime(expires.getTime() + 2592000000); // 2592000000 = 30 * 24 * 60 * 60 * 1000
-    cookie.save(cookie_key, encodeURI(value), {path: '/', expires: expires});
-  }
-
-  handleSelectedClick(e) {
-    e.preventDefault();
-    e.stopPropagation();
-    const {actions, name} = this.props;
-    actions.toggleDropdown(name);
-  }
-
-  render() {
-    const {selected, options, open} = this.props;
-
-    let opts = {};
-    for (const opt of Object.keys(options)) {
-      if (options[opt] !== selected)
-        opts[opt] = options[opt];
-    }
-
-    return (
-      <div className="ex-sort-dropdown" ref={this.setAreaRef}>
-        <a href="#"
-           className="ex-btn ex-btn-default"
-           onClick={(e) => {
-             this.handleSelectedClick(e);
-           }}>
-          {selected}<span className="ex-icon-caret-down"/>
-        </a>
-        <ul className={open ? 'ex-dropdown-menu2' : 'ex-dropdown-menu2 ex-dropdown-hide'}>
-          {Object.keys(opts).map(
-            (k, i) => <li key={i} onClick={(e) => {
-              this.handleOptionClick(e, k);
-            }}>
-              <a href="#" key={i}>{options[k]}</a>
-            </li>
-          )}
-        </ul>
-      </div>
-    );
-  }
-}
+export default Dropdown;

@@ -1,21 +1,20 @@
 import React from 'react';
 import marked from 'utils/marked';
-import {addTargetBlankForHtml} from "../../utils/htmlChanger";
+import { addTargetBlankForHtml } from '../../utils/htmlChanger';
 
 
 const TOGGLE_DESCRIPTION_DELAY = 100;
 
-const ListItemMixin = Base => class extends Base {
-
-  constructor(){
-    super();
+const ListItemMixin = (Base) => class extends Base {
+  constructor(props) {
+    super(props);
     this.state = {
       minHeight: 0,
       isHover: false,
     };
+    this._hoverTimer = null;
   }
 
-  // Корневой DOM-узел элемента отдаётся callback-ref из render (ListItem).
   setAreaRef = (area) => {
     this._area = area;
   };
@@ -24,15 +23,22 @@ const ListItemMixin = Base => class extends Base {
     return this._area || null;
   }
 
-  handleMouseOver(e) {
-    this.toggleDescription(e);
+  componentWillUnmount() {
+    if (this._hoverTimer) {
+      clearTimeout(this._hoverTimer);
+      this._hoverTimer = null;
+    }
   }
 
-  handleMouseOut(e) {
+  handleMouseOver = (e) => {
     this.toggleDescription(e);
-  }
+  };
 
-  handleMouseClick(e) {
+  handleMouseOut = (e) => {
+    this.toggleDescription(e);
+  };
+
+  handleMouseClick = (e) => {
     const { data, actions, meta } = this.props;
     if (data.extra && data.extra.group_size) {
       actions.notifyLoadingEntities();
@@ -40,44 +46,44 @@ const ListItemMixin = Base => class extends Base {
       e.preventDefault();
       e.stopPropagation();
     }
-  }
+  };
 
-  componentDidUpdate(prevProps, prevState) {
+  componentDidUpdate(prevProps) {
     if (this.props.loading !== prevProps.loading)
-      this.setState({minHeight: 'auto'});
+      this.setState({ minHeight: 'auto' });
   }
 
   toggleDescription(e) {
     const { data, meta, actions, descriptions } = this.props,
-          id = data.id,
-          lastIsHover = this.getIsHover(e.clientX, e.clientY);
+      id = data.id,
+      lastIsHover = this.getIsHover(e.clientX, e.clientY);
 
-    this.setState({isHover: lastIsHover});
+    this.setState({ isHover: lastIsHover });
 
-    let context = this;
-    setTimeout(function() {
-      const { isHover } = context.state;
+    if (this._hoverTimer)
+      clearTimeout(this._hoverTimer);
+
+    this._hoverTimer = setTimeout(() => {
+      this._hoverTimer = null;
+      const { isHover } = this.state;
 
       if (lastIsHover === isHover) {
         if (isHover) {
-          try {
-            const area = context.getAreaNode(),
-                  areaRect = area.getBoundingClientRect();
-            context.setState({minHeight: areaRect.height});
-          } catch (err) {
-            // pass
+          const area = this.getAreaNode();
+          if (area && typeof area.getBoundingClientRect === 'function') {
+            const areaRect = area.getBoundingClientRect();
+            this.setState({ minHeight: areaRect.height });
           }
 
           actions.showDescription(id);
 
-          if ((data.extra && data.extra.group_size) && !meta.alike && !descriptions.groups[id])
+          if (data.extra && data.extra.group_size && !meta.alike && !descriptions.groups[id])
             actions.getEntityInfo(data, meta);
 
-          if ((data.extra && !data.extra.group_size) && !descriptions[id])
+          if ((!data.extra || !data.extra.group_size) && !descriptions[id])
             actions.getEntityInfo(data);
-
         } else {
-          context.setState({minHeight: 'auto'});
+          this.setState({ minHeight: 'auto' });
           actions.hideDescription(id);
         }
       }
@@ -86,76 +92,78 @@ const ListItemMixin = Base => class extends Base {
 
   getIsHover(clientX, clientY) {
     const area = this.getAreaNode();
-    if (!area)
+    if (!area || typeof area.getBoundingClientRect !== 'function')
       return false;
 
     const areaRect = area.getBoundingClientRect(),
-          posX = clientX - areaRect.left,
-          posY = clientY - areaRect.top;
+      posX = clientX - areaRect.left,
+      posY = clientY - areaRect.top;
 
     return posX >= 0 && posY >= 0 && posX <= areaRect.width && posY <= areaRect.height;
   }
 
-  getExAttrs(data, characteristics){
-    let annotations = {};
-    if (data.extra) {
+  getExAttrs(data, characteristics = []) {
+    const annotations = {};
+    if (data.extra && typeof data.extra === 'object') {
       for (const [key, val] of Object.entries(data.extra)) {
-        if (val instanceof Object && 'name' in val && 'value' in val)
+        if (val && typeof val === 'object' && 'name' in val && 'value' in val)
           annotations[key] = val;
       }
     }
 
+    const annotationKeys = Object.keys(annotations);
+
     return (
       <ul className="ex-attrs">
-        {Object.keys(annotations).length !== 0 &&
+        {annotationKeys.length !== 0 && (
           <li className="annotation">
-            {Object.keys(annotations).map(
-              (key, i) =>
-              annotations[key].value != null ?
-                <div key={i}>
-                    <strong>{annotations[key].name}:&nbsp;</strong>
-                    {annotations[key].value instanceof Array ?
-                      annotations[key].value.map((val, k) => <span key={k}>{val};&nbsp;</span>)
-                    :
-                      <span key={key}>{annotations[key].value}</span>
-                    }
-                  </div> :
-                  ''
-            )}
+            {annotationKeys.map((key) => (
+              annotations[key].value != null ? (
+                <div key={key}>
+                  <strong>{annotations[key].name}:&nbsp;</strong>
+                  {Array.isArray(annotations[key].value)
+                    ? annotations[key].value.map((val, k) => <span key={k}>{val};&nbsp;</span>)
+                    : <span>{annotations[key].value}</span>}
+                </div>
+              ) : null
+            ))}
           </li>
-        }
-        {characteristics.map(
-          (child, i) =>
-            <li data-path={child.path} key={i}
-              data-view-class={child.view_class.join(' ')}>
-              <strong>{child.name}:&nbsp;</strong>
-              {child.values.join('; ')}
-            </li>
         )}
+        {characteristics.map((child, i) => (
+          <li
+            data-path={child.path}
+            key={child.path || i}
+            data-view-class={(child.view_class || []).join(' ')}
+          >
+            <strong>{child.name}:&nbsp;</strong>
+            {(child.values || []).join('; ')}
+          </li>
+        ))}
       </ul>
     );
   }
 
-  getExTags(marks){
+  getExTags(marks = []) {
     return (
       <ul className="ex-tags">
-        {marks.map(
-          (child, i) =>
-            <li className="ex-tag"
-                key={i}
-                data-name={child.name}
-                data-path={child.path}
-                data-view-class={child.view_class.join(' ')}>
-              <i className="fa fa-tag"/>&nbsp;
-              {child.values.join(', ')}
-            </li>
-        )}
+        {marks.map((child, i) => (
+          <li
+            className="ex-tag"
+            key={child.path || i}
+            data-name={child.name}
+            data-path={child.path}
+            data-view-class={(child.view_class || []).join(' ')}
+          >
+            <i className="fa fa-tag"/>&nbsp;
+            {(child.values || []).join(', ')}
+          </li>
+        ))}
       </ul>
     );
   }
 
-  getDescriptionBaloon(data, characteristics, marks, descriptions, exAttrs,exTags){
-    if (characteristics.length) {
+  getDescriptionBaloon(data, characteristics, _marks, descriptions, exAttrs, exTags) {
+    if (characteristics && characteristics.length) {
       return (
         <div className="ex-description-wrapper">
           {exAttrs}
@@ -163,13 +171,23 @@ const ListItemMixin = Base => class extends Base {
         </div>
       );
     }
+    return null;
   }
 
-  getItemBlock(url, data, title, descriptionBaloon){
-    const isRedirect = data.short_characteristics.find(char=>char.path === 'entity/publication_wrapper/redirect-url');
+  _isRedirectEntity(data) {
+    const chars = (data && data.short_characteristics) || [];
+    return Boolean(chars.find((char) => char.path === 'entity/publication_wrapper/redirect-url'));
+  }
+
+  getItemBlock(url, data, title, descriptionBaloon) {
+    const isRedirect = this._isRedirectEntity(data);
     return (
       <div className="wrap-list-item__description">
-        <a href={url} target={isRedirect ? '_blank': '_self'} >
+        <a
+          href={url}
+          target={isRedirect ? '_blank' : '_self'}
+          rel={isRedirect ? 'noopener noreferrer' : undefined}
+        >
           <h4>{title}</h4>
         </a>
         {descriptionBaloon}
@@ -177,30 +195,33 @@ const ListItemMixin = Base => class extends Base {
     );
   }
 
-  getItemContent(url, data, itemBlock, marks, wrapperClassName = 'wrap-list-item') {
-    const isRedirect = data.short_characteristics.find(char=>char.path === 'entity/publication_wrapper/redirect-url');
-    const media = isRedirect ? addTargetBlankForHtml(data.media) : data.media;
+  getItemContent(_url, data, itemBlock, marks = [], wrapperClassName = 'wrap-list-item') {
+    const isRedirect = this._isRedirectEntity(data);
+    const media = isRedirect ? addTargetBlankForHtml(data.media) : (data.media || '');
     return (
-      <div className={wrapperClassName}
-           onClickCapture={e => { this.handleMouseClick(e); } }>
+      <div
+        className={wrapperClassName}
+        onClickCapture={this.handleMouseClick}
+      >
         <div className="row wrap-list-item__content">
           <div className="wrap-list-item__image">
-            <div className="ex-media" dangerouslySetInnerHTML={{__html: marked(media, {sanitize: false})}}/>
+            <div className="ex-media" dangerouslySetInnerHTML={{ __html: marked(media, { sanitize: false }) }}/>
           </div>
           {itemBlock}
         </div>
 
         <ul className="ex-ribbons">
-          {marks.map(
-            (child, i) =>
-              <li className="ex-wrap-ribbon"
-                  key={i}
-                  data-name={child.name}
-                  data-path={child.path}
-                  data-view-class={child.view_class.join(' ')}>
-                <div className="ex-ribbon">{child.values.join(', ')}</div>
-              </li>
-          )}
+          {marks.map((child, i) => (
+            <li
+              className="ex-wrap-ribbon"
+              key={child.path || i}
+              data-name={child.name}
+              data-path={child.path}
+              data-view-class={(child.view_class || []).join(' ')}
+            >
+              <div className="ex-ribbon">{(child.values || []).join(', ')}</div>
+            </li>
+          ))}
         </ul>
       </div>
     );

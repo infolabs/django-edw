@@ -1,84 +1,70 @@
-import React, {Component} from 'react';
+import React, { useMemo } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { bindActionCreators } from 'redux';
 import Dropdown from './Dropdown';
-import {connect} from 'react-redux';
-import {bindActionCreators} from 'redux';
 import Actions from '../actions/index';
 
 
-class Limits extends Component {
-  render() {
-    const {entry_point_id, actions} = this.props,
-      {dropdowns} = this.props.entities,
-      {meta} = this.props.entities.items,
-      {limits} = dropdowns;
+const Limits = React.memo(function Limits({ entry_point_id, entry_points }) {
+  const dispatch = useDispatch();
+  const actions = useMemo(() => bindActionCreators(Actions, dispatch), [dispatch]);
+  const limits = useSelector((state) => state.entities?.dropdowns?.limits);
+  const count = useSelector((state) => state.entities?.items?.meta?.count);
+  const metaSelected = useSelector((state) => state.entities?.items?.meta?.selected);
+  const requestOptions = useSelector((state) => state.entities?.items?.meta?.request_options);
+  const subjIds = useSelector((state) => state.entities?.items?.meta?.subj_ids);
 
-    let ret = <div/>,
-      limit_options = {};
+  if (!count || count <= 1 || !limits || !limits.options)
+    return <div/>;
 
-    if (meta.count <= 1)
-      return ret;
+  const limit_options = {};
+  let max_opt_value = 0;
+  let max_value = 0;
 
-    let max_opt_value = 0;
-    if (limits) {
-      // cut limits lower than count
-      let max_value = 0;
+  for (const key of Object.keys(limits.options)) {
+    const value = limits.options[key];
+    max_opt_value = value > max_opt_value ? value : max_opt_value;
+    if (count < max_opt_value)
+      break;
 
-      for (const key of Object.keys(limits.options)) {
-        const value = limits.options[key];
-        max_opt_value = value > max_opt_value ? value : max_opt_value;
-        if (meta.count < max_opt_value)
-          break;
-
-        if (key === meta.selected || value <= meta.count) {
-          max_value = value > max_value ? value : max_value;
-          limit_options[key] = value;
-        }
-      }
-      if (max_value < meta.count && meta.count < max_opt_value)
-        limit_options[max_opt_value] = gettext('All');
+    if (key === metaSelected || value <= count) {
+      max_value = value > max_value ? value : max_value;
+      limit_options[key] = value;
     }
-
-    if (limits && Object.keys(limit_options).length > 1) {
-      let selectedLabel = limits.selected >= max_opt_value ? gettext('All') : limits.selected;
-      ret = (
-        <div className="maincol-top__col ex-howmany-items ex-dropdown ex-state-closed">
-          <ul className="ex-inline">
-            <li>
-              <span>{gettext('Quantity')} &nbsp; </span>
-            </li>
-            <li>
-              <Dropdown name="limits"
-                        entry_point_id={entry_point_id}
-                        request_var={limits.request_var}
-                        request_options={meta.request_options}
-                        subj_ids={meta.subj_ids}
-                        open={limits.open}
-                        actions={actions}
-                        selected={selectedLabel}
-                        count={meta.count}
-                        options={limit_options}/>
-
-            </li>
-          </ul>
-        </div>
-      );
-    }
-
-    return ret;
   }
-}
 
-function mapState(state) {
-  return {
-    entities: state.entities,
-  };
-}
+  if (max_value < count && count < max_opt_value)
+    limit_options[max_opt_value] = gettext('All');
 
-function mapDispatch(dispatch) {
-  return {
-    actions: bindActionCreators(Actions, dispatch),
-    dispatch: dispatch,
-  };
-}
+  if (Object.keys(limit_options).length <= 1)
+    return <div/>;
 
-export default connect(mapState, mapDispatch)(Limits);
+  const selectedLabel = limits.selected >= max_opt_value ? gettext('All') : limits.selected;
+
+  return (
+    <div className="maincol-top__col ex-howmany-items ex-dropdown ex-state-closed">
+      <ul className="ex-inline">
+        <li>
+          <span>{gettext('Quantity')} &nbsp; </span>
+        </li>
+        <li>
+          <Dropdown
+            name="limits"
+            entry_points={entry_points}
+            entry_point_id={entry_point_id}
+            request_var={limits.request_var}
+            request_options={requestOptions}
+            subj_ids={subjIds}
+            open={limits.open}
+            actions={actions}
+            selected={selectedLabel}
+            count={count}
+            options={limit_options}
+          />
+        </li>
+      </ul>
+    </div>
+  );
+});
+
+export default Limits;

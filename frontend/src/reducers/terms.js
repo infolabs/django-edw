@@ -5,55 +5,90 @@ import * as entityConsts from 'constants/Entities';
 /* Tree Data Structures */
 
 class Tree {
-  constructor(json) {
-    this.json = json;
+  constructor(json = []) {
+    this.json = Array.isArray(json) ? json : [];
     this.hash = {};
-    this.root = this.json2tree(json);
+    this.root = this.json2tree(this.json);
     this.loading = false;
   }
 
-  merge(json) {
+  clone() {
+    const cloned = new Tree([]);
+    cloned.json = this.json;
+    cloned.loading = this.loading;
+    const cloneItem = (node, parent = null) => {
+      const copy = new Item({
+        id: node.id,
+        name: node.name,
+        slug: node.slug,
+        url: node.url,
+        short_description: node.short_description,
+        description: node.description,
+        view_class: node.view_class,
+        semantic_rule: node.semantic_rule,
+        specification_mode: node.specification_mode,
+        structure: node.structure,
+        is_leaf: node.is_leaf,
+        parent,
+        children: [],
+      });
+      if (copy.id !== null)
+        cloned.hash[copy.id] = copy;
+      copy.children = (node.children || []).map((child) => cloneItem(child, copy));
+      return copy;
+    };
+    cloned.root = cloneItem(this.root, null);
+    return cloned;
+  }
+
+  merge(json = []) {
+    const next = this.clone();
+    next._mergeInto(Array.isArray(json) ? json : []);
+    next.loading = false;
+    return next;
+  }
+
+  _mergeInto(json) {
     for (const child of json) {
       const hashed = this.hash[child.id];
-      if (child.children.length && hashed && !hashed.children.length) {
-        this.hash[child.id].children = this.json2tree(
-          child.children, this.hash[child.id]).children;
+      const childNodes = Array.isArray(child.children) ? child.children : [];
+      if (childNodes.length && hashed && !hashed.children.length) {
+        hashed.children = this.json2tree(childNodes, hashed).children;
       }
-      this.merge(child.children);
+      if (childNodes.length)
+        this._mergeInto(childNodes);
     }
-    this.loading = false;
-    return Object.assign(new Tree([]), this);
   }
 
   // Строим тематическое дерево
-  json2tree(json, parent) {
+  json2tree(json = [], parent) {
     if (!parent)
       parent = new Item();
 
     let n = 0;
-    for (const child of json) {
-      // increment selected children count
-      (child.structure !== termConsts.STRUCTURE_NULL && n++);
-      let options = {
-        'id': child.id, // Идентификатор
-        'name': child.name, // Наименование
-        'slug': child.slug, // Слаг
-        'url': child.url, // Адрес в API
-        'short_description': child.short_description, // Краткое описание
-        'view_class': child.view_class, // Класс представления
-        'semantic_rule': child.semantic_rule, // Семантическое правило (OR, XOR, AND)
-        'specification_mode': child.specification_mode, // Режим конкретизации (стандартный, расширенный, сокращенный)
-        'structure': child.structure, // Точка входа: trunk - корневой термин в тематической модели(не выводим в интерфейсе), limb - корневой термин в фильтре интерфейса, brunch - структура термина при наличии потомка, null - потомков нет(При выборе термина перезапрос не делаем)
-        'is_leaf': child.is_leaf, // Термин в структуре относительно потомков (true - есть потомки, false - нет потомков)
-        'parent': parent, // Родитель
+    const list = Array.isArray(json) ? json : [];
+    for (const child of list) {
+      if (child.structure !== termConsts.STRUCTURE_NULL)
+        n++;
+      const options = {
+        id: child.id,
+        name: child.name,
+        slug: child.slug,
+        url: child.url,
+        short_description: child.short_description,
+        view_class: child.view_class,
+        semantic_rule: child.semantic_rule,
+        specification_mode: child.specification_mode,
+        structure: child.structure,
+        is_leaf: child.is_leaf,
+        parent: parent,
       };
-      let item = new Item(options);
+      const item = new Item(options);
       this.hash[item.id] = item;
-      item.children = this.json2tree(child.children, item).children;
+      item.children = this.json2tree(child.children || [], item).children;
       parent.children.push(item);
     }
-    // fix tree node semantic rule to 'OR', in case when semantic rule is 'XOR', but
-    // selected children count more than one
+    // Fix tree node semantic rule to 'OR' when rule is 'XOR' but multiple children are selected.
     if (parent.semantic_rule === termConsts.SEMANTIC_RULE_XOR && n > 1)
       parent.semantic_rule = termConsts.SEMANTIC_RULE_OR;
 
@@ -63,27 +98,28 @@ class Tree {
 
 class Item {
   constructor(options) {
-    let defaults = {
-      'id': null,
-      'name': '',
-      'slug': '',
-      'url': '',
-      'short_description': '',
-      'description': '',
-      'view_class': '',
-      'semantic_rule': termConsts.SEMANTIC_RULE_AND,
-      'specification_mode': termConsts.STANDARD_SPECIFICATION,
-      'structure': termConsts.STRUCTURE_NULL,
-      'is_leaf': true,
-      'parent': null,
-      'children': [],
+    const defaults = {
+      id: null,
+      name: '',
+      slug: '',
+      url: '',
+      short_description: '',
+      description: '',
+      view_class: '',
+      semantic_rule: termConsts.SEMANTIC_RULE_AND,
+      specification_mode: termConsts.STANDARD_SPECIFICATION,
+      structure: termConsts.STRUCTURE_NULL,
+      is_leaf: true,
+      parent: null,
+      children: [],
     };
     Object.assign(this, defaults, options);
   }
 
   get siblings() {
-    return this.parent && this.parent.children ?
-           this.parent.children.filter(item => item.id !== this.id) : [];
+    return this.parent && this.parent.children
+      ? this.parent.children.filter((item) => item.id !== this.id)
+      : [];
   }
 
   isLimbDescendant() {
@@ -100,28 +136,33 @@ class Item {
     return this.structure === termConsts.STRUCTURE_LIMB && this.is_leaf;
   }
 
-  isLimbOrAnd(item) {
-    return ((this.parent &&
-      this.parent.semantic_rule === termConsts.SEMANTIC_RULE_AND) ||
-      this.structure === termConsts.STRUCTURE_LIMB);
+  isLimbOrAnd() {
+    return (
+      (this.parent && this.parent.semantic_rule === termConsts.SEMANTIC_RULE_AND) ||
+      this.structure === termConsts.STRUCTURE_LIMB
+    );
   }
 
-  isLimbOrAndLeaf(item) {
-    return ((this.parent &&
-      this.parent.semantic_rule === termConsts.SEMANTIC_RULE_AND && this.is_leaf) ||
-      this.structure === termConsts.STRUCTURE_LIMB);
+  isLimbOrAndLeaf() {
+    return (
+      (this.parent && this.parent.semantic_rule === termConsts.SEMANTIC_RULE_AND && this.is_leaf) ||
+      this.structure === termConsts.STRUCTURE_LIMB
+    );
   }
 
   isVisible() {
-    return (this.parent && this.isLimbDescendant() && !this.isLimbAndLeaf()
-            && !(this.parent.semantic_rule === termConsts.SEMANTIC_RULE_AND && this.is_leaf));
+    return (
+      this.parent &&
+      this.isLimbDescendant() &&
+      !this.isLimbAndLeaf() &&
+      !(this.parent.semantic_rule === termConsts.SEMANTIC_RULE_AND && this.is_leaf)
+    );
   }
 }
 
 /* Tagged Data Structures */
 
 class TaggedItems {
-
   constructor(json = []) {
     this.items = [];
     this.prevItems = [];
@@ -133,36 +174,42 @@ class TaggedItems {
   }
 
   createFromJson(json = []) {
-    this.json2tagged(json);
-    this.json2cache(json);
-    return Object.assign(new TaggedItems(), this);
+    const next = new TaggedItems();
+    next.json2tagged(json);
+    next.json2cache(json);
+    return next;
   }
 
   copy() {
-    let ret = Object.assign(new TaggedItems(), this);
+    const ret = Object.assign(new TaggedItems(), this);
     ret.items = this.items.slice();
+    ret.prevItems = this.prevItems.slice();
+    ret.cache = {...this.cache};
     return ret;
   }
 
   json2tagged(json = []) {
+    if (!Array.isArray(json))
+      return;
     for (const child of json) {
       if (child.structure != null) {
         const pk = parseInt(child.id, 10);
         this[pk] = true;
-        let index = this.items.indexOf(pk);
-        if (index < 0)
+        if (this.items.indexOf(pk) < 0)
           this.items.push(pk);
-
       }
       this.json2tagged(child.children);
     }
   }
 
   json2cache(json = []) {
+    if (!Array.isArray(json))
+      return;
     for (const child of json) {
-      // expanded specifications are always cached because they're always loaded
-      if (child.structure != null ||
-          child.specification_mode === termConsts.EXPANDED_SPECIFICATION) {
+      if (
+        child.structure != null ||
+        child.specification_mode === termConsts.EXPANDED_SPECIFICATION
+      ) {
         const pk = parseInt(child.id, 10);
         this.cache[pk] = true;
       }
@@ -171,20 +218,18 @@ class TaggedItems {
   }
 
   isInCache() {
-    let ret = true;
     for (const pk of this.items) {
-      if (!this.cache[parseInt(pk, 10)]) {
-        ret = false;
-        break;
-      }
+      if (!this.cache[parseInt(pk, 10)])
+        return false;
     }
-    return ret;
+    return true;
   }
 
   setCache(json) {
-    this.recache = true;
-    this.json2cache(json);
-    return Object.assign(new TaggedItems(), this);
+    const ret = this.copy();
+    ret.recache = true;
+    ret.json2cache(json);
+    return ret;
   }
 
   static isTaggable(item) {
@@ -192,13 +237,13 @@ class TaggedItems {
   }
 
   toggle(item) {
-    if (item.isLimbOrAndLeaf() ||
-        item.isLimbOrAnd() && item.children.length)
+    if (
+      item.isLimbOrAndLeaf() ||
+      (item.isLimbOrAnd() && item.children.length)
+    )
       return this;
 
-    let ret = this.copy();
-
-    // no need to reload entities
+    const ret = this.copy();
     ret.entities_ignore = item.isLimbOrAnd() && !item.is_leaf;
 
     if (ret[item.id])
@@ -210,46 +255,43 @@ class TaggedItems {
   }
 
   resetBranch(item) {
-    let ret = this.copy();
+    const ret = this.copy();
     ret.entities_ignore = false;
     ret.untag(item);
     return ret;
   }
 
   resetTerm(item) {
-    let ret = this.copy();
+    const ret = this.copy();
     ret.entities_ignore = false;
-    for (const child of item.children)
+    for (const child of item.children || [])
       ret.untag(child);
 
     return ret;
   }
 
   tag(item) {
-    // ignore and
     if (item.parent && item.parent.semantic_rule !== termConsts.SEMANTIC_RULE_AND)
       this[item.id] = true;
 
     if (item.parent && item.parent.semantic_rule === termConsts.SEMANTIC_RULE_XOR)
       this.untagSiblings(item);
 
-    let index = this.items.indexOf(item.id);
-    if (index < 0 && item.id != null) {
-    // if (index < 0 && item.id > -1) {
+    if (item.id != null && this.items.indexOf(item.id) < 0)
       this.items.push(item.id);
-    }
-    item.parent && this.tag(item.parent);
+
+    if (item.parent)
+      this.tag(item.parent);
   }
 
   untag(item) {
-    // ignore limb or and once tagged
     if (!item.isLimbOrAnd())
       this[item.id] = false;
-    let index = this.items.indexOf(item.id);
+    const index = this.items.indexOf(item.id);
     if (index > -1)
       this.items.splice(index, 1);
 
-    for (const child of item.children)
+    for (const child of item.children || [])
       this.untag(child);
   }
 
@@ -258,46 +300,48 @@ class TaggedItems {
       this.untag(sib);
   }
 
-  isAnyTagged(arr) {
-    // eslint-disable-next-line consistent-this
-    let self = this;
-    return arr.some(el => !!self[el.id]);
+  isAnyTagged(arr = []) {
+    return arr.some((el) => Boolean(this[el.id]));
   }
 
   isAncestorTagged(item) {
-    if (item.structure !== termConsts.STRUCTURE_LIMB && item.parent &&
-        item.parent.semantic_rule !== termConsts.SEMANTIC_RULE_AND ) {
+    if (
+      item.structure !== termConsts.STRUCTURE_LIMB &&
+      item.parent &&
+      item.parent.semantic_rule !== termConsts.SEMANTIC_RULE_AND
+    ) {
       if (this[item.parent.id])
         return true;
-      else
-        return this.isAncestorTagged(item.parent);
+      return this.isAncestorTagged(item.parent);
     }
     return false;
   }
 
   setPrevTagged() {
-    this.prevItems = this.items;
-    return this;
+    const ret = this.copy();
+    ret.prevItems = this.items.slice();
+    return ret;
   }
 }
 
 /* Expanded Data Structures */
 
 class ExpandedItems {
-
-  constructor(json) {
+  constructor(json = []) {
     this.json2items(json);
   }
 
-  json2items(json) {
+  json2items(json = []) {
+    if (!Array.isArray(json))
+      return;
     for (const child of json) {
-      let mode = child.specification_mode,
-          is_standard = mode === termConsts.STANDARD_SPECIFICATION,
-          is_expanded = mode === termConsts.EXPANDED_SPECIFICATION,
-          is_leaf = child.is_leaf,
-          is_limb = child.structure === termConsts.STRUCTURE_LIMB;
+      const mode = child.specification_mode,
+        is_standard = mode === termConsts.STANDARD_SPECIFICATION,
+        is_expanded = mode === termConsts.EXPANDED_SPECIFICATION,
+        is_leaf = child.is_leaf,
+        is_limb = child.structure === termConsts.STRUCTURE_LIMB;
 
-      this[child.id] = ((is_standard && is_limb && !is_leaf) || is_expanded);
+      this[child.id] = (is_standard && is_limb && !is_leaf) || is_expanded;
 
       this.json2items(child.children);
     }
@@ -306,32 +350,31 @@ class ExpandedItems {
   toggle(item) {
     if (!item.isLimbOrAnd())
       return this;
-    this[item.id] = !this[item.id];
-    return Object.assign(new ExpandedItems([]), this);
+    const next = Object.assign(new ExpandedItems([]), this);
+    next[item.id] = !this[item.id];
+    return next;
   }
 
   reload(json) {
-    return Object.assign(new ExpandedItems(json), this);
+    return new ExpandedItems(json);
   }
 }
 
 /* Requested Data Structures */
 
 class Requested {
-
   constructor() {
     this.array = [];
   }
 
   toggle(item) {
-    if (!this[item.id] &&
-        !item.children.length) {
-      this[item.id] = true;
-      this.array.push(item.id);
-      return Object.assign(new Requested(), this);
-    } else {
-      return this;
+    if (!this[item.id] && !(item.children && item.children.length)) {
+      const next = Object.assign(new Requested(), this);
+      next[item.id] = true;
+      next.array = [...this.array, item.id];
+      return next;
     }
+    return this;
   }
 }
 
@@ -339,31 +382,31 @@ class Requested {
 
 class ExpandedInfoItems {
   show(item) {
-    let ei = new ExpandedInfoItems();
+    const ei = new ExpandedInfoItems();
     ei[item.id] = true;
     return ei;
   }
 
-  hide(item) {
+  hide() {
     return new ExpandedInfoItems();
   }
 }
 
-/* Real and Potetnrial items */
+/* Real and Potential items */
 
 class RealPotentialItems {
   constructor(json) {
     const meta = json && json.results && json.results.meta,
-      pots = meta && meta.potential_terms_ids || [],
-      rils = meta && meta.real_terms_ids || [];
-    this.has_metadata = !!meta;
+      pots = (meta && meta.potential_terms_ids) || [],
+      rils = (meta && meta.real_terms_ids) || [];
+    this.has_metadata = Boolean(meta);
     this.pots = {};
     this.rils = {};
     if (!this.has_metadata)
       return;
-    for (let pot of pots)
+    for (const pot of pots)
       this.pots[pot] = true;
-    for (let ril of rils)
+    for (const ril of rils)
       this.rils[ril] = true;
   }
 }
@@ -375,8 +418,20 @@ export function tree(state = new Tree([]), action) {
       return new Tree(action.json);
     case termConsts.RELOAD_TERMS_TREE:
       return state.merge(action.json);
-    case termConsts.NOTIFY_LOADING_TERMS:
-      return Object.assign(state, {'loading': true});
+    case termConsts.NOTIFY_LOADING_TERMS: {
+      if (state.loading)
+        return state;
+      const next = Object.assign(new Tree([]), state);
+      next.loading = true;
+      return next;
+    }
+    case termConsts.FAIL_LOADING_TERMS: {
+      if (!state.loading)
+        return state;
+      const next = Object.assign(new Tree([]), state);
+      next.loading = false;
+      return next;
+    }
     default:
       return state;
   }
@@ -384,11 +439,13 @@ export function tree(state = new Tree([]), action) {
 
 
 function details(state = {}, action) {
-  const item = action.json;
   switch (action.type) {
-    case termConsts.LOAD_TERM:
-      state[item.id] = item;
-      return Object.assign({}, state);
+    case termConsts.LOAD_TERM: {
+      const item = action.json;
+      if (!item || item.id == null)
+        return state;
+      return {...state, [item.id]: item};
+    }
     default:
       return state;
   }
@@ -470,16 +527,15 @@ const filters = (state = {active: false}, action) => {
 
 
 const terms = combineReducers({
-    tree: tree,
-    details: details,
-    requested: requested,
-    tagged: tagged,
-    expanded: expanded,
-    infoExpanded: infoExpanded,
-    realPotential: realPotential,
-    filters,
+  tree,
+  details,
+  requested,
+  tagged,
+  expanded,
+  infoExpanded,
+  realPotential,
+  filters,
 });
 
 
 export default terms;
-

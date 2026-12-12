@@ -9,24 +9,29 @@ import AbstractMap from 'components/BaseEntities/AbstractMap';
 import { MAP_HEIGHT } from 'constants/Components';
 
 
-// Map component
-// <script src="https://maps.googleapis.com/maps/api/js"></script>
+function stripHash(color = 'FE7569') {
+  return String(color).replace(/^#/, '');
+}
 
 
-const ProblemMap = withGoogleMap(props => (
+const ProblemMap = withGoogleMap((props) => (
   <GoogleMap
     ref={props.onMapMounted}
     zoom={props.zoom}
     center={{ lat: props.lat, lng: props.lng }}
     defaultOptions={{ streetViewControl: false, scrollwheel: false }}
   >
-    {props.markers.map((marker, key) => (
-      <Marker {...marker}
-              key={key}
-              onClick={() => props.onMarkerClick(marker)}
+    {props.markers.map((marker) => (
+      <Marker
+        position={marker.position}
+        icon={marker.icon}
+        shadow={marker.shadow}
+        label={marker.label}
+        key={marker.key}
+        onClick={() => props.onMarkerClick(marker.key)}
       >
         {marker.showInfo && (
-          <InfoWindow onCloseClick={() => props.onMarkerClose(marker)}>
+          <InfoWindow onCloseClick={() => props.onMarkerClose(marker.key)}>
             <div>{marker.info}</div>
           </InfoWindow>
         )}
@@ -37,106 +42,93 @@ const ProblemMap = withGoogleMap(props => (
 
 
 export default class Map extends AbstractMap {
-  handleMarkerClick = this.handleMarkerClick.bind(this);
-  handleMarkerClose = this.handleMarkerClose.bind(this);
-  handleMapMounted = this.handleMapMounted.bind(this);
+  state = {
+    itemsChanged: false,
+    activeMarkerKey: null,
+  };
 
-  handleMarkerClick(targetMarker) {
-    this.setState({
-      markers: this.state.markers.map(marker => {
-        let showInfo = false;
-        if (marker === targetMarker)
-          showInfo = true;
+  handleMarkerClick = (markerKey) => {
+    this.setState({ activeMarkerKey: markerKey });
+  };
 
-        return {
-          ...marker,
-          showInfo: showInfo,
-        };
-      }),
-    });
-  }
-
-  handleMarkerClose(targetMarker) {
-    this.setState({
-      markers: this.state.markers.map(marker => {
-        if (marker === targetMarker) {
-          return {
-            ...marker,
-            showInfo: false,
-          };
-        }
-        return marker;
-      }),
-    });
-  }
+  handleMarkerClose = (markerKey) => {
+    if (this.state.activeMarkerKey === markerKey)
+      this.setState({ activeMarkerKey: null });
+  };
 
   getMarkerIcon(pinColor = 'FE7569') {
-    let pinImage = new google.maps.MarkerImage('https://chart.apis.google.com/chart?chst=d_map_pin_letter&chld=%E2%80%A2|' + pinColor,
+    if (typeof google === 'undefined' || !google.maps)
+      return undefined;
+    const cleanHex = encodeURIComponent(stripHash(pinColor));
+    return new google.maps.MarkerImage(
+      `https://chart.apis.google.com/chart?chst=d_map_pin_letter&chld=%E2%80%A2|${cleanHex}`,
       new google.maps.Size(21, 34),
-      new google.maps.Point(0,0),
+      new google.maps.Point(0, 0),
       new google.maps.Point(10, 34)
     );
-    return pinImage;
   }
 
   getGroupMarkerIcon(label, pinColor = 'FE7569') {
-    let pinImage = {
+    if (typeof google === 'undefined' || !google.maps)
+      return undefined;
+    return {
       path: google.maps.SymbolPath.CIRCLE,
       scale: 9 + label.length * 4,
-      fillColor: '#' + pinColor,
+      fillColor: '#' + stripHash(pinColor),
       fillOpacity: 1.0,
       strokeWeight: 1.5,
     };
-    return pinImage;
   }
 
   getMarkerShadow() {
-    let pinShadow = new google.maps.MarkerImage('https://chart.apis.google.com/chart?chst=d_map_pin_shadow',
+    if (typeof google === 'undefined' || !google.maps)
+      return undefined;
+    return new google.maps.MarkerImage(
+      'https://chart.apis.google.com/chart?chst=d_map_pin_shadow',
       new google.maps.Size(40, 37),
       new google.maps.Point(0, 0),
       new google.maps.Point(12, 35)
     );
-    return pinShadow;
   }
 
-  componentDidUpdate(prevProps, prevState, snapshot) {
-    super.componentDidUpdate(prevProps, prevState, snapshot);
-    if (this.state.markers.length)
-      this.setState({markers: []});
-  }
-
-  handleMapMounted(map) {
+  handleMapMounted = (map) => {
     this._map = map;
-  }
+  };
 
   render() {
-    const { items, loading, meta } = this.props;
+    const { items = [], loading, meta } = this.props;
+    const { activeMarkerKey } = this.state;
 
-    let entities_class = 'entities';
-    entities_class = loading ? entities_class + ' ex-state-loading' : entities_class;
-
-    const geo_items = items.filter(item => !!(item.extra && item.extra.geoposition));
+    const entities_class = loading ? 'entities ex-state-loading' : 'entities';
+    const geo_items = items.filter((item) => Boolean(item.extra && item.extra.geoposition));
 
     let min_lng = null,
-        min_lat = null,
-        max_lng = null,
-        max_lat = null,
-        markers = this.state.markers;
+      min_lat = null,
+      max_lng = null,
+      max_lat = null;
+    const markers = [];
 
-    for (const item of geo_items) {
+    for (let idx = 0; idx < geo_items.length; idx++) {
+      const item = geo_items[idx];
       const coords = item.extra.geoposition.split(','),
-            lng = parseFloat(coords[1]),
-            lat = parseFloat(coords[0]);
+        lng = parseFloat(coords[1]),
+        lat = parseFloat(coords[0]);
+      if (Number.isNaN(lat) || Number.isNaN(lng))
+        continue;
+
       min_lng = min_lng != null && min_lng < lng ? min_lng : lng;
       max_lng = max_lng != null && max_lng > lng ? max_lng : lng;
       min_lat = min_lat != null && min_lat < lat ? min_lat : lat;
       max_lat = max_lat != null && max_lat > lat ? max_lat : lat;
 
-      let pinColor = this.getPinColor(item);
+      const pinColor = this.getPinColor(item);
+      const markerKey = item.id != null ? String(item.id) : `geo-${idx}`;
 
-      let marker = {
-          position: {lat: lat, lng: lng},
-          info: this.assembleInfo(item, meta),
+      const marker = {
+        key: markerKey,
+        position: { lat, lng },
+        info: this.assembleInfo(item, meta),
+        showInfo: activeMarkerKey === markerKey,
       };
 
       if (item.extra && item.extra.group_size) {
@@ -151,35 +143,32 @@ export default class Map extends AbstractMap {
       markers.push(marker);
     }
 
-    let map_lng = min_lng + (max_lng - min_lng) / 2,
-        map_lat = min_lat + (max_lat - min_lat) / 2,
-        zoom = this.calculateZoom(min_lng, max_lng, min_lat, max_lat);
+    let map_lng = min_lng != null ? min_lng + (max_lng - min_lng) / 2 : 0,
+      map_lat = min_lat != null ? min_lat + (max_lat - min_lat) / 2 : 0,
+      zoomLevel = markers.length ? this.calculateZoom(min_lng, max_lng, min_lat, max_lat) : 0;
 
-    if ((!geo_items.length || !this.state.itemsChanged) && this._map) {
-      zoom = this._map.getZoom();
+    if ((!markers.length || !this.state.itemsChanged) && this._map) {
+      zoomLevel = this._map.getZoom();
       const center = this._map.getCenter();
       map_lat = center.lat();
       map_lng = center.lng();
     }
 
-    if (!zoom && !geo_items.length)
+    if (!zoomLevel && !markers.length)
       return null;
 
     return (
       <div className={entities_class} ref={this.setAreaRef}>
-        <ProblemMap markers={markers}
-                    lng={map_lng}
-                    lat={map_lat}
-                    zoom={zoom}
-                    containerElement={
-                      <div style={{ height: MAP_HEIGHT }} />
-                    }
-                    mapElement={
-                      <div style={{ height: MAP_HEIGHT }} />
-                    }
-                    onMarkerClick={this.handleMarkerClick}
-                    onMarkerClose={this.handleMarkerClose}
-                    onMapMounted={this.handleMapMounted}
+        <ProblemMap
+          markers={markers}
+          lng={map_lng}
+          lat={map_lat}
+          zoom={zoomLevel}
+          containerElement={<div style={{ height: MAP_HEIGHT }} />}
+          mapElement={<div style={{ height: MAP_HEIGHT }} />}
+          onMarkerClick={this.handleMarkerClick}
+          onMarkerClose={this.handleMarkerClose}
+          onMapMounted={this.handleMapMounted}
         />
       </div>
     );

@@ -1,74 +1,63 @@
-import React, {Component} from 'react';
-import cookie from 'react-cookies';
-import cookieKey from '../utils/hashUtils';
+import React, { useCallback } from 'react';
 import parseRequestParams from 'utils/parseRequestParams';
+import { fixPaginationOffset, savePreferenceCookie } from './Dropdown';
 
-export default class BtnGroup extends Component {
 
-  fixOffset(options = {}) {
-    const total = this.props.count,
-      offset = options.offset,
-      limit = options.limit;
-    if (total && offset && limit && total < offset + limit)
-      options.offset = total - limit - total % limit;
+const BtnGroup = React.memo(function BtnGroup({
+  actions,
+  entry_point_id,
+  entry_points,
+  subj_ids,
+  name,
+  request_var,
+  request_options,
+  count,
+  selected,
+  options = {},
+}) {
+  const handleOptionClick = useCallback((e, value) => {
+    e.preventDefault();
+    e.stopPropagation();
 
-    return options;
-  }
-
-  selectItem(value) {
-    const {actions, entry_point_id, entry_points, subj_ids, name, request_var, request_options} = this.props;
-    let option = {};
-    option[request_var] = value;
-    let options = Object.assign(request_options, option);
+    const mergedOptions = fixPaginationOffset(
+      { ...(request_options || {}), [request_var]: value },
+      count
+    );
     actions.selectDropdown(name, value);
     actions.notifyLoadingEntities();
+
     const params = {
       mart_id: entry_point_id,
-      options_obj: this.fixOffset(options),
+      options_obj: mergedOptions,
       subj_ids,
     };
-    if (entry_points) {
-      let request_params = entry_points[entry_point_id].request_params || [];
-      request_params = parseRequestParams(request_params);
-      const {options_arr} = request_params;
+    if (entry_points && entry_points[entry_point_id]) {
+      const { options_arr } = parseRequestParams(entry_points[entry_point_id].request_params || []);
       params.options_arr = options_arr;
     }
     actions.getEntities(params);
-  }
+    savePreferenceCookie(entry_point_id, request_var, value);
+  }, [actions, count, entry_point_id, entry_points, name, request_options, request_var, subj_ids]);
 
-  handleOptionClick(e, value) {
-    e.preventDefault();
-    e.stopPropagation();
-    const {entry_point_id, request_var} = this.props;
-    this.selectItem(value);
-    const cookie_key = cookieKey(entry_point_id, document.location.pathname, request_var);
-    let expires = new Date();
-    expires.setTime(expires.getTime() + 2592000000); // 2592000000 = 30 * 24 * 60 * 60 * 1000
-    cookie.save(cookie_key, encodeURI(value), {path: '/', expires: expires});
-  }
+  return (
+    <div className="ex-btn-group" role="group">
+      {Object.keys(options).map((k) => {
+        const is_selected = options[k] === selected;
+        return (
+          <a
+            key={k}
+            onClick={(e) => {
+              if (!is_selected)
+                handleOptionClick(e, k);
+            }}
+            className={'ex-btn ex-btn-default ' + k + (is_selected ? ' active' : '')}
+          >
+            <i className="ex-icon-slug"/><span>{options[k]}</span>
+          </a>
+        );
+      })}
+    </div>
+  );
+});
 
-  render() {
-    const {selected, options} = this.props;
-
-    let ret = (
-      <div className="ex-btn-group" role="group">
-        {Object.keys(options).map(
-          (k, i) => {
-            const is_selected = options[k] === selected;
-            return <a
-              key={i}
-              onClick={(e) => {
-                is_selected ? null : this.handleOptionClick(e, k);
-              }}
-              className={'ex-btn ex-btn-default ' + k + (is_selected ? ' active' : '')}
-            >
-              <i className="ex-icon-slug"/><span>{options[k]}</span>
-            </a>;
-          }
-        )}
-      </div>
-    );
-
-    return ret;
-  }
-}
+export default BtnGroup;

@@ -1,45 +1,38 @@
-import React, {Component} from 'react';
-import {connect} from 'react-redux';
-import {bindActionCreators} from 'redux';
-import ActionCreators from "../actions";
+import React, { useCallback } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { getEntities, notifyLoadingEntities } from '../actions/EntitiesActions';
 
 
-class GroupTitle extends Component {
-  handleMouseClick() {
-    const {meta} = this.props.entities.items,
-      mart_id = meta.data_mart.id,
-      {subj_ids} = meta;
-    let {request_options} = meta;
-    delete request_options.alike;
-    delete request_options.offset;
-    this.props.notifyLoadingEntities();
-    const params = {
-      options_obj: request_options,
+const GroupTitle = React.memo(function GroupTitle() {
+  const dispatch = useDispatch();
+  const alike = useSelector((state) => state.entities?.items?.meta?.alike);
+  const loading = useSelector((state) => Boolean(state.entities?.items?.loading));
+  const martId = useSelector((state) => state.entities?.items?.meta?.data_mart?.id);
+  const subjIds = useSelector((state) => state.entities?.items?.meta?.subj_ids);
+  const requestOptions = useSelector((state) => state.entities?.items?.meta?.request_options);
+
+  const handleResetClick = useCallback(() => {
+    const nextOptions = { ...(requestOptions || {}) };
+    delete nextOptions.alike;
+    delete nextOptions.offset;
+    dispatch(notifyLoadingEntities());
+    dispatch(getEntities({
+      options_obj: nextOptions,
       closeGroup: true,
-      mart_id,
-      subj_ids
-    };
-    this.props.getEntities(params);
-  }
+      mart_id: martId,
+      subj_ids: subjIds,
+    }));
+  }, [dispatch, martId, requestOptions, subjIds]);
 
-  render() {
-    const alike = this.props.entities.items.meta.alike,
-      loading = this.props.entities.items.loading,
-      className = (loading ? ' ex-state-loading' : '');
-      return alike ? (
-        <span className={className}>
-          {alike.group_name}
-          <i onClick={e => {this.handleMouseClick()}} className="ex-icon-reset"/>
-        </span>
-      ) : null
-  }
-}
+  if (!alike)
+    return null;
 
-
-const mapStateToProps = state => ({
-  entities: state.entities
+  return (
+    <span className={loading ? ' ex-state-loading' : ''}>
+      {alike.group_name}
+      <i onClick={handleResetClick} className="ex-icon-reset"/>
+    </span>
+  );
 });
 
-const mapDispatchToProps = dispatch => bindActionCreators(ActionCreators, dispatch);
-
-export default connect(mapStateToProps, mapDispatchToProps)(GroupTitle);
+export default GroupTitle;

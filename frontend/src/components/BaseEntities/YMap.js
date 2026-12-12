@@ -1,6 +1,5 @@
 /* global osmeRegions, ymaps */
 import React from 'react';
-import ReactDOMServer from 'react-dom/server';
 import { withYMaps, YMaps, Map, Placemark } from 'react-yandex-maps';
 import Color from 'color';
 
@@ -20,68 +19,70 @@ export const markerModules = [
 ];
 
 export function addRegions(map, osmArray, osmRegion) {
+  if (typeof osmeRegions === 'undefined' || !Array.isArray(osmArray))
+    return;
   for (const osm of osmArray) {
     osmeRegions.geoJSON(osm.osmId, {
       quality: 3,
-      postFilter: function(region) {
+      postFilter(region) {
         return region.osmId === osm.osmId;
       },
     }, (data) => {
-      let collection = osmeRegions.toYandex(data, ymaps);
+      const collection = osmeRegions.toYandex(data, ymaps);
       if (map != null)
         collection.add(map);
       osm._collection = collection;
-      collection.setStyles(() => {
-          return getRegionsStyle(osm, osmRegion);
-      });
+      collection.setStyles(() => getRegionsStyle(osm, osmRegion));
     });
   }
 }
 
 
-function getRegionsStyle(osm, osmRegion){
-  const nm = osm.colors.length;
+function getRegionsStyle(osm, osmRegion) {
+  const palette = Array.isArray(osm.colors) ? osm.colors : [osm.colors];
+  const nm = palette.length;
+  let fillColor;
+
   switch (osmRegion) {
     case 'avg':
       if (nm > 1) {
         let [r, g, b] = [0, 0, 0];
-        osm.colors.map((array, i) => {
-          const color = Color(array).rgb().array();
+        for (const entry of palette) {
+          const color = Color(entry).rgb().array();
           r += color[0];
           g += color[1];
           b += color[2];
-        });
-        osm.colors = `rgba(${Math.round(r / nm)}, ${Math.round(g / nm)}, ${Math.round(b / nm)}, 0.3)`;
+        }
+        fillColor = `rgba(${Math.round(r / nm)}, ${Math.round(g / nm)}, ${Math.round(b / nm)}, 0.3)`;
       } else {
-        osm.colors = osm.colors[0];
+        fillColor = palette[0];
       }
       break;
 
-    // Когда нужны только границы районов используется дефолтная заливка
     case 'default-fill':
-      osm.colors = 'rgba(0, 255, 252, 0.05)';
+      fillColor = 'rgba(0, 255, 252, 0.05)';
       break;
 
     default:
-      osm.colors = osm.colors[0];
+      fillColor = palette[0];
   }
-  return ({
+
+  return {
     strokeWidth: 1,
     strokeStyle: 'longdashdotdot',
     strokeColor: '#5CA5C1',
-    fillColor: osm.colors,
-  });
+    fillColor,
+  };
 }
 
 
 export class YMapInner extends AbstractMap {
-
   BALLOON_SELECTORS = [];
 
-  setMapRef = ref => {
+  setMapRef = (ref) => {
     this._map = ref;
     if (ref && !this.firstMapLoading && this.osmRegion) {
-      this.firstMapLoading = true; // Флаг загрузки региона при инициализации карты
+      this.firstMapLoading = true;
       addRegions(this._map, this.osmArray, this.osmRegion);
       this.osmArrayPrev = this.osmArray;
     }
@@ -107,49 +108,53 @@ export class YMapInner extends AbstractMap {
     };
   }
 
-  static defaultProps = {
-    getMapConfig: YMapInner.getMapConfig,
-  };
-
-  handleBalloonContentClick(event, selector, entity) {
-    // event - mouse event
-    // selector from BALLOON_SELECTORS
+  _resolveMapConfig() {
+    const fn = this.props.getMapConfig || this.constructor.getMapConfig || YMapInner.getMapConfig;
+    return fn();
   }
 
-  // Пока не нужен, см todo ниже
-  // onGeometryChange(e) {
-  //   e.get('target').balloon.close();
-  // }
+  handleBalloonContentClick(_event, _selector, _entity) {
+    // Subclass extension hook for custom balloon selectors
+  }
 
   handleBalloonOpen(e1, marker) {
     const { actions, meta, descriptions } = this.props,
-          data = marker.item,
-          id = data.id;
+      data = marker.item,
+      id = data.id,
+      isGroup = Boolean(data.extra && data.extra.group_size);
 
-    e1.get('target').balloon.events.add('click', e2 => {
+    e1.get('target').balloon.events.add('click', (e2) => {
       this.handleInfoMouseClick(e2, data);
     });
 
-    if (data.extra.group_size && !meta.alike && !descriptions.groups[id])
+    if (isGroup && !meta.alike && !descriptions.groups[id])
       actions.getEntityInfo(data, meta);
 
-    if (!data.extra.group_size && !descriptions[id])
+    if (!isGroup && !descriptions[id])
       actions.getEntityInfo(data);
 
     actions.showDescription(id);
   }
 
-  handleBalloonClose(e1, marker) {
+  handleBalloonClose(_e1, marker) {
     const { actions } = this.props;
     actions.hideDescription(marker.item.id);
   }
 
   componentDidMount() {
-    this.osmRegion = this.props.data_mart.osm_region || null;
-    this.notGroup = this.props.data_mart.not_group || null;
-    this.yandexMapPreset = this.props.data_mart.yandex_map_preset || null;
-    this.mapConfig = this.props.getMapConfig();
-    this.notGroup && this.notGroup === "true" && this.props.actions.setEntitiesNotGroup(true);
+    super.componentDidMount();
+    const dm = this.props.data_mart || {};
+    this.osmRegion = dm.osm_region || null;
+    this.notGroup = dm.not_group || null;
+    this.yandexMapPreset = dm.yandex_map_preset || null;
+    this.mapConfig = this._resolveMapConfig();
+
+    if (this.notGroup === 'true')
+      this.props.actions.setEntitiesNotGroup(true);
+
+    if (!this.props.ymaps || !this.props.ymaps.templateLayoutFactory)
+      return;
+
     const style = `width: {{ options.diameter }}px;
                    height: {{ options.diameter }}px;
                    line-height: {{ options.diameter }}px;
@@ -179,12 +184,13 @@ export class YMapInner extends AbstractMap {
     const self = this;
 
     const makeBalloonLayout = (content, entity) => {
-
       const handleClick = (e) => {
         const t = e.currentTarget;
         const selectors = [t.nodeName];
-        t.id && selectors.push('#' + t.id);
-        t.className && selectors.push('.' + t.className);
+        if (t.id)
+          selectors.push('#' + t.id);
+        if (t.className)
+          selectors.push('.' + t.className);
 
         let selector = null;
         for (const s of selectors) {
@@ -203,7 +209,7 @@ export class YMapInner extends AbstractMap {
       };
 
       const overrides = {
-        build: function() {
+        build() {
           this.constructor.superclass.build.call(this);
           for (const s of self.BALLOON_SELECTORS) {
             const elements = this.getParentElement().querySelectorAll(s);
@@ -211,8 +217,7 @@ export class YMapInner extends AbstractMap {
               el.addEventListener('click', handleClick);
           }
         },
-
-        clear: function() {
+        clear() {
           for (const s of self.BALLOON_SELECTORS) {
             const elements = this.getParentElement().querySelectorAll(s);
             for (const el of elements)
@@ -220,7 +225,6 @@ export class YMapInner extends AbstractMap {
           }
           this.constructor.superclass.clear.call(this);
         },
-
       };
       return self.props.ymaps.templateLayoutFactory.createClass(content, overrides);
     };
@@ -240,76 +244,76 @@ export class YMapInner extends AbstractMap {
   }
 
   render() {
-    const { items, meta, loading, descriptions } = this.props,
-          geoItems = items.filter(item => !!(item.extra && item.extra.geoposition));
+    const { items = [], meta, loading, descriptions } = this.props,
+      geoItems = items.filter((item) => Boolean(item.extra && item.extra.geoposition));
 
-    let entitiesClass = 'entities ex-ymap';
-    entitiesClass = loading ? entitiesClass + ' ex-state-loading' : entitiesClass;
+    const entitiesClass = loading ? 'entities ex-ymap ex-state-loading' : 'entities ex-ymap';
 
-    let lngMin = null, latMin = null, lngMax = null, latMax = null, markers = [];
+    let lngMin = null,
+      latMin = null,
+      lngMax = null,
+      latMax = null;
+    const markers = [];
     this.osmArray = [];
     const osmAddrPattern = 'osm-id-';
-    let osmId;
 
     for (const item of geoItems) {
       const coords = item.extra.geoposition.split(','),
-            lng = parseFloat(coords[1]),
-            lat = parseFloat(coords[0]);
+        lng = parseFloat(coords[1]),
+        lat = parseFloat(coords[0]);
+      if (Number.isNaN(lat) || Number.isNaN(lng))
+        continue;
 
-      ({ lngMin, lngMax, latMin, latMax} = this.adjustBounds(lng, lat, lngMin, lngMax, latMin, latMax));
-      const isGroup = item.extra && item.extra.group_size,
+      ({ lngMin, lngMax, latMin, latMax } = this.adjustBounds(lng, lat, lngMin, lngMax, latMin, latMax));
+
+      const isGroup = Boolean(item.extra && item.extra.group_size),
         colorItems = this.getGroupColor(item),
-        {regionColor} = colorItems,
+        { regionColor } = colorItems,
         pinColor = this.getPinColor(item),
         pinPreset = this.getPinPreset(item),
         descriptions_data = isGroup ? descriptions.groups : descriptions,
-        description = !descriptions_data[item.id] && isGroup && descriptions.groups ?
-          descriptions.groups[item.id] : descriptions_data[item.id],
-        info = this.assembleInfo(item, meta, description),
-        balloonContent = ReactDOMServer.renderToString(info);
+        description = descriptions_data ? descriptions_data[item.id] : undefined,
+        balloonContent = this.assembleInfoHtml(item, meta, description);
 
-      const osmObj = {
-        osmId : '',
-        colors : [],
-      };
-
-      //todo: add short_marks
-      for (const sm of item.short_characteristics) {
-        for (const cl of sm.view_class) {
+      let osmId = null;
+      for (const sm of item.short_characteristics || []) {
+        for (const cl of sm.view_class || []) {
           if (cl.startsWith(osmAddrPattern)) {
             osmId = parseInt(cl.replace(osmAddrPattern, ''), 10);
             break;
           }
         }
+        if (osmId)
+          break;
       }
 
-      if (osmId){
-        if (!this.osmArray.some(osm => osm.osmId === osmId)) {
-          osmObj.osmId = osmId;
-          osmObj.colors.push(regionColor);
-          this.osmArray.push(osmObj);
+      if (osmId) {
+        const existingOsm = this.osmArray.find((osm) => osm.osmId === osmId);
+        if (!existingOsm) {
+          this.osmArray.push({
+            osmId,
+            colors: [regionColor],
+          });
         } else {
-          this.osmArray[0].colors.push(regionColor);
+          existingOsm.colors.push(regionColor);
         }
       }
 
-      let marker = {
+      const marker = {
         center: [lat, lng],
         properties: {
-          balloonContent: balloonContent,
+          balloonContent,
         },
-        item: item,
+        item,
+        prefix: '',
       };
 
-      marker.prefix = '';
-
       if (isGroup) {
-        const {groupColor, groupBorderColor} = colorItems;
-
+        const { groupColor, groupBorderColor } = colorItems;
         marker.prefix = 'group-';
         const label = item.extra.group_size.toString(),
-              diameter = 17 + label.length * 12,
-              radius = diameter / 2;
+          diameter = 17 + label.length * 12,
+          radius = diameter / 2;
         marker.properties.iconContent = label;
         marker.options = {
           preset: { iconLayout: this.state.circleLayout },
@@ -320,7 +324,7 @@ export class YMapInner extends AbstractMap {
           iconShape: {
             type: 'Circle',
             coordinates: [radius / 2, radius / 2],
-            radius: radius,
+            radius,
           },
           hideIconOnBalloonOpen: false,
         };
@@ -344,12 +348,12 @@ export class YMapInner extends AbstractMap {
       markers.push(marker);
     }
 
-    let mapState = this.mapConfig ? this.mapConfig : YMapInner.getMapConfig();
+    const baseConfig = this.mapConfig || this._resolveMapConfig();
+    const mapState = { ...baseConfig };
 
-    if ((!geoItems.length || !this.state.itemsChanged) && this._map) {
+    if ((!markers.length || !this.state.itemsChanged) && this._map) {
       mapState.bounds = this._map.getBounds();
-    } else if (geoItems.length === 1) {
-      // expand collapsed bounds to a square
+    } else if (markers.length === 1) {
       const dl = 0.0005;
       mapState.bounds = [[latMin - dl, lngMin - dl], [latMax + dl, lngMax + dl]];
     } else if (lngMin != null && latMin != null && lngMax != null && latMax != null) {
@@ -359,32 +363,29 @@ export class YMapInner extends AbstractMap {
       mapState.bounds = YMapInner.getMapConfig().bounds;
     }
 
-    // explicitly update map
     if (this.state.itemsChanged && this._map)
-      this._map.setBounds(mapState.bounds, {checkZoomRange: true});
+      this._map.setBounds(mapState.bounds, { checkZoomRange: true });
 
     return (
       <div className={entitiesClass} ref={this.setAreaRef}>
-        <Map style={{ height: MAP_HEIGHT }}
-             state={mapState}
-             options={{suppressMapOpenBlock: true}}
-             modules={mapModules}
-             instanceRef={this.setMapRef}>
-          {markers.map(
-            (marker, i) =>
-            <Placemark key={marker.prefix + marker.item.id}
-                       modules={markerModules}
-                       defaultGeometry={marker.center}
-                       properties={marker.properties}
-                       options={marker.options}
-                       onBalloonopen={e => this.handleBalloonOpen(e, marker)}
-                       onBalloonclose={e => this.handleBalloonClose(e, marker)}
-                       // todo: Работает даже просто при перерендере карты при загрузке данных,
-                       //       надо придумать другой механизм закрытия всплывашек при изменении размеров окна.
-                       // onGeometrychange={this.onGeometryChange}
+        <Map
+          style={{ height: MAP_HEIGHT }}
+          state={mapState}
+          options={{ suppressMapOpenBlock: true }}
+          modules={mapModules}
+          instanceRef={this.setMapRef}
+        >
+          {markers.map((marker, idx) => (
+            <Placemark
+              key={`${marker.prefix}${marker.item.id != null ? marker.item.id : idx}`}
+              modules={markerModules}
+              defaultGeometry={marker.center}
+              properties={marker.properties}
+              options={marker.options}
+              onBalloonopen={(e) => this.handleBalloonOpen(e, marker)}
+              onBalloonclose={(e) => this.handleBalloonClose(e, marker)}
             />
-
-          )}
+          ))}
         </Map>
       </div>
     );
@@ -395,13 +396,10 @@ export class YMapInner extends AbstractMap {
 const YMapWrapped = withYMaps(YMapInner, true, ['templateLayoutFactory']);
 
 
-export default class YMap extends React.Component {
-  render() {
-    return (
-      <YMaps>
-        <YMapWrapped {...this.props} />
-      </YMaps>
-    );
-  }
+export default function YMap(props) {
+  return (
+    <YMaps>
+      <YMapWrapped {...props} />
+    </YMaps>
+  );
 }
-
