@@ -7,6 +7,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.db.models.signals import (
     m2m_changed,
     pre_delete,
+    post_delete,
     post_save
 )
 from django.dispatch import receiver
@@ -89,6 +90,13 @@ def invalidate_after_terms_set_changed(sender, instance, **kwargs):
         else:
             if pk_set:
                 external_remove_terms.send(sender=instance.__class__, instance=instance, pk_set=pk_set)
+    elif action in ("post_add", "post_remove", "post_clear"):
+        try:
+            from edw.rest.similarity import clear_term_ic_cache
+
+            clear_term_ic_cache()
+        except Exception:
+            pass
 
 
 # invalidate after entity changed
@@ -148,6 +156,34 @@ for clazz in subclasses:
                       dispatch_uid=make_dispatch_uid(post_save, invalidate_entity_after_file_save, clazz))
     pre_delete.connect(invalidate_entity_before_file_delete, clazz,
                        dispatch_uid=make_dispatch_uid(pre_delete, invalidate_entity_before_file_delete, clazz))
+
+
+def invalidate_ic_after_relation_change(sender, instance, **kwargs):
+    try:
+        from edw.rest.similarity import clear_term_ic_cache
+
+        clear_term_ic_cache()
+    except Exception:
+        pass
+
+
+try:
+    from edw.models.related import EntityRelationModel
+    _rel_materialized = EntityRelationModel.materialized
+except (ImproperlyConfigured, ImportError, RuntimeError, AttributeError):
+    _rel_materialized = None
+
+if _rel_materialized is not None:
+    post_save.connect(
+        invalidate_ic_after_relation_change,
+        _rel_materialized,
+        dispatch_uid=make_dispatch_uid(post_save, invalidate_ic_after_relation_change, _rel_materialized),
+    )
+    post_delete.connect(
+        invalidate_ic_after_relation_change,
+        _rel_materialized,
+        dispatch_uid=make_dispatch_uid(post_delete, invalidate_ic_after_relation_change, _rel_materialized),
+    )
 
 
 # ==============================================================================

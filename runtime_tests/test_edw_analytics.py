@@ -456,3 +456,391 @@ def test_fulltext_and_fuzzy_term_and_entity_search(api_client, entity_types):
     ).json()
     assert piv_resp['total_distinct_entities'] == 1
 
+
+def test_semantic_similarity_phenomizer_ic_tversky_and_dag_hooks(api_client, entity_types):
+    hpo = Term.objects.create(name='HPO', slug='sim-hpo', semantic_rule=Term.OR_RULE, active=True)
+    neuro = Term.objects.create(name='Neuro', slug='sim-neuro', parent=hpo, semantic_rule=Term.OR_RULE, active=True)
+    seiz = Term.objects.create(name='Seizures', slug='sim-seiz', parent=neuro, semantic_rule=Term.OR_RULE, active=True)
+    focal = Term.objects.create(name='Focal seizures', slug='sim-focal', parent=seiz, semantic_rule=Term.OR_RULE, active=True)
+    focal_motor = Term.objects.create(
+        name='Focal motor seizures', slug='sim-focal-motor', parent=focal, semantic_rule=Term.OR_RULE, active=True,
+    )
+    focal_sensory = Term.objects.create(
+        name='Focal sensory seizures', slug='sim-focal-sensory', parent=focal, semantic_rule=Term.OR_RULE, active=True,
+    )
+    rare_ataxia = Term.objects.create(
+        name='Rare episodic ataxia', slug='sim-rare-ataxia', parent=neuro, semantic_rule=Term.OR_RULE, active=True,
+    )
+    common_cough = Term.objects.create(
+        name='Common cough', slug='sim-common-cough', parent=hpo, semantic_rule=Term.OR_RULE, active=True,
+    )
+    cardio = Term.objects.create(name='Cardio', slug='sim-cardio', parent=hpo, semantic_rule=Term.OR_RULE, active=True)
+    arrhythmia = Term.objects.create(
+        name='Arrhythmia', slug='sim-arrhythmia', parent=cardio, semantic_rule=Term.OR_RULE, active=True,
+    )
+    # Multi-parent DAG node: channeled seizure is placed under cardio in MPTT, but also has focal as secondary DAG parent
+    channeled = Term.objects.create(
+        name='Cardio-neuro channelopathy seizure',
+        slug='sim-channeled',
+        parent=cardio,
+        semantic_rule=Term.OR_RULE,
+        active=True,
+    )
+
+    # Operational noise + technical added-year + excluded HPO polarity branch
+    years = Term.objects.create(name='Added year', slug='added-year', semantic_rule=Term.XOR_RULE, active=True)
+    y2025 = Term.objects.create(name='2025', slug='sim-y2025', parent=years, active=True)
+    y2026 = Term.objects.create(name='2026', slug='sim-y2026', parent=years, active=True)
+
+    op_status = Term.objects.create(name='Case status', slug='sim-op-status', semantic_rule=Term.XOR_RULE, active=True)
+    st_ready = Term.objects.create(name='Ready', slug='sim-st-ready', parent=op_status, active=True)
+    st_done = Term.objects.create(name='Done', slug='sim-st-done', parent=op_status, active=True)
+
+    excl_root = Term.objects.create(name='HPO Excluded', slug='sim-hpo-excl', semantic_rule=Term.OR_RULE, active=True)
+    excl_ataxia = Term.objects.create(
+        name='Ataxia excluded',
+        slug='sim-excl-ataxia',
+        parent=excl_root,
+        system_flags=Term.system_flags.exact_match,
+        active=True,
+    )
+
+    # Populate background entities so common_cough has high df (low IC) while rare_ataxia has low df (high IC)
+    for idx in range(6):
+        bg = ContractEntity.objects.create(name='BG {}'.format(idx), active=True)
+        bg.terms.add(common_cough, y2025)
+
+    # Query patient: focal_motor + rare_ataxia + common_cough (in 2025, status=ready)
+    q_pat = ContractEntity.objects.create(name='Query patient', active=True)
+    q_pat.terms.add(focal_motor, rare_ataxia, common_cough, y2025, st_ready)
+
+    # Exact clinical twin (even though imported in 2026 and status=done -> score MUST be 1.0!)
+    p_twin = ContractEntity.objects.create(name='Exact twin', active=True)
+    p_twin.terms.add(focal_motor, rare_ataxia, common_cough, y2026, st_done)
+
+    # Noisy superset (has all 3 + extra arrhythmia -> < 1.0 under Tversky theta=0.75)
+    p_noisy = ContractEntity.objects.create(name='Noisy twin', active=True)
+    p_noisy.terms.add(focal_motor, rare_ataxia, common_cough, arrhythmia, y2026, st_done)
+
+    # Sideways cousin + rare match (focal_sensory instead of focal_motor + rare_ataxia)
+    p_cousin = ContractEntity.objects.create(name='Sideways cousin', active=True)
+    p_cousin.terms.add(focal_sensory, rare_ataxia, y2026)
+
+    # Common-only match (only common_cough -> must score much lower than rare_ataxia-only match!)
+    p_rare_only = ContractEntity.objects.create(name='Rare only', active=True)
+    p_rare_only.terms.add(rare_ataxia)
+
+    p_common_only = ContractEntity.objects.create(name='Common only', active=True)
+    p_common_only.terms.add(common_cough)
+
+    # Polarity conflict patient: focal_motor + common_cough, but explicitly EXCLUDED rare_ataxia!
+    p_conflict = ContractEntity.objects.create(name='Polarity conflict', active=True)
+    p_conflict.terms.add(focal_motor, common_cough, excl_ataxia)
+
+    # Secondary DAG lineage match: only tagged with `channeled` (secondary parent = focal)
+    p_dag = ContractEntity.objects.create(name='DAG multi-parent', active=True)
+    p_dag.terms.add(channeled)
+
+    mart = DataMart.objects.create(name='Patients Sim Mart', slug='patients-sim-mart', active=True)
+    mart.terms.add(entity_types['root'], hpo, excl_root)
+
+    def profile_filter(qs, request=None, view=None):
+        return qs.exclude(path__startswith='sim-op-status').exclude(path__startswith='sim-hpo-excl')
+
+    def dag_closure(term_ids, db_alias='default'):
+        return {channeled.pk: {focal.pk, seiz.pk, neuro.pk, hpo.pk}}
+
+    def polarity_conflicts(raw_source_ids, slot_ids, request=None, view=None):
+        items = []
+        if rare_ataxia.pk in slot_ids:
+            items.append({
+                'group_key': 'polarity:ataxia',
+                'conflicting_term_ids': {excl_ataxia.pk},
+                'reference_term_id': rare_ataxia.pk,
+                'label': 'Polarity conflict: Rare episodic ataxia excluded',
+            })
+        return items
+
+    rest_cfg = {
+        'similarity_profile_term_filter': profile_filter,
+        'similarity_ancestor_closure': dag_closure,
+        'similarity_conflict_terms': polarity_conflicts,
+    }
+    with override_settings(EDW_REST=rest_cfg):
+        resp = api_client.get(
+            '/edw/api/data-marts/{}/entities/similar/'.format(mart.pk),
+            {'similar_to': str(q_pat.pk), 'limit': '15', 'min_score': '0.05'},
+        )
+        assert resp.status_code == 200, resp.content[:500]
+        body = resp.json()
+
+        assert body['mode'] == 'similarity'
+        assert body['asymmetry_theta'] == 0.75
+        assert body['source_entity']['id'] == q_pat.pk
+        assert body['source_entity']['entity_url'].endswith('/edw/api/entities/{}/'.format(q_pat.pk))
+        assert isinstance(body['source_entity']['short_characteristics'], list)
+        assert body['query_profile']['slots_count'] == 3
+
+        by_id = {row['entity']['id']: row['similarity'] for row in body['results']}
+        assert q_pat.pk not in by_id  # exclude_self=True by default
+
+        # 1) Twin has score 1.0 despite different added-year and operational status
+        assert by_id[p_twin.pk]['score'] == 1.0
+        assert by_id[p_twin.pk]['matched_slots'] == 3
+
+        # 2) Noisy superset scores strictly below clean twin, above partial matches
+        assert 0.75 < by_id[p_noisy.pk]['score'] < 1.0
+
+        # 3) Sideways cousin reports generalized_matches with direction='sideways' and MICA='Focal seizures'
+        cousin_sim = by_id[p_cousin.pk]
+        assert any(
+            gm['direction'] == 'sideways' and gm['mica_term'] == 'Focal seizures'
+            for gm in cousin_sim['generalized_matches']
+        )
+
+        # 4) Rare symptom outweighs common symptom at higher corpus frequency
+        assert by_id[p_rare_only.pk]['score'] > by_id[p_common_only.pk]['score'] * 2.0
+
+        # 5) Polarity conflict recorded and penalized; strict_xor=true excludes p_conflict completely
+        assert by_id[p_conflict.pk]['xor_conflicts'] == ['Polarity conflict: Rare episodic ataxia excluded']
+        resp_strict = api_client.get(
+            '/edw/api/data-marts/{}/entities/similar/'.format(mart.pk),
+            {'similar_to': str(q_pat.pk), 'strict_xor': 'true', 'limit': '15'},
+        ).json()
+        assert p_conflict.pk not in {r['entity']['id'] for r in resp_strict['results']}
+
+        # 6) Multi-parent DAG hook finds p_dag via secondary parent `Focal seizures`!
+        dag_resp = api_client.get(
+            '/edw/api/data-marts/{}/entities/similar/'.format(mart.pk),
+            {'like_terms': 'sim-focal-motor', 'min_score': '0.1'},
+        ).json()
+        dag_by_id = {r['entity']['id']: r['similarity'] for r in dag_resp['results']}
+        assert p_dag.pk in dag_by_id
+        assert dag_by_id[p_dag.pk]['generalized_matches'][0]['mica_term'] == 'Focal seizures'
+
+        # 7) Programmatic ORM semantic_similar + deprecated get_similar delegating to new engine
+        orm_hits = ContractEntity.objects.active().semantic_similar(
+            like_terms=[focal_motor.pk, rare_ataxia.pk],
+            mode='symmetric',
+            limit=5,
+        )
+        assert orm_hits[0]['entity'].pk in (q_pat.pk, p_twin.pk)
+        with pytest.warns(DeprecationWarning, match='semantic_similar'):
+            legacy_hit = ContractEntity.objects.active().get_similar([focal_motor.pk, rare_ataxia.pk])
+        assert legacy_hit is not None
+        assert legacy_hit.pk in (q_pat.pk, p_twin.pk)
+        with pytest.warns(DeprecationWarning, match='semantic_similar'):
+            legacy_many = ContractEntity.objects.active().get_similar([rare_ataxia.pk], many=True)
+        assert isinstance(legacy_many, list) and len(legacy_many) >= 2
+        assert legacy_many[0].pk in (q_pat.pk, p_twin.pk)
+        with pytest.warns(DeprecationWarning, match='semantic_similar'):
+            assert ContractEntity.objects.active().get_similar([]) is None
+        with pytest.warns(DeprecationWarning, match='semantic_similar'):
+            assert ContractEntity.objects.active().get_similar([99999999], many=True) == []
+
+
+def test_semantic_routing_jinn_multi_axis_xor_and_boolean_bounds(api_client, regular_user, entity_types):
+    facets = Term.objects.create(name='Dispatch Facets', slug='jinn-facets', semantic_rule=Term.AND_RULE, active=True)
+    territory = Term.objects.create(
+        name='Territory', slug='jinn-territory', parent=facets, semantic_rule=Term.XOR_RULE, active=True,
+    )
+    central = Term.objects.create(
+        name='Central District', slug='jinn-central', parent=territory, semantic_rule=Term.OR_RULE, active=True,
+    )
+    lenina = Term.objects.create(name='Lenina St', slug='jinn-lenina', parent=central, active=True)
+    north = Term.objects.create(
+        name='North District', slug='jinn-north', parent=territory, semantic_rule=Term.OR_RULE, active=True,
+    )
+
+    topic = Term.objects.create(
+        name='Topic', slug='jinn-topic', parent=facets, semantic_rule=Term.OR_RULE, active=True,
+    )
+    housing = Term.objects.create(
+        name='Housing', slug='jinn-housing', parent=topic, semantic_rule=Term.OR_RULE, active=True,
+    )
+    elevator = Term.objects.create(name='Elevators', slug='jinn-elevator', parent=housing, active=True)
+    roof = Term.objects.create(name='Roofs', slug='jinn-roof', parent=housing, active=True)
+    roads = Term.objects.create(name='Roads', slug='jinn-roads', parent=topic, active=True)
+
+    shift = Term.objects.create(name='Shift', slug='jinn-shift', semantic_rule=Term.XOR_RULE, active=True)
+    on_duty = Term.objects.create(name='On duty', slug='jinn-on-duty', parent=shift, active=True)
+    on_vacation = Term.objects.create(name='On vacation', slug='jinn-vacation', parent=shift, active=True)
+
+    # Complaint (in another mart / entity pool): Lenina St + Elevators + Roofs (2 independent AND axes!)
+    complaint = ContractEntity.objects.create(name='Complaint #101', active=True)
+    complaint.terms.add(lenina, elevator, roof)
+
+    # Executor A: Wrong district (North -> XOR conflict!) + exact Elevators & Roofs (covers only 1/2 axes)
+    exec_wrong_district = ContractEntity.objects.create(name='Exec North Narrow', active=True)
+    exec_wrong_district.terms.add(north, elevator, roof, on_duty)
+
+    # Executor B: Central District (broader territory fallback!) + broad Housing + extra Roads competence (no breadth penalty in routing!)
+    exec_central_generalist = ContractEntity.objects.create(name='Exec Central Housing+Roads', active=True)
+    exec_central_generalist.terms.add(central, housing, roads, on_duty)
+
+    # Executor C: Exact Lenina St + Elevators & Roofs, BUT on vacation (excluded via boolean NOT!)
+    exec_vacation = ContractEntity.objects.create(name='Exec Exact Vacation', active=True)
+    exec_vacation.terms.add(lenina, elevator, roof, on_vacation)
+
+    exec_mart = DataMart.objects.create(name='Executors Mart', slug='executors-mart', active=True)
+    exec_mart.terms.add(entity_types['root'], facets, shift)
+
+    # Route complaint -> best active on-duty executor (exclude_terms=jinn-vacation)
+    resp = api_client.get(
+        '/edw/api/data-marts/{}/entities/similar/'.format(exec_mart.pk),
+        {
+            'similar_to': str(complaint.pk),
+            'mode': 'routing',
+            'exclude_terms': 'jinn-vacation',
+        },
+    )
+    assert resp.status_code == 200, resp.content[:500]
+    body = resp.json()
+
+    assert body['mode'] == 'routing'
+    assert body['asymmetry_theta'] == 1.0
+    assert body['query_profile']['axes_count'] == 2
+
+    ranked_ids = [r['entity']['id'] for r in body['results']]
+    assert exec_vacation.pk not in ranked_ids
+    # Central District generalist covers 2/2 axes with 0 XOR conflicts and beats wrong-district specialist!
+    assert ranked_ids[0] == exec_central_generalist.pk
+    top_sim = body['results'][0]['similarity']
+    assert top_sim['covered_axes'] == 2
+    assert top_sim['total_axes'] == 2
+    assert top_sim['xor_conflicts'] == []
+    assert all(gm['direction'] == 'broader' for gm in top_sim['generalized_matches'])
+
+    wrong_sim = next(r['similarity'] for r in body['results'] if r['entity']['id'] == exec_wrong_district.pk)
+    assert wrong_sim['covered_axes'] == 1
+    assert len(wrong_sim['xor_conflicts']) == 1
+
+    # Validation & fail-closed authorization checks
+    assert api_client.get('/edw/api/data-marts/{}/entities/similar/'.format(exec_mart.pk)).status_code == 400
+    assert api_client.get(
+        '/edw/api/data-marts/{}/entities/similar/'.format(exec_mart.pk),
+        {'similar_to': '99999999'},
+    ).status_code == 404
+
+    def hide_complaint(qs, request=None, view=None):
+        return qs.exclude(pk=complaint.pk)
+
+    with override_settings(EDW_REST={'similarity_source_queryset_filter': hide_complaint}):
+        denied_src = api_client.get(
+            '/edw/api/data-marts/{}/entities/similar/'.format(exec_mart.pk),
+            {'similar_to': str(complaint.pk), 'mode': 'routing'},
+        )
+        assert denied_src.status_code == 404
+
+
+def test_semantic_similarity_entity_relations_and_axis_scoped_excess(api_client, entity_types):
+    from edw.models.related import EntityRelationModel
+
+    RelModel = EntityRelationModel.materialized
+    orphan_root = Term.objects.create(
+        name='Orphan diseases', slug='rel-orphan-root', semantic_rule=Term.OR_RULE, active=True,
+    )
+    grp_epi = Term.objects.create(
+        name='Epilepsy group', slug='rel-grp-epi', parent=orphan_root, semantic_rule=Term.OR_RULE, active=True,
+    )
+    grp_movement = Term.objects.create(
+        name='Neurodegenerative movement disorders',
+        slug='rel-grp-move',
+        parent=orphan_root,
+        semantic_rule=Term.OR_RULE,
+        active=True,
+    )
+    rel_dx = Term.objects.create(
+        name='Established diagnosis',
+        slug='rel-diagnosed-disease',
+        attributes=Term.attributes.is_relation,
+        active=True,
+    )
+    hpo_axis = Term.objects.create(
+        name='HPO phenotypes', slug='rel-hpo-axis', semantic_rule=Term.OR_RULE, active=True,
+    )
+    hp_dystonia = Term.objects.create(name='Dystonia (HP:0001332)', slug='rel-hp-dystonia', parent=hpo_axis, active=True)
+    hp_seizure = Term.objects.create(name='Focal seizure (HP:0007359)', slug='rel-hp-seiz', parent=hpo_axis, active=True)
+    hp_eeg = Term.objects.create(name='EEG spike-wave (HP:0011195)', slug='rel-hp-eeg', parent=hpo_axis, active=True)
+
+    # Specific Disease entities belonging to the coarse DiseaseGroup terms
+    d_epi = ContractEntity.objects.create(name='BIO-EPI-ENC', active=True)
+    d_epi.terms.add(grp_epi)
+    d_dystonia = ContractEntity.objects.create(name='BIO-DYSTONIA', active=True)
+    d_dystonia.terms.add(grp_movement)
+    d_ataxia = ContractEntity.objects.create(name='BIO-ATAXIA', active=True)
+    d_ataxia.terms.add(grp_movement)
+
+    # Background patients so group terms have non-trivial corpus frequencies
+    for idx in range(5):
+        bg = ContractEntity.objects.create(name='Rel BG {}'.format(idx), active=True)
+        bg.terms.add(grp_epi, hp_seizure)
+
+    # 1) Unreviewed query patient: BIO-EPI-ENC + BIO-DYSTONIA, 0 HPO terms yet
+    q_unreviewed = ContractEntity.objects.create(name='Patient C00548603', active=True)
+    q_unreviewed.terms.add(grp_epi, grp_movement)
+    RelModel.objects.create(term=rel_dx, from_entity=q_unreviewed, to_entity=d_epi)
+    RelModel.objects.create(term=rel_dx, from_entity=q_unreviewed, to_entity=d_dystonia)
+
+    # 2) Unreviewed patient with DIFFERENT second diagnosis (BIO-ATAXIA in the same grp_movement!)
+    p_ataxia = ContractEntity.objects.create(name='Patient C00534235', active=True)
+    p_ataxia.terms.add(grp_epi, grp_movement)
+    RelModel.objects.create(term=rel_dx, from_entity=p_ataxia, to_entity=d_epi)
+    RelModel.objects.create(term=rel_dx, from_entity=p_ataxia, to_entity=d_ataxia)
+
+    # 3) Doctor-verified patient with EXACT SAME 2 diagnoses (BIO-EPI-ENC + BIO-DYSTONIA) + 3 HPO terms
+    p_verified_twin = ContractEntity.objects.create(name='Patient C00526834', active=True)
+    p_verified_twin.terms.add(grp_epi, grp_movement, hp_dystonia, hp_seizure, hp_eeg)
+    RelModel.objects.create(term=rel_dx, from_entity=p_verified_twin, to_entity=d_epi)
+    RelModel.objects.create(term=rel_dx, from_entity=p_verified_twin, to_entity=d_dystonia)
+
+    mart = DataMart.objects.create(name='Rel Sim Mart', slug='rel-sim-mart', active=True)
+    mart.terms.add(entity_types['root'], orphan_root, hpo_axis)
+
+    def dx_labels(target_ids, db_alias='default'):
+        return {
+            d_epi.pk: 'Диагноз: BIO-EPI-ENC',
+            d_dystonia.pk: 'Диагноз: BIO-DYSTONIA',
+            d_ataxia.pk: 'Диагноз: BIO-ATAXIA',
+        }
+
+    rest_cfg = {
+        'similarity_relation_terms': ('rel-diagnosed-disease',),
+        'similarity_relation_target_labels': dx_labels,
+    }
+    with override_settings(EDW_REST=rest_cfg):
+        resp = api_client.get(
+            '/edw/api/data-marts/{}/entities/similar/'.format(mart.pk),
+            {'similar_to': str(q_unreviewed.pk), 'mode': 'similarity', 'limit': '10'},
+        )
+        assert resp.status_code == 200, resp.content[:500]
+        body = resp.json()
+
+        # Specific Disease relations replaced redundant coarse DiseaseGroup parents in query_profile
+        slot_names = {s['name'] for s in body['query_profile']['slots']}
+        assert 'Диагноз: BIO-EPI-ENC' in slot_names
+        assert 'Диагноз: BIO-DYSTONIA' in slot_names
+        assert 'Neurodegenerative movement disorders' not in slot_names
+
+        by_id = {r['entity']['id']: r['similarity'] for r in body['results']}
+        assert body['results'][0]['entity']['id'] == p_verified_twin.pk
+        assert by_id[p_verified_twin.pk]['score'] == 1.0
+        assert by_id[p_ataxia.pk]['score'] < 0.95
+        assert any(
+            gm['direction'] == 'sideways'
+            and gm['matched_term'] == 'Диагноз: BIO-ATAXIA'
+            and gm['mica_term'] == 'Neurodegenerative movement disorders'
+            for gm in by_id[p_ataxia.pk]['generalized_matches']
+        )
+
+        # In strict symmetric mode (theta=0.5), unshared HPO axis reduces score < 1.0
+        sym_resp = api_client.get(
+            '/edw/api/data-marts/{}/entities/similar/'.format(mart.pk),
+            {'similar_to': str(q_unreviewed.pk), 'mode': 'symmetric', 'limit': '10'},
+        )
+        assert sym_resp.status_code == 200
+        sym_by_id = {r['entity']['id']: r['similarity'] for r in sym_resp.json()['results']}
+        assert sym_by_id[p_verified_twin.pk]['score'] < 1.0
+
+
+

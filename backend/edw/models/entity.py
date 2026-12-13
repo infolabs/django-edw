@@ -3,6 +3,7 @@ from __future__ import unicode_literals, division
 
 import re
 import hashlib
+import warnings
 
 from functools import reduce
 from operator import __or__ as OR, __and__ as AND
@@ -552,45 +553,116 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
 
     def get_similar(self, value, use_cached_decompress=False, fix_it=False, many=False):
         """
-        Находит объекты, семантически похожие на заданные параметры.
-        
-        Ищет объекты в QuerySet, которые максимально похожи по сходству терминов,
-        без учета семантических правил.
-        
-        Args:
-            value: Список ID терминов для поиска похожих объектов.
-            use_cached_decompress: Использовать ли кэшированную декомпрессию.
-            fix_it: Исправлять ли дерево терминов при декомпрессии.
-            many: Возвращать ли список похожих объектов (True) или только первый (False).
-            
-        Returns:
-            Entity/list/None: Похожий объект, список похожих объектов или None, если ничего не найдено.
+        ENG: Deprecated compatibility wrapper delegating to ``semantic_similar(mode='routing')``.
+        RUS: Устаревшая обёртка обратной совместимости; делегирует расчёт новому движку
+        ``semantic_similar(..., mode='routing')`` и генерирует ``DeprecationWarning``.
         """
-        ids = TermModel.get_all_active_root_ids(use_cache=use_cached_decompress)
-        ids.extend(value)
-        decompress = TermModel.cached_decompress if use_cached_decompress else TermModel.decompress
-        terms_tree = decompress(ids, fix_it=fix_it)
-        lvl_expr = 'terms__{}'.format(TermModel._mptt_meta.level_attr)
-        similar_entities_ids = self.values_list('id', flat=True)
-        similar_entities = EntityModel.objects.filter(
-            models.Q(id__in=similar_entities_ids) & models.Q(terms__id__in=list(terms_tree.keys()))
-        ).annotate(
-            num=models.Count('terms__id'),
-            avg_lvl=models.Avg(lvl_expr),
-            max_lvl=models.Max(lvl_expr)
-        ).order_by('-num', '-avg_lvl', '-max_lvl', 'created_at')
-        try:
-            result = similar_entities[0]
-        except IndexError:
-            result = [] if many else None
-        else:
-            if many:
-                result = [result] + list(similar_entities.filter(
-                    num=result.num,
-                    avg_lvl=result.avg_lvl,
-                    max_lvl=result.max_lvl
-                ).order_by('created_at')[1:])
-        return result
+        warnings.warn(
+            "BaseEntityQuerySet.get_similar() is deprecated; use semantic_similar() instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        if not value:
+            return [] if many else None
+
+        raw_items = list(value) if isinstance(value, (list, tuple, set)) else [value]
+        int_candidates = []
+        other_tokens = []
+        for item in raw_items:
+            if isinstance(item, TermModel):
+                if item.pk and item.active:
+                    int_candidates.append(int(item.pk))
+            elif isinstance(item, int):
+                int_candidates.append(int(item))
+            else:
+                s_item = str(item or '').strip()
+                if not s_item:
+                    continue
+                if s_item.isdigit():
+                    int_candidates.append(int(s_item))
+                else:
+                    other_tokens.append(s_item)
+
+        valid_terms = []
+        if int_candidates:
+            active_id_set = set(
+                TermModel.objects.using(self.db)
+                .filter(pk__in=int_candidates, active=True)
+                .values_list('pk', flat=True)
+            )
+            seen_ids = set()
+            for tid in int_candidates:
+                if tid in active_id_set and tid not in seen_ids:
+                    seen_ids.add(tid)
+                    valid_terms.append(tid)
+
+        if other_tokens:
+            active_by_path = dict(
+                TermModel.objects.using(self.db)
+                .filter(Q(path__in=other_tokens) | Q(slug__in=other_tokens), active=True)
+                .order_by('level', 'lft')
+                .values_list('slug', 'pk')
+            )
+            active_exact_path = dict(
+                TermModel.objects.using(self.db)
+                .filter(path__in=other_tokens, active=True)
+                .values_list('path', 'pk')
+            )
+            for tok in other_tokens:
+                resolved_id = active_exact_path.get(tok) or active_by_path.get(tok)
+                if resolved_id is not None and resolved_id not in valid_terms:
+                    valid_terms.append(int(resolved_id))
+
+        if not valid_terms:
+            return [] if many else None
+
+        max_lim = int(edw_settings.get_semantic_similarity_setting('max_limit', 50)) if many else 1
+        hits = self.semantic_similar(
+            like_terms=valid_terms,
+            mode='routing',
+            min_score=0.0,
+            limit=max_lim,
+            exclude_self=False,
+            include_scores=False,
+        )
+        if many:
+            return list(hits)
+        return hits[0] if hits else None
+
+    def semantic_similar(
+        self,
+        similar_to=None,
+        like_terms=None,
+        mode='similarity',
+        strict_xor=False,
+        min_score=None,
+        limit=None,
+        exclude_self=True,
+        include_scores=True,
+    ):
+        """
+        ENG: Rank candidate entities in this QuerySet by hybrid Information-Content
+        (IC) weighted MPTT/DAG similarity (``mode='similarity'``, ``'routing'``, or
+        ``'symmetric'``) over a two-phase ``(term_id, entity_id)`` index scan.
+        RUS: Ранжирует объекты текущего QuerySet по гибридному семантическому сходству
+        (Tversky-IC + Lin MICA + покрытие AND-осей + штраф XOR/конфликтов).
+        """
+        from edw.rest.similarity import _execute_similarity_pipeline
+
+        outcome = _execute_similarity_pipeline(
+            self,
+            similar_to=similar_to,
+            like_terms=like_terms,
+            mode=mode,
+            strict_xor=strict_xor,
+            min_score=min_score,
+            limit=limit,
+            exclude_self=exclude_self,
+        )
+        ranked = outcome['ranked']
+        if include_scores:
+            return ranked
+        return [row['entity'] for row in ranked]
 
     def _get_subj_cache_key(self, subj_ids):
         """
@@ -1710,7 +1782,7 @@ class BaseEntity(PolymorphicModel, metaclass=PolymorphicEntityMetaclass):
             dict: Словарь {slug: term} с типами сущностей.
         """
         entities_types = getattr(EntityModel, "_entities_types_cache", None)
-        if entities_types is None or not from_cache:
+        if not entities_types or not from_cache:
             entities_types = {}
             clazz = EntityModel.materialized
             try:
@@ -2156,6 +2228,12 @@ class BaseEntity(PolymorphicModel, metaclass=PolymorphicEntityMetaclass):
         keys = buf.get_all()
         buf.clear()
         cache.delete_many(keys)
+        try:
+            from edw.rest.similarity import clear_term_ic_cache
+
+            clear_term_ic_cache()
+        except Exception:
+            pass
 
     @classmethod
     def get_related_data_marts_ids_from_attributes(cls, *attrs):

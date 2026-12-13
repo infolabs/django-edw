@@ -19,7 +19,8 @@ import AbstractMap from 'components/BaseEntities/AbstractMap';
 import compareArrays from 'utils/compareArrays';
 import parseRequestParams from 'utils/parseRequestParams';
 import { addTargetBlankForHtml } from 'utils/htmlChanger';
-import { setDatamartHash, getDatamartsData } from 'utils/locationHash';
+import GroupTitle from 'components/GroupTitle';
+import { setDatamartHash, setSimilar, getDatamartsData } from 'utils/locationHash';
 import { optArrToObj, opts2gets } from 'actions/EntitiesActions';
 import {
   NOTIFY_LOADING_TERMS,
@@ -137,6 +138,11 @@ export default function regressionsTest() {
     assert.strictEqual(capturedUrl, '#~dm1o=0');
     setDatamartHash(1, [77], 0);
     assert.strictEqual(capturedUrl, '#~dm1t=77~dm1o=0');
+
+    setSimilar(1, 27241);
+    assert.strictEqual(getDatamartsData()['1']?.similar_to, 27241);
+    setSimilar(1, '');
+    assert.strictEqual(getDatamartsData()['1']?.similar_to, undefined);
   } finally {
     globalThis.window.location.hash = '';
     globalThis.window.history = prevHistory;
@@ -204,6 +210,26 @@ export default function regressionsTest() {
   );
   assert.match(balloonHtml, /class="ex-map-info"/);
   assert.ok(balloonHtml.includes('7700000001'));
+
+  // 6. ListItem similarity badge and GroupTitle banner component.
+  const simListHtml = renderWithStore(
+    store,
+    React.createElement(List, {
+      items: [
+        {
+          ...state.entities.items.objects[0],
+          similarity: { score: 0.864, score_pct: 86.4 },
+        },
+      ],
+      actions: {},
+      loading: false,
+      descriptions: state.entities.descriptions,
+      meta: state.entities.items.meta,
+    })
+  );
+  assert.match(simListHtml, /class="ex-similarity-badge"/);
+  assert.ok(simListHtml.includes('86%'));
+  assert.equal(typeof GroupTitle, 'object');
 
   return 'regressions';
 }

@@ -181,6 +181,9 @@ const ListItemMixin = (Base) => class extends Base {
 
   getItemBlock(url, data, title, descriptionBaloon) {
     const isRedirect = this._isRedirectEntity(data);
+    const simPct = data && data.similarity && data.similarity.score_pct != null
+      ? Math.round(Number(data.similarity.score_pct))
+      : null;
     return (
       <div className="wrap-list-item__description">
         <a
@@ -188,7 +191,12 @@ const ListItemMixin = (Base) => class extends Base {
           target={isRedirect ? '_blank' : '_self'}
           rel={isRedirect ? 'noopener noreferrer' : undefined}
         >
-          <h4>{title}</h4>
+          <h4>
+            {title}
+            {simPct != null && (
+              <span className="ex-similarity-badge">{` ${simPct}%`}</span>
+            )}
+          </h4>
         </a>
         {descriptionBaloon}
       </div>

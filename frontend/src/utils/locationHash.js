@@ -2,11 +2,13 @@ const DM_PREFIX = '~dm';
 const TERMS_PREFIX = 't=';
 const OFFSET_PREFIX = 'o=';
 const ALIKE_PREFIX = 'a=';
+const SIMILAR_PREFIX = 's=';
 
 // Supports negative term IDs (boolean NOT operator, e.g. t=51,-221) without catastrophic backtracking.
 const TERMS_REGEX_POSTFIX = TERMS_PREFIX + '(-?[0-9]+(?:,-?[0-9]+)*)?';
 const OFFSET_REGEX_POSTFIX = OFFSET_PREFIX + '([0-9]+)';
 const ALIKE_REGEX_POSTFIX = ALIKE_PREFIX + '([0-9]+)';
+const SIMILAR_REGEX_POSTFIX = SIMILAR_PREFIX + '([0-9]+)';
 
 
 function replaceHash(newhash) {
@@ -64,6 +66,19 @@ export function setAlike(dataMartId, alikeId) {
 }
 
 
+export function setSimilar(dataMartId, similarId) {
+  let hash = (typeof window !== 'undefined' && window.location && window.location.hash) || '';
+  const hashHead = `${DM_PREFIX}${dataMartId}`;
+  hash = setHash(
+    hash,
+    hashHead,
+    SIMILAR_REGEX_POSTFIX,
+    similarId ? `${SIMILAR_PREFIX}${similarId}` : ''
+  );
+  replaceHash(hash);
+}
+
+
 function setData(dataMarts, postfix, key, func) {
   const rawHash = (typeof window !== 'undefined' && window.location && window.location.hash) || '';
   if (!rawHash)
@@ -84,6 +99,7 @@ function setData(dataMarts, postfix, key, func) {
 export function getDatamartsData() {
   const dataMarts = {};
   setData(dataMarts, ALIKE_REGEX_POSTFIX, 'alike', (m) => parseInt(m[2], 10));
+  setData(dataMarts, SIMILAR_REGEX_POSTFIX, 'similar_to', (m) => parseInt(m[2], 10));
   setData(dataMarts, OFFSET_REGEX_POSTFIX, 'offset', (m) => parseInt(m[2], 10));
   setData(dataMarts, TERMS_REGEX_POSTFIX, 'terms', (m) => {
     if (!m[2])

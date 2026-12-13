@@ -9,7 +9,7 @@
 1. **Полиморфные мастер-сущности (`Entity`)** — типизированные доменные модели (`django-polymorphic`) с жизненным циклом `django-fsm-2`, связями (`EntityRelation`), динамическими характеристиками/метками и пакетной предзагрузкой атрибутов в REST API без проблемы `N+1`.
 2. **Булево дерево классификации (`Term`)** — иерархия MPTT, в которой каждый узел одновременно выступает понятием контролируемого словаря, динамическим UI-фасетом, правилом композиции группы (`OR`, `XOR`, `AND`), аргументом булева отрицания первого класса (`NOT`) или узлом точного сопоставления онтологии (`system_flags.exact_match`).
 3. **Декларативные витрины данных (`DataMart`)** — собираемые без SQL проекции из положительных терминов `terms` и исключений `exclude_terms`, которые **одновременно** работают как фасетный веб-интерфейс пользователя, аналитический REST/pivot-эндпоинт и граница безопасности песочницы ИИ-агента (`data_mart_principal_scope`).
-4. **Штатный аналитический и управляемый CRUD MCP-контур (`mcp/edw_mcp/`)** — сервер Model Context Protocol без внешних Python-зависимостей со встроенным интерактивным виджетом **MCP App** (`ui://edw-mcp/analytics.html`) и **10 универсальными инструментами** (6 аналитических read-only + 4 управляемых write-инструмента), позволяющий LLM-агентам исследовать структуру витрин, строить булевы выборки, считать 2D-кросс-табуляции, сохранять производные витрины и размечать объекты прикладными тегами без сырого SQL и риска утечки ПДн (**экономия ~98.7% токенов контекста** на реальных клинико-генетических задачах).
+4. **Штатный аналитический и управляемый CRUD MCP-контур (`mcp/edw_mcp/`)** — сервер Model Context Protocol без внешних Python-зависимостей со встроенным интерактивным виджетом **MCP App** (`ui://edw-mcp/analytics.html`) и **11 универсальными инструментами** (7 аналитических read-only + 4 управляемых write-инструмента), позволяющий LLM-агентам исследовать структуру витрин, строить булевы выборки, выполнять нечёткий поиск похожих объектов и семантическую маршрутизацию (`edw_find_similar`), считать 2D-кросс-табуляции, сохранять производные витрины и размечать объекты прикладными тегами без сырого SQL и риска утечки ПДн (**экономия ~98.7% токенов контекста** на реальных клинико-генетических задачах).
 
 ---
 
@@ -27,13 +27,13 @@ flowchart LR
 
     subgraph API["Django 5.2 + DRF 3.18 (Политика EDW_REST)"]
         REST["Фасетные списки, управляемый CRUD и Bulk API\n/edw/api/data-marts/ · /terms/ · /entities/"]
-        PIVOT["Серверная аналитика\n/pivot/ и /facet-counts/"]
+        PIVOT["Серверная аналитика и близость\n/pivot/ · /facet-counts/ · /similar/"]
         SCOPE["Zero-Trust хуки и write_backend\n*_queryset_filter и data_mart_principal_scope"]
     end
 
     subgraph Consumers["Потребители (Люди и ИИ-агенты)"]
         UI["Веб-портал, DRF Browsable API и React 18 UI"]
-        MCP["edw-mcp («Graft для EDW»)\n10 базовых тулов (Read + CRUD) + MCP App UI"]
+        MCP["edw-mcp («Graft для EDW»)\n11 базовых тулов (Read + CRUD) + MCP App UI"]
         EXT["Доменные расширения Уровня 2\n(EDW_MCP_EXTENSIONS)"]
     end
 
@@ -53,9 +53,10 @@ flowchart LR
 | **Точное сопоставление для DAG-онтологий (`exact_match`)** | Системный флаг `BaseTerm.SYSTEM_FLAGS.exact_match` отключает авторасширение поддерева на специальных ветках — это позволяет сочетать восходящее замыкание положительных признаков с нисходящим замыканием подтверждённых отрицаний в глубоких DAG-графах (например, HPO). |
 | **Серверная аналитика без SQL** | Эндпоинты `GET /edw/api/entities/pivot/` и `/edw/api/data-marts/<pk>/entities/pivot/` строят 1D- и 2D-кросс-табуляции (`rows × cols`) с автоматической разметкой семантики осей (`mutually_exclusive` для `XOR` vs `overlapping` для `OR`), подсчётом `unassigned`, краевых уникальных итогов и `total_distinct_entities`. `GET .../entities/facet-counts/` возвращает иерархическую карту фасетов со счётчиками. Оба маршрута прозрачно поддерживают группировку `?group_by=<mode>&alike=<id>`. |
 | **Декларативная группировка сущностей и drill-down (`group_by` / `alike`)** | Реализованные на чистом Django 5.2 ORM методы `EntityQuerySet.group_by(*fields)` и `alike(pk, *fields)` с защитой пустых ключей от склейки (`__singleton__:<pk>`), детерминированным выбором представителя по приоритету (`_group_rep_priority`), декларативным словарём `RESTMeta.group_by_modes` (`?group_by=<mode>&alike=<id>&ordering=-group_size`), хуком `prepare_group_by_queryset` и полями `group_size` / `alike` / `get_group_extra()` в сериализаторе. |
-| **Оптимизация под PostgreSQL 16** | Проверено бенчмарком на **1 000 000 сущностей и 7,7 млн связей**: расчёт активных фасетов за один `SELECT DISTINCT` (`2.7 с → ~0.15–0.20 с`), сложный профиль `OR поверх AND` (`4.8 с → ~0.43 с`), миграционная операция `entity_terms_term_index` под Index-Only Scan, SQL-фингерпринтинг ключей фасетного кэша (`_get_query_fingerprint`) и пакетная загрузка атрибутов страницы. |
-| **Zero-Trust политика `EDW_REST`, управляемый CRUD и безопасность Bulk API** | Централизованная настройка `EDW_REST` (`read_only`, `resource_read_only`, `resource_permission_classes`, `write_backend`, `enable_auth_urls`, `enable_rebuild_urls`, `allowed_entity_models`, `entity_queryset_filter`, `term_queryset_filter`, `data_mart_queryset_filter`, `data_mart_principal_scope`), `EdwBulkSafeMetadata` для HTML-форм записи DRF Browsable API, запись `exclude_terms` / `relations_spec` в витринах, поддержка `UNAUTHENTICATED_USER = None`, работа под least-privilege ролями БД и защита массовых операций `R1–R5` (**193** обязательных runtime-теста безопасности). |
-| **ИИ-контур «Graft для EDW» (`edw_mcp`)** | Пакет `mcp/edw_mcp/` предоставляет 6 аналитических read-инструментов (`edw_list_datamarts`, `edw_datamart_map`, `edw_search_terms`, `edw_query_entities`, `edw_pivot`, `edw_analytics_workspace`) + 4 управляемых CRUD-инструмента (`edw_save_datamart`, `edw_delete_datamart`, `edw_manage_term`, `edw_tag_entities`, переключатель `EDW_MCP_ALLOW_WRITES`), интерактивный UI-ресурс `ui://edw-mcp/analytics.html`, headless-режим (`EDW_HEADLESS=1`), телеметрию экономии токенов и доменные плагины Уровня 2 (`EDW_MCP_EXTENSIONS`). |
+| **Гибридное семантическое сходство и маршрутизация (`semantic_similar` / `/similar/`)** | Объединяет жёсткие булевы границы витрин (`AND`/`OR`/`XOR`/`NOT`) с нечёткой метрикой информационного веса терминов `IC(t)` по MPTT-дереву и DAG-онтологиям (асимметричный Tversky-IC + жадное 1-к-1 выравнивание по Лину через MICA + виртуальные таксономические слоты связей `EntityRelation` через `similarity_relation_terms` + поосевое ограничение избыточных признаков `axis_scoped_excess` + мультипликативное покрытие независимых `AND`-осей + штрафы за конфликты `XOR` / полярности). Поддерживает режимы `mode="similarity"` ($\theta=0.75$, Phenomizer / поиск похожих случаев), `mode="routing"` ($\theta=1.0$, сценарий Джинн — подбор наиболее подходящего исполнителя/эксперта без штрафа за широту портфеля компетенций; исторический `get_similar` делегирует сюда с `DeprecationWarning`) и `mode="symmetric"` ($\theta=0.50$) с развёрнутой карточкой эталона `source_entity` и полной расшифровкой совпадений (`exact_matches`, `generalized_matches`, `missing_terms`, `xor_conflicts`). |
+| **Оптимизация под PostgreSQL 16** | Проверено бенчмарком на **1 000 000 сущностей и 7,64–7,7 млн связей** в PostgreSQL 16: расчёт активных фасетов за один `SELECT DISTINCT` (`2.7 с → ~0.15–0.20 с`), сложный профиль `OR поверх AND` (`4.8 с → ~0.43 с`), двухфазный поиск похожих через `Index Only Scan` + WAND-бюджет + `CROSS JOIN LATERAL` (`p50 = 24,4 мс`, `p95 = 27,0 мс` на профиле из 8 терминов — **в 3,0–3,5 раза быстрее** legacy `get_similar`; **`p50 = 3,2 мс`** при маршрутизации по пулу из 25 экспертов в БД на 1 млн записей), SQL-фингерпринтинг ключей кэша и пакетная загрузка атрибутов. |
+| **Zero-Trust политика `EDW_REST`, управляемый CRUD и безопасность Bulk API** | Централизованная настройка `EDW_REST` (`read_only`, `resource_read_only`, `resource_permission_classes`, `write_backend`, `enable_auth_urls`, `enable_rebuild_urls`, `allowed_entity_models`, `entity_queryset_filter`, `term_queryset_filter`, `data_mart_queryset_filter`, `data_mart_principal_scope`, хуки `similarity_*`), `EdwBulkSafeMetadata` для HTML-форм записи DRF Browsable API, запись `exclude_terms` / `relations_spec` в витринах, поддержка `UNAUTHENTICATED_USER = None`, работа под least-privilege ролями БД и защита массовых операций `R1–R5` (**196** обязательных runtime-тестов безопасности). |
+| **ИИ-контур «Graft для EDW» (`edw_mcp`)** | Пакет `mcp/edw_mcp/` предоставляет 7 аналитических read-инструментов (`edw_list_datamarts`, `edw_datamart_map`, `edw_search_terms`, `edw_query_entities`, `edw_find_similar`, `edw_pivot`, `edw_analytics_workspace`) + 4 управляемых CRUD-инструмента (`edw_save_datamart`, `edw_delete_datamart`, `edw_manage_term`, `edw_tag_entities`, переключатель `EDW_MCP_ALLOW_WRITES`), интерактивный UI-ресурс `ui://edw-mcp/analytics.html`, headless-режим (`EDW_HEADLESS=1`), телеметрию экономии токенов и доменные плагины Уровня 2 (`EDW_MCP_EXTENSIONS`). |
 
 ---
 
@@ -105,6 +106,17 @@ GET /edw/api/data-marts/cohort-registry/entities/pivot/?rows=clinical-sections&c
 
 Возвращает матрицу уникальных пересечений, `row_totals`, `col_totals`, `unassigned`, `total_distinct_entities` и явную метку `bucket_semantics` по каждой оси (`"overlapping"` для `OR`-групп, защищающую клиента и LLM от ошибочного суммирования пересекающихся долей до 100%, против `"mutually_exclusive"` для `XOR`-групп).
 
+### 2б. Гибридный поиск похожих объектов и маршрутизация к эксперту (`similar`)
+
+```http
+# Топ-10 фенотипически / семантически похожих объектов к записи 142 (Tversky-IC θ=0.75 + Lin MICA)
+# с жёстким отсечением противоречий по XOR-осям и исключённым признакам:
+GET /edw/api/data-marts/cohort-registry/entities/similar/?similar_to=142&mode=similarity&strict_xor=true&limit=10
+
+# Маршрутизация сложного случая (или явного набора признаков) к наиболее подходящему исполнителю/специалисту (θ=1.0):
+GET /edw/api/data-marts/expert-profiles/entities/similar/?similar_to=142&mode=routing&limit=5
+```
+
 ### 3. Zero-Trust настройка `EDW_REST` и песочница ИИ-агента
 
 ```python
@@ -123,6 +135,9 @@ EDW_REST = {
     # Ограничивает сервисного ИИ-принципала явным allow-списком витрин,
     # не скрывая эти витрины от обычных пользователей:
     "data_mart_principal_scope": "myapp.edw_policy.scope_agent_datamarts",
+    # Необязательно: включить семантические связи EntityRelation (например, диагнозы)
+    # в расчёт IC как виртуальные таксономические слоты в /entities/similar/:
+    "similarity_relation_terms": ("diagnosed-disease",),
 }
 ```
 
@@ -155,7 +170,7 @@ python -m edw_mcp.server --extensions mydomain_mcp
 ## Проверенная матрица окружения, изолированная установка и provenance
 
 - **Зафиксированная матрица runtime-проверки**: **CPython 3.12.3 · Django 5.2.18 · Django REST Framework 3.18.3**, пакет массовых операций [InfLabs `djangorestframework-bulk` `0.3.0a1`](https://github.com/infolabs/django-rest-framework-bulk/tree/e39983cb549ddc5245e726ab26261e318964258a) (точный коммит `e39983cb549ddc5245e726ab26261e318964258a`, не публичный PyPI `0.2.1`).
-- **Канонический путь воспроизводимой сборки и изолированной проверки**: **[INSTALL.md](INSTALL.md)** (`scripts/check_safety.sh` + `scripts/check_clean_source.py`). Сборка выполняется офлайн из проверенного wheelhouse и закреплённого React 18 frontend-бандла (`scripts/safety-inputs.json`), дважды пересобирает wheel для сверки SHA-256 и `RECORD`, проверяет отсутствие миграционного дрейфа и прогоняет **193 обязательных runtime-теста безопасности** (`runtime_tests/` + `runtime_tests_safety_alias/`).
+- **Канонический путь воспроизводимой сборки и изолированной проверки**: **[INSTALL.md](INSTALL.md)** (`scripts/check_safety.sh` + `scripts/check_clean_source.py`). Сборка выполняется офлайн из проверенного wheelhouse и закреплённого React 18 frontend-бандла (`scripts/safety-inputs.json`), дважды пересобирает wheel для сверки SHA-256 и `RECORD`, проверяет отсутствие миграционного дрейфа и прогоняет **196 обязательных runtime-тестов безопасности** (`runtime_tests/` + `runtime_tests_safety_alias/`).
 - **Границы библиотечного контура**:
   - `django-edw` является встраиваемым библиотечным ядром, а не готовым коробочным приложением Service Desk.
   - Опциональные extras в `pyproject.toml` (`auth`, `admin`, `search`, `task`, `geo`) и сопутствующие пакеты (`email_auth`, `social_extra`) не входят в обязательный runtime-gate и требуют отдельной приёмки при подключении в конечном проекте.

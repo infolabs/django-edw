@@ -587,6 +587,254 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
         )
     )
 
+    # 6. edw_find_similar (Hybrid Semantic Similarity & Routing Engine)
+    def handle_find_similar(args: dict[str, Any]) -> ToolResult:
+        dm_ref = str(args.get("data_mart") or "").strip()
+        if not dm_ref:
+            raise ValueError("Параметр 'data_mart' (slug или id целевой витрины) обязателен.")
+        sim_to = int(args["similar_to_entity"]) if args.get("similar_to_entity") not in (None, "") else None
+        raw_like = args.get("like_terms")
+        like_list = [str(x).strip() for x in (raw_like or []) if str(x).strip()] if isinstance(raw_like, list) else (
+            [str(raw_like).strip()] if raw_like not in (None, "") else []
+        )
+        if sim_to is None and not like_list:
+            raise ValueError("Укажите 'similar_to_entity' (ID объекта-эталона) и/или массив 'like_terms'.")
+
+        mode = str(args.get("mode") or "similarity").strip().lower()
+        if mode not in ("similarity", "routing", "symmetric"):
+            raise ValueError("Параметр 'mode' должен быть 'similarity', 'routing' или 'symmetric'.")
+
+        terms_csv, resolved_terms = client.resolve_term_ids_csv(
+            args.get("terms"),
+            args.get("exclude_terms"),
+        )
+        limit = min(30, max(1, int(args.get("limit") or 10)))
+        min_score = max(0.0, min(1.0, float(args.get("min_score") if args.get("min_score") is not None else 0.05)))
+        strict_xor = bool(args.get("strict_xor", False))
+        req_group_by = str(args.get("group_by") or "").strip() or None
+        search_txt = str(args.get("search") or "").strip() or None
+
+        payload, raw_bytes = client.find_similar(
+            data_mart=dm_ref,
+            similar_to_entity=sim_to,
+            like_terms=like_list or None,
+            mode=mode,
+            terms_csv=terms_csv,
+            search=search_txt,
+            group_by=req_group_by,
+            strict_xor=strict_xor,
+            min_score=min_score,
+            limit=limit,
+        )
+
+        dm_info = payload.get("data_mart") or {"slug": dm_ref, "name": dm_ref}
+        src_ent = payload.get("source_entity")
+        q_prof = payload.get("query_profile") or {}
+        slots = q_prof.get("slots") or []
+        results = payload.get("results") or []
+        total_scoped = int(payload.get("total_distinct_entities") or 0)
+        theta = payload.get("asymmetry_theta")
+
+        mode_labels = {
+            "similarity": "Нечёткое сходство профилей (Phenomizer / Case-Based)",
+            "routing": "Семантическая маршрутизация (подбор профильного исполнителя / врача)",
+            "symmetric": "Симметричная близость (1-в-1 дедупликация)",
+        }
+        default_title = (
+            args.get("title")
+            or (
+                f"Подбор профильного специалиста / исполнителя: {dm_info.get('name') or dm_ref}"
+                if mode == "routing"
+                else f"Семантически похожие объекты: {dm_info.get('name') or dm_ref}"
+            )
+        )
+        src_label = (
+            f"Эталон: **{src_ent.get('entity_name') or ('#' + str(src_ent.get('id')))}** (`id={src_ent.get('id')}`)"
+            if isinstance(src_ent, dict) and src_ent.get("id") is not None
+            else "Целевой профиль терминов (`like_terms`)"
+        )
+
+        lines = [
+            f"### {default_title}",
+            f"- Витрина кандидатов: `{dm_info.get('slug') or dm_ref}` (**{dm_info.get('name') or dm_ref}**, пул допуска: **{total_scoped}** объектов)",
+            f"- Режим: `{mode}` ({mode_labels.get(mode, mode)}, θ={theta})" + (" · `strict_xor=true`" if strict_xor else ""),
+            f"- {src_label} · значимых слотов: **{q_prof.get('slots_count', len(slots))}** (независимых осей: **{q_prof.get('axes_count', 1)}**)",
+        ]
+        if slots:
+            slot_preview = ", ".join(
+                f"{s.get('name')} (`{s.get('slug') or s.get('path')}`, IC={s.get('ic')})"
+                for s in slots[:10]
+            )
+            if len(slots) > 10:
+                slot_preview += f" … (+{len(slots) - 10})"
+            lines.append(f"- Веса слотов запроса: {slot_preview}")
+        if resolved_terms:
+            applied = ", ".join(
+                f"{'− ' if t.get('_negated') else ''}`{t.get('path')}` ({t.get('name')})"
+                for t in resolved_terms
+            )
+            lines.append(f"- Жёсткие булевы границы: {applied}")
+        if search_txt:
+            lines.append(f"- Полнотекстовый фильтр: «{search_txt}»")
+
+        if not results:
+            lines.append("\nКандидатов с ненулевым семантическим сходством (`score >= min_score`) в выбранной витрине не найдено.")
+        else:
+            lines.append(f"\nНайдено Топ-**{len(results)}** кандидатов:")
+            dir_icons = {"broader": "↑ обобщ.", "narrower": "↓ подтип", "sideways": "↔ MICA"}
+            for idx, item in enumerate(results, 1):
+                ent = item.get("entity") or {}
+                sim = item.get("similarity") or {}
+                pct = sim.get("score_pct", round(float(sim.get("score") or 0) * 100.0, 1))
+                ename = ent.get("entity_name") or f"#{ent.get('id')}"
+                lines.append(
+                    f"{idx}. **{pct}%** (`score={sim.get('score')}`) — **{ename}** (`id={ent.get('id')}`, "
+                    f"слотов: {sim.get('matched_slots')}/{sim.get('total_slots')}, "
+                    f"осей: {sim.get('covered_axes')}/{sim.get('total_axes')})"
+                )
+                exact_m = sim.get("exact_matches") or []
+                if exact_m:
+                    ex_str = ", ".join(f"{m.get('name')} (IC={m.get('ic')})" for m in exact_m[:6])
+                    if len(exact_m) > 6:
+                        ex_str += f" (+{len(exact_m) - 6})"
+                    lines.append(f"   - Точно: {ex_str}")
+                gen_m = sim.get("generalized_matches") or []
+                if gen_m:
+                    gm_bits = []
+                    for gm in gen_m[:5]:
+                        d_lbl = dir_icons.get(str(gm.get("direction") or ""), "≈")
+                        mica_note = f", MICA: {gm.get('mica_term')}" if gm.get("mica_term") and gm.get("direction") == "sideways" else ""
+                        gm_bits.append(
+                            f"{gm.get('query_term')} → {gm.get('matched_term')} [{d_lbl}{mica_note}, {gm.get('similarity')}]"
+                        )
+                    if len(gen_m) > 5:
+                        gm_bits.append(f"(+{len(gen_m) - 5})")
+                    lines.append("   - Близко по дереву: " + "; ".join(gm_bits))
+                miss = sim.get("missing_terms") or []
+                if miss:
+                    miss_str = ", ".join(str(x) for x in miss[:5])
+                    if len(miss) > 5:
+                        miss_str += f" (+{len(miss) - 5})"
+                    lines.append(f"   - Не совпало: {miss_str}")
+                confs = sim.get("xor_conflicts") or []
+                if confs:
+                    lines.append("   - Конфликты XOR / полярности: " + "; ".join(str(x) for x in confs[:4]))
+                ent_summary = _summarize_entity_obj(ent)
+                if " — " in ent_summary:
+                    lines.append("   - Сводка: " + ent_summary.split(" — ", 1)[1])
+
+        body = "\n".join(lines)
+        srv_tel = payload.get("telemetry") or {}
+        structured = {
+            "view_kind": "similar",
+            "title": default_title,
+            "subtitle": f"{mode_labels.get(mode, mode)} · пул: {total_scoped}",
+            "data_mart": dm_info,
+            "mode": mode,
+            "asymmetry_theta": theta,
+            "source_entity": src_ent,
+            "query_profile": q_prof,
+            "total_distinct_entities": total_scoped,
+            "count": len(results),
+            "results": results,
+            "applied_terms": [
+                {"id": t["id"], "path": t.get("path"), "name": t.get("name"), "negated": bool(t.get("_negated"))}
+                for t in resolved_terms
+            ],
+            "execution_mode": payload.get("execution_mode", "server_similar"),
+        }
+        sc_bytes = len(json.dumps(structured, ensure_ascii=False).encode("utf-8"))
+        metrics = compute_graft_telemetry(
+            output_text=body,
+            structured_bytes=sc_bytes,
+            entities_aggregated=max(total_scoped, int(srv_tel.get("entities_aggregated") or 0)),
+            equivalent_rest_calls=max(int(srv_tel.get("equivalent_rest_calls") or 6), len(slots) * 3 + 2),
+            input_concepts_count=int(srv_tel.get("input_concepts_count") or len(slots)),
+            expanded_terms_count=int(srv_tel.get("expanded_terms_count") or len(slots)),
+            raw_records_exposed=0,
+            explicit_baseline_bytes=max(raw_bytes, max(total_scoped, 25) * 3200 + 45_000),
+        )
+        structured["telemetry"] = metrics
+        footer = format_telemetry_footer(metrics)
+        return ToolResult(
+            text=clamp_model_text(body, footer=footer),
+            structured_content=structured,
+            meta=INLINE_UI_META,
+        )
+
+    server.register_tool(
+        ToolSpec(
+            name="edw_find_similar",
+            title="Нечёткий семантический поиск и маршрутизация по дереву EDW",
+            description=(
+                "Находит Топ-K семантически близких объектов или наиболее подходящих ответственных исполнителей/специалистов "
+                "на основе взвешенного информационного содержания терминов IC(t), общего предка (Lin MICA / Tversky-IC), "
+                "покрытия независимых AND-осей и штрафов за XOR/полярные конфликты поверх жёстких булевых фильтров витрины и NOT. "
+                "Поддерживает кросс-витринный поиск: например `similar_to_entity` (ID пациента или обращения) против витрины врачей/исполнителей в режиме `mode='routing'`."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "data_mart": {
+                        "type": "string",
+                        "description": "Slug или id целевой витрины кандидатов (например `patients-phenotyped-biobank`, `cohort-patients-all` или `doctors-clinical-profiles`).",
+                    },
+                    "similar_to_entity": {
+                        "type": "integer",
+                        "description": "Необязательный ID объекта-эталона `Entity` (может относиться и к другой витрине/типу, например пациент или случай при поиске профильного врача).",
+                    },
+                    "like_terms": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Необязательный список целевых терминов/признаков (`path`, `slug` или `id`; в `gogen_mcp` также принимает коды `HP:XXXXXXX`). Можно комбинировать с `similar_to_entity`.",
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["similarity", "routing", "symmetric"],
+                        "description": "Режим скоринга: `similarity` (по умолчанию, θ=0.75 — поиск похожих объектов/пациентов), `routing` (θ=1.0 — подбор исполнителя/врача без штрафа за широту компетенций с акцентом на покрытие всех осей), `symmetric` (θ=0.50 — дедупликация 1-в-1).",
+                    },
+                    "terms": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Необязательные жёсткие булевы ограничения на выборку кандидатов (`path` или `slug`; поддерживается префикс `!`/`-` для NOT).",
+                    },
+                    "exclude_terms": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Необязательный список жёстко исключаемых веток терминов (оператор NOT).",
+                    },
+                    "search": {
+                        "type": "string",
+                        "description": "Необязательный полнотекстовый предфильтр кандидатов.",
+                    },
+                    "group_by": {
+                        "type": "string",
+                        "description": "Необязательный режим схлопывания групп кандидатов (например `patient` или `family`).",
+                    },
+                    "strict_xor": {
+                        "type": "boolean",
+                        "description": "Если `true`, полностью исключает кандидатов с конфликтами в `XOR`-группах или полярных отрицаниях вместо штрафа (по умолчанию `false`).",
+                    },
+                    "min_score": {
+                        "type": "number",
+                        "description": "Минимальный порог сходства 0..1 (по умолчанию 0.05).",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Число возвращаемых Топ-K кандидатов (1..30, по умолчанию 10).",
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Необязательный заголовок интерактивной диаграммы сходства.",
+                    },
+                },
+                "required": ["data_mart"],
+            },
+            handler=handle_find_similar,
+            meta=INLINE_UI_META,
+        )
+    )
+
     # 6. edw_analytics_workspace (Aux pane & Global entrypoint — safe on `{}`)
     def handle_workspace(args: dict[str, Any]) -> ToolResult:
         marts, raw_bytes = client.list_datamarts()

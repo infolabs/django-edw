@@ -22,7 +22,7 @@ import compareArrays from '../utils/compareArrays';
 import {NATIVE, PLATFORM} from '../constants/Common';
 import {getTermsTree} from './TermsTreeActions';
 import {LOAD_TERMS_TREE, RELOAD_TERMS_TREE} from '../constants/TermsTree';
-import {setAlike} from '../utils/locationHash';
+import {setAlike, setSimilar} from '../utils/locationHash';
 
 
 const globalStore = Singleton.getInstance();
@@ -149,9 +149,12 @@ export function getEntities(params) {
       options_obj.terms = tagged.slice();
 
     let url = getUrl('edw:data-mart-entity-list', [mart_id, 'json']);
-    url = reCache(url);
     if (subj_ids.length)
-      url = reCache(getUrl('edw:data-mart-entity-by-subject-list', [mart_id, subj_ids, 'json']));
+      url = getUrl('edw:data-mart-entity-by-subject-list', [mart_id, subj_ids, 'json']);
+    const isSimilarRequest = Boolean(options_obj.similar_to || optionsFromArr.similar_to || options_obj.like_terms || optionsFromArr.like_terms);
+    if (isSimilarRequest)
+      url = url.replace(/\/entities(\.json|\/)?$/, '/entities/similar$1');
+    url = reCache(url);
 
     url += opts2gets(options_obj);
 
@@ -210,6 +213,36 @@ export function getEntities(params) {
           // Ignore stale responses superseded by a newer request on the same DataMart.
           if (!append && tracker.seq !== seq)
             return;
+        }
+
+        if (isSimilarRequest && json && Array.isArray(json.results)) {
+          const prevMeta = getState()?.entities?.items?.meta || {};
+          const rawTerms = Array.isArray(options_obj.terms)
+            ? options_obj.terms
+            : (typeof options_obj.terms === 'string' && options_obj.terms.length
+                ? options_obj.terms.split(',').map((t) => parseInt(t, 10)).filter((n) => !Number.isNaN(n))
+                : (prevMeta.terms_ids || []));
+          json = {
+            count: json.count || json.results.length,
+            limit: Number(options_obj.limit) || json.results.length || prevMeta.limit || 20,
+            offset: 0,
+            next: null,
+            previous: null,
+            results: {
+              meta: {
+                ...prevMeta,
+                data_mart: prevMeta.data_mart || json.data_mart,
+                terms_ids: rawTerms,
+                similar_to: json.source_entity || (options_obj.similar_to ? {id: Number(options_obj.similar_to)} : null),
+                similarity_mode: json.mode || 'similarity',
+                query_profile: json.query_profile || null,
+              },
+              objects: json.results.map((entry) => ({
+                ...(entry.entity || {}),
+                similarity: entry.similarity || null,
+              })),
+            },
+          };
         }
 
         const responseMeta = json?.results?.meta;
@@ -287,6 +320,23 @@ export function getEntities(params) {
           }
         } else if (!responseMetaGroupTermsIds.length) {
           setAlike(mart_id, '');
+          if (!isSimilarRequest)
+            setSimilar(mart_id, '');
+        }
+
+        if (!isSimilarRequest && json?.results?.meta && json.results.meta.similar_to) {
+          json = {
+            ...json,
+            results: {
+              ...json.results,
+              meta: {
+                ...json.results.meta,
+                similar_to: null,
+                similarity_mode: null,
+                query_profile: null,
+              },
+            },
+          };
         }
 
         dispatch({type: LOAD_ENTITIES, request_options: options_obj, json, append});
@@ -350,6 +400,25 @@ export function expandGroup(item_id, meta) {
       : request_options.terms,
   };
   return getEntities(params);
+}
+
+
+export function findSimilar(item_id, meta, mode = 'similarity') {
+  const mart_id = meta.data_mart.id,
+    subj_ids = meta.subj_ids;
+  const request_options = {
+    ...(meta.request_options || {}),
+    similar_to: item_id,
+    mode,
+  };
+  delete request_options.offset;
+  delete request_options.alike;
+  setSimilar(mart_id, item_id);
+  return getEntities({
+    options_obj: request_options,
+    mart_id,
+    subj_ids,
+  });
 }
 
 

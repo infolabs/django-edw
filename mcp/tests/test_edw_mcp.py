@@ -27,7 +27,73 @@ class FakeEdwClient(EdwClient):
             data = {
                 "results": [
                     {"id": 7, "slug": "cases-biobank-registry", "path": "cases-biobank-registry", "name": "Реестр клинических случаев"},
+                    {"id": 12, "slug": "doctors-clinical-profiles", "path": "doctors-clinical-profiles", "name": "Профили врачей-генетиков"},
                 ]
+            }
+            return data, len(json.dumps(data).encode())
+
+        if path.endswith("/entities/similar/"):
+            self.last_similar_params = dict(params)
+            if self.stage0_only:
+                raise EdwApiError(404, "Not found")
+            mode = params.get("mode") or "similarity"
+            is_routing = mode == "routing"
+            data = {
+                "data_mart": {
+                    "id": 12 if is_routing else 7,
+                    "slug": "doctors-clinical-profiles" if is_routing else "cases-biobank-registry",
+                    "name": "Профили врачей-генетиков" if is_routing else "Реестр клинических случаев",
+                    "entity_model": "doctor" if is_routing else "clinicalcase",
+                },
+                "mode": mode,
+                "asymmetry_theta": 1.0 if is_routing else 0.75,
+                "source_entity": {"id": 27241, "entity_name": "Карта BIO-27241", "entity_model": "patient"},
+                "query_profile": {
+                    "slots_count": 3,
+                    "axes_count": 2,
+                    "slots": [
+                        {"term_id": 101, "slug": "neuro", "path": "orphan-diseases/neuro", "name": "Нервно-мышечные", "ic": 3.42, "axis": "orphan-diseases"},
+                    ],
+                },
+                "total_distinct_entities": 14 if is_routing else 634,
+                "count": 2,
+                "results": [
+                    {
+                        "entity": {
+                            "id": 501 if is_routing else 27999,
+                            "entity_name": "Боровиков А.О." if is_routing else "Карта BIO-27999",
+                            "short_characteristics": [{"name": "Профиль", "values": ["Неврология / нейрогенетика"]}],
+                        },
+                        "similarity": {
+                            "score": 0.912,
+                            "score_pct": 91.2,
+                            "matched_slots": 3,
+                            "total_slots": 3,
+                            "covered_axes": 2,
+                            "total_axes": 2,
+                            "exact_matches": [{"term_id": 101, "path": "orphan-diseases/neuro", "name": "Нервно-мышечные", "ic": 3.42}],
+                            "generalized_matches": [
+                                {
+                                    "query_term": "Фокальные моторные приступы",
+                                    "matched_term": "Фокальные приступы",
+                                    "direction": "broader" if is_routing else "sideways",
+                                    "mica_term": "Фокальные приступы",
+                                    "similarity": 0.84,
+                                }
+                            ],
+                            "missing_terms": [],
+                            "xor_conflicts": [],
+                        },
+                    }
+                ],
+                "telemetry": {
+                    "entities_aggregated": 14 if is_routing else 634,
+                    "candidate_pool_evaluated": 14 if is_routing else 120,
+                    "input_concepts_count": 3,
+                    "expanded_terms_count": 19,
+                    "equivalent_rest_calls": 11,
+                    "raw_records_exposed": 1,
+                },
             }
             return data, len(json.dumps(data).encode())
 
@@ -197,6 +263,7 @@ class EdwMcpTests(unittest.TestCase):
                 "edw_search_terms",
                 "edw_query_entities",
                 "edw_pivot",
+                "edw_find_similar",
                 "edw_analytics_workspace",
                 "edw_save_datamart",
                 "edw_delete_datamart",
@@ -485,6 +552,71 @@ class EdwMcpTests(unittest.TestCase):
         patched_paths = [p for m, p, _ in fake.write_calls if m == "PATCH"]
         self.assertEqual(patched_paths, ["/edw/api/data-marts/7/entities/1/", "/edw/api/data-marts/7/entities/2/"])
         self.assertEqual(tag_res["structuredContent"]["updated_ids"], [1, 2])
+
+    def test_find_similar_routing_stage0_and_single_type_json_schemas(self):
+        fake = FakeEdwClient()
+        srv = create_server(client=fake)
+
+        # 1. Verify every tool property & array items uses a single JSON Schema type string (DSH invariant)
+        tools = srv.handle_message({"jsonrpc": "2.0", "id": 400, "method": "tools/list"})["result"]["tools"]
+        for tool in tools:
+            schema = tool["inputSchema"]
+            self.assertEqual(schema.get("type"), "object", tool["name"])
+            for prop_name, prop in (schema.get("properties") or {}).items():
+                self.assertIsInstance(prop.get("type"), str, f"{tool['name']}.{prop_name} type must be str")
+                if prop.get("type") == "array":
+                    self.assertIsInstance(
+                        (prop.get("items") or {}).get("type"),
+                        str,
+                        f"{tool['name']}.{prop_name}.items.type must be str",
+                    )
+
+        # 2. Cross-mart routing mode (Patient #27241 -> doctors-clinical-profiles) + NOT exclude_terms
+        route_res = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 401,
+            "method": "tools/call",
+            "params": {
+                "name": "edw_find_similar",
+                "arguments": {
+                    "data_mart": "doctors-clinical-profiles",
+                    "similar_to_entity": 27241,
+                    "mode": "routing",
+                    "exclude_terms": ["added-year/2025"],
+                    "limit": 5,
+                },
+            },
+        })["result"]
+        self.assertFalse(route_res["isError"])
+        self.assertEqual(fake.last_similar_params["similar_to"], 27241)
+        self.assertEqual(fake.last_similar_params["mode"], "routing")
+        self.assertEqual(fake.last_similar_params["terms"], "-201")
+        r_txt = route_res["content"][0]["text"]
+        self.assertIn("91.2%", r_txt)
+        self.assertIn("Боровиков А.О.", r_txt)
+        self.assertIn("↑ обобщ.", r_txt)
+        r_sc = route_res["structuredContent"]
+        self.assertEqual(r_sc["view_kind"], "similar")
+        self.assertEqual(r_sc["mode"], "routing")
+        self.assertEqual(r_sc["execution_mode"], "server_similar")
+
+        # 3. Stage-0 fallback when server lacks /entities/similar/
+        s0_srv = create_server(client=FakeEdwClient(stage0_only=True))
+        s0_res = s0_srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 402,
+            "method": "tools/call",
+            "params": {
+                "name": "edw_find_similar",
+                "arguments": {
+                    "data_mart": "cases-biobank-registry",
+                    "like_terms": ["orphan-diseases/neuro"],
+                },
+            },
+        })["result"]
+        self.assertFalse(s0_res["isError"])
+        self.assertEqual(s0_res["structuredContent"]["execution_mode"], "client_fallback_stage0")
+        self.assertEqual(s0_res["structuredContent"]["count"], 1)
 
 
 if __name__ == "__main__":

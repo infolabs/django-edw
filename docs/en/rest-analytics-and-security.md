@@ -89,6 +89,33 @@ class Patient(Entity):
   - `?group_by=<mode>` collapses matching entities into representative rows, enables `?ordering=-group_size` (or `group_size`), and emits `results.meta.group_by_mode`, `results.meta.group_by`, `results.meta.group_by_options`, and `results.meta.total_entities_count` alongside each item's `group_size`, `alike` token, and optional `get_group_extra(context)` fields.
   - `?group_by=<mode>&alike=<id>` drills down into all members sharing the same non-empty group key as entity `<id>`.
 
+### 1.4. Hybrid Semantic Similarity & Routing (`similar` & `semantic_similar`)
+
+Pure boolean filtering (`AND`/`OR`/`XOR`/`NOT`) returns binary membership (`0` or `1`). Real-world MDM, dispatch/Service Desk routing (originally explored in *Jinn*), and rare-disease clinical phenotyping (*Phenomizer* / *GoGen-2*) frequently require **ranked fuzzy matching over the term graph** while still enforcing hard boolean eligibility constraints.
+
+- **ORM & REST Entrypoints**:
+  - `queryset.semantic_similar(similar_to=None, like_terms=None, mode="similarity", strict_xor=False, min_score=None, limit=10, exclude_self=True)` (legacy `queryset.get_similar(value, ..., many=False)` now delegates internally to `semantic_similar(..., mode="routing")` while emitting `DeprecationWarning`);
+  - `GET /edw/api/entities/similar/`
+  - `GET /edw/api/data-marts/<pk_or_slug>/entities/similar/`
+- **Mathematical Model**:
+  1. **Corpus + Structural Information Content (`IC`) with Root-Zero Property (`simGIC`)**: Bottom-up ancestor frequency propagation (`df_prop`) ensures universal roots have `IC = 0` (`sim(a, b) = 0` when the only common ancestor is a root), while rare deep leaves carry higher weight:
+     $$\text{IC}(t) = (1 - \beta)\,\ln\!\left(\frac{N_{\text{corpus}} + 1}{\text{df}_{\text{prop}}(t) + 1}\right) + \beta\,\ln(1 + \text{depth}(t)), \quad \beta = 0.35$$
+  2. **1-to-1 Lin MICA Alignment, Multi-Parent DAGs & Virtual `EntityRelation` Slots**: Each reduced query slot aligns via Most Informative Common Ancestor (`MICA`) across MPTT trees, multi-parent DAG ontologies (`EDW_REST['similarity_ancestor_closure']`), and optional virtual leaf slots created from `EntityRelation` targets (`EDW_REST['similarity_relation_terms']`, attached under their target entities' `OR_RULE` taxonomic parent terms with `relation_sideways_decay = 0.55` between distinct sibling targets), distinguishing `same`, `broader`, `narrower`, and `sideways` matches (and assigning `0` across `XOR_RULE` sibling splits). When `?similar_to=<id>` is used, `source_entity` embeds the full `EntitySummarySerializer` card payload (`entity_url`, `short_characteristics`, `extra`) for reference-card inspection.
+  3. **Asymmetric Tversky-IC + Independent `AND`-Axis Coverage + `XOR` / Polarity Penalties**:
+     $$\text{Score}(Q, E) = \left(\frac{\text{covered\_axes}}{\text{total\_axes}}\right)^{\gamma} \cdot \frac{S_{\text{matched}}}{\theta\,S_{\text{query}} + (1 - \theta)\,\max(S_{\text{cand}}, S_{\text{matched}}) + \lambda_{\text{xor}}\,S_{\text{xor}}}$$
+     - `mode="similarity"` ($\theta = 0.75$): index-case retrieval (Phenomizer / similar cases; excess candidate weight $S_{\text{cand}}$ is axis-scoped to the query's populated axes via `EDW_SEMANTIC_SIMILARITY['axis_scoped_excess'] = True`, so unannotated axes on a partial query never penalize richer verified records);
+     - `mode="routing"` ($\theta = 1.0$): best-matching executor/expert dispatch (Jinn scenario — never penalizes a multidisciplinary specialist for holding extra competences outside the case);
+     - `mode="symmetric"` ($\theta = 0.50$): symmetric 1-to-1 record deduplication across all profile axes.
+- **PostgreSQL 16 Benchmark (`1,000,000` entities / `7,638,843` Zipfian `entity_terms` edges / `1,500` terms)**:
+
+| Query Profile | `semantic_similar` (`p50` / `p95`) | Legacy `get_similar` (`p50`) | Speedup & Execution Path |
+|---|---|---|---|
+| **3 terms** (1M corpus) | `20.8 ms` / `27.1 ms` | `39.3 ms` | **1.9×** (`Index Only Scan` + `HashAggregate`) |
+| **8 terms** (1M corpus) | **`24.4 ms` / `27.0 ms`** | `73.3 ms` | **3.0×** (4.8× fewer shared buffer hits; 1 core vs 3 workers) |
+| **15 terms** (1M corpus) | **`29.3 ms` / `31.1 ms`** | `103.0 ms` | **3.5×** (WAND posting budget `25,000` + lazy `CROSS JOIN LATERAL` top-N) |
+| **8 terms (`mode="routing"` + boolean `NOT`)** | **`24.4 ms` / `25.6 ms`** | — | Lazy top-N `NOT EXISTS` evaluation (~100 probes vs 43k) |
+| **8 terms (`25`-expert routing mart in 1M DB)** | **`3.2 ms` / `3.5 ms`** | — | Small-scope `UNIQUE(entity_id, term_id)` direct probe |
+
 ---
 
 ## 2. Zero-Trust Configuration (`EDW_REST`)
@@ -111,7 +138,13 @@ Host projects harden and scope the entire REST surface via `settings.EDW_REST` (
 | `data_mart_queryset_filter` | `None` | Callable `(queryset, request=None, view=None) -> queryset` scoping visible `DataMart` rows for human and API users. |
 | `data_mart_principal_scope` | `None` | Secondary callable `(queryset, request=None, view=None) -> queryset` chained after `data_mart_queryset_filter` to restrict AI/service principals to an explicit DataMart allow-list **without** altering `DataMartPermission` visibility for human users. |
 | `term_queryset_filter` | `None` | Callable scoping visible `Term` nodes (enforced across `/terms/`, `/terms/tree/`, `pivot`, `facet-counts`, positive `terms`, and negative `exclude_terms`). |
-| `entity_queryset_filter` | `None` | Callable enforcing row-level security (RLS) on `Entity` querysets across list, detail, `pivot`, and `facet-counts`. |
+| `entity_queryset_filter` | `None` | Callable enforcing row-level security (RLS) on `Entity` querysets across list, detail, `pivot`, `facet-counts`, and `similar`. |
+| `similarity_source_queryset_filter` | `None` | Callable `(queryset, request=None, view=None) -> queryset` scoping which source entities can be referenced via `?similar_to=<id>` (e.g., allowing cross-mart routing from a `Patient` into an expert `Doctor` DataMart while enforcing `AgentDataMartScope` boundaries). |
+| `similarity_profile_term_filter` | `None` | Callable `(terms_qs, request=None, view=None, mode='similarity') -> terms_qs` stripping operational/workflow status tags (or demographic sex/age axes in `mode="routing"`) from similarity profiles. |
+| `similarity_ancestor_closure` | `None` | Optional callable `(term_ids) -> dict[int, set[int]]` supplying secondary multi-parent DAG ancestors (e.g., 3,600+ multi-parent HPO nodes) beyond primary MPTT `lft`/`rght`. |
+| `similarity_conflict_terms` | `None` | Optional callable `(raw_source_term_ids, slot_term_ids, request=None, view=None) -> list[dict]` injecting domain-specific bidirectional polarity conflicts (e.g., confirmed `present` vs `absent` findings) into `xor_conflicts` and `strict_xor=true`. |
+| `similarity_relation_terms` | `None` | Optional sequence of relation `Term` slugs/PKs (or callable `(db_alias='default') -> sequence`) promoting semantic `EntityRelation` links (e.g., `diagnosed-disease -> Disease`) into IC-weighted virtual leaf slots under their target entities' `OR_RULE` taxonomic parent terms. |
+| `similarity_relation_target_labels` | `None` | Optional callable `(target_entity_ids, db_alias='default') -> dict[int, str]` providing localized labels for `EntityRelation` targets in `query_profile`, `exact_matches`, and `generalized_matches`. |
 | `term_facets` | `True` | Controls whether list endpoints compute `potential_terms_ids` / `real_terms_ids` (`?facets=false` skips computation per request). |
 
 ### 2.1. Managed REST CRUD, DRF Browsable API & Writable `DataMart` Specs
@@ -127,7 +160,7 @@ Host projects harden and scope the entire REST surface via `settings.EDW_REST` (
 
 ## 3. Bulk Mutation Safety Guarantees (`R1–R5`)
 
-When `read_only=False` and bulk operations ([InfLabs `djangorestframework-bulk` `0.3.0a1`](https://github.com/infolabs/django-rest-framework-bulk/tree/e39983cb549ddc5245e726ab26261e318964258a)) are enabled, `django-edw` enforces strict fail-closed safety invariants verified by **193 mandatory runtime safety tests**:
+When `read_only=False` and bulk operations ([InfLabs `djangorestframework-bulk` `0.3.0a1`](https://github.com/infolabs/django-rest-framework-bulk/tree/e39983cb549ddc5245e726ab26261e318964258a)) are enabled, `django-edw` enforces strict fail-closed safety invariants verified by **196 mandatory runtime safety tests**:
 
 1. **`R1` — Default-Deny Collection `DELETE`**: Unfiltered or undeclared-scope bulk `DELETE` requests on collections are denied by default; bulk deletion requires an explicitly allowed scope and view/object permissions.
 2. **`R2` — Nested URL Scope Binding**: On nested routes (e.g., `/terms/<parent_pk>/children/` or `/data-marts/<mart_pk>/entities/`), payload `parent` / query parameters cannot escape or override the URL parent scope.

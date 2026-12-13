@@ -89,6 +89,33 @@ class Patient(Entity):
   - `?group_by=<mode>` схлопывает выборку до карточек-представителей, открывает сортировку `?ordering=-group_size` (`group_size`), добавляет в `results.meta` поля `group_by_mode`, `group_by`, `group_by_options`, `total_entities_count`, а в каждый объект — `group_size`, токен `alike` и дополнительные доменные поля из `get_group_extra(context)`.
   - `?group_by=<mode>&alike=<id>` раскрывает состав конкретной группы (все записи с тем же непустым ключом группировки, что и у представителя `<id>`).
 
+### 1.4. Гибридный поиск семантической близости и маршрутизация (`similar` и `semantic_similar`)
+
+Исключительно булева логика (`AND`/`OR`/`XOR`/`NOT`) даёт бинарный ответ («подходит / не подходит»). В задачах диспетчеризации обращений (исторически опробованных в проекте *Джинн*), MDM-дедупликации и клинического фенотипирования редких болезней (*Phenomizer* / *GoGen-2*) требуется **взвешенное нечёткое ранжирование по графу терминов** внутри жёстких булевых ограничений витрины.
+
+- **Точки входа в ORM и REST API**:
+  - `queryset.semantic_similar(similar_to=None, like_terms=None, mode="similarity", strict_xor=False, min_score=None, limit=10, exclude_self=True)` (устаревший метод `queryset.get_similar(value, ..., many=False)` переведён внутрь на `semantic_similar(..., mode="routing")` с сохранением сигнатуры возврата и генерацией `DeprecationWarning`);
+  - `GET /edw/api/entities/similar/`
+  - `GET /edw/api/data-marts/<pk_или_slug>/entities/similar/`
+- **Математическая модель**:
+  1. **Информационный вес терминов (`IC`) с нулевым весом корней (`simGIC`)**: восходящая пропагация корпусных частот (`df_prop`) гарантирует `IC = 0` на универсальных корнях (объекты, совпадающие только по корню дерева, получают `score = 0`), тогда как редкие глубокие термины получают высокий вес:
+     $$\text{IC}(t) = (1 - \beta)\,\ln\!\left(\frac{N_{\text{corpus}} + 1}{\text{df}_{\text{prop}}(t) + 1}\right) + \beta\,\ln(1 + \text{depth}(t)), \quad \beta = 0.35$$
+  2. **Жадное 1-к-1 выравнивание по Лину через MICA, мультиродительские DAG и виртуальные слоты `EntityRelation`**: каждый информативный слот запроса сопоставляется через наиболее информативного общего предка (`MICA`) с учётом MPTT-дерева, вторичных DAG-связей (`EDW_REST['similarity_ancestor_closure']`) и опциональных виртуальных листовых слотов семантических связей `EntityRelation` (`EDW_REST['similarity_relation_terms']`, наследующих таксономические `OR`-группы целевых объектов с затуханием бокового совпадения `relation_sideways_decay = 0.55` между разными целевыми сущностями одной группы), различая `same`, `broader`, `narrower` и `sideways` (с обнулением сходства через развилку `XOR_RULE`). При поиске по `?similar_to=<id>` поле `source_entity` возвращает полную сериализованную карточку эталона (`EntitySummarySerializer`: `entity_url`, `short_characteristics`, `extra`).
+  3. **Асимметричный индекс Tversky-IC + покрытие независимых `AND`-осей + штрафы за конфликты `XOR` / полярности**:
+     $$\text{Score}(Q, E) = \left(\frac{\text{covered\_axes}}{\text{total\_axes}}\right)^{\gamma} \cdot \frac{S_{\text{matched}}}{\theta\,S_{\text{query}} + (1 - \theta)\,\max(S_{\text{cand}}, S_{\text{matched}}) + \lambda_{\text{xor}}\,S_{\text{xor}}}$$
+     - `mode="similarity"` ($\theta = 0.75$) — поиск похожих случаев/объектов (сценарий Phenomizer; вес избыточных признаков кандидата $S_{\text{cand}}$ ограничивается осями, заполненными у эталона, через `EDW_SEMANTIC_SIMILARITY['axis_scoped_excess'] = True`, чтобы пустые/неразмеченные оси запроса не штрафовали полностью верифицированные карточки);
+     - `mode="routing"` ($\theta = 1.0$) — подбор наиболее подходящего ответственного исполнителя или врача-эксперта (сценарий Джинн: широкое портфолио компетенций специалиста не штрафуется за «лишние» навыки);
+     - `mode="symmetric"` ($\theta = 0.50$) — симметричная дедупликация карточек 1-к-1 по всем осям профиля.
+- **Бенчмарк на PostgreSQL 16 (`1 000 000` сущностей / `7 638 843` связей `entity_terms` / `1 500` терминов)**:
+
+| Профиль запроса | `semantic_similar` (`p50` / `p95`) | Старый `get_similar` (`p50`) | Ускорение и план выполнения |
+|---|---|---|---|
+| **3 термина** (корпус 1 млн) | `20,8 мс` / `27,1 мс` | `39,3 мс` | **1,9×** (`Index Only Scan` + `HashAggregate`) |
+| **8 терминов** (корпус 1 млн) | **`24,4 мс` / `27,0 мс`** | `73,3 мс` | **3,0×** (в 4,8× меньше обращений к буферам; 1 ядро против 3 воркеров) |
+| **15 терминов** (корпус 1 млн) | **`29,3 мс` / `31,1 мс`** | `103,0 мс` | **3,5×** (WAND-бюджет `25 000` + ленивый top-N `CROSS JOIN LATERAL`) |
+| **8 терминов (`mode="routing"` + булев `NOT`)** | **`24,4 мс` / `25,6 мс`** | — | Ленивая проверка `NOT EXISTS` только для топ-кандидатов (~100 вместо 43 тыс.) |
+| **8 терминов (маршрутизация по 25 экспертам в БД 1 млн)** | **`3,2 мс` / `3,5 мс`** | — | Прямой индексный проход `UNIQUE(entity_id, term_id)` по малой витрине |
+
 ---
 
 ## 2. Zero-Trust конфигурация (`EDW_REST`)
@@ -111,7 +138,13 @@ class Patient(Entity):
 | `data_mart_queryset_filter` | `None` | Функция `(queryset, request=None, view=None) -> queryset`, ограничивающая видимость витрин `DataMart`. |
 | `data_mart_principal_scope` | `None` | Дополнительный хук песочницы принципалов, вызываемый поверх `data_mart_queryset_filter`: позволяет ограничить сервисного ИИ-агента строгим allow-списком витрин, **не скрывая** эти витрины от людей через `DataMartPermission`. |
 | `term_queryset_filter` | `None` | Функция изоляции доступных узлов `Term` (применяется в `/terms/`, `/terms/tree/`, `pivot`, `facet-counts`, положительных `terms` и исключениях `exclude_terms`). |
-| `entity_queryset_filter` | `None` | Функция построчной изоляции объектов `Entity` (RLS) во всех списках, карточках и аналитических агрегатах. |
+| `entity_queryset_filter` | `None` | Функция построчной изоляции объектов `Entity` (RLS) во всех списках, карточках, аналитических агрегатах и `similar`. |
+| `similarity_source_queryset_filter` | `None` | Функция `(queryset, request=None, view=None) -> queryset`, определяющая видимость эталонного объекта `?similar_to=<id>` (позволяет кросс-витринную маршрутизацию «Пациент → Витрина врачей» при соблюдении границ `AgentDataMartScope`). |
+| `similarity_profile_term_filter` | `None` | Функция `(terms_qs, request=None, view=None, mode='similarity') -> terms_qs`, исключающая служебные workflow-статусы (а в режиме `mode="routing"` — демографические пол/возраст) из профиля сравнения. |
+| `similarity_ancestor_closure` | `None` | Необязательный хук `(term_ids) -> dict[int, set[int]]`, возвращающий дополнительных предков мультиродительского DAG (например, 3 600+ узлов HPO с несколькими родителями) поверх MPTT `lft`/`rght`. |
+| `similarity_conflict_terms` | `None` | Необязательный хук `(raw_source_term_ids, slot_term_ids, request=None, view=None) -> list[dict]` для двунаправленных доменных противоречий полярности (например, подтверждённое наличие против исключения признака) в `xor_conflicts` и `strict_xor=true`. |
+| `similarity_relation_terms` | `None` | Необязательный кортеж slug/ID терминов связей (или функция `(db_alias='default') -> sequence`), включающий семантические связи `EntityRelation` (например, `diagnosed-disease -> Disease`) в расчёт `IC` как виртуальные листовые слоты под таксономическими `OR`-группами целевых объектов. |
+| `similarity_relation_target_labels` | `None` | Необязательный хук `(target_entity_ids, db_alias='default') -> dict[int, str]` для человекочитаемых названий целевых сущностей `EntityRelation` в `query_profile`, `exact_matches` и `generalized_matches`. |
 | `term_facets` | `True` | Управляет расчётом `potential_terms_ids` / `real_terms_ids` в списках (`?facets=false` отключает расчёт для одиночного запроса). |
 
 ### 2.1. Управляемый REST CRUD, DRF Browsable API и запись спецификаций `DataMart`
@@ -127,7 +160,7 @@ class Patient(Entity):
 
 ## 3. Инварианты безопасности массовых операций (`R1–R5`)
 
-В проектах, где включены запись (`read_only=False`) и пакетные операции ([InfLabs `djangorestframework-bulk` `0.3.0a1`](https://github.com/infolabs/django-rest-framework-bulk/tree/e39983cb549ddc5245e726ab26261e318964258a)), ядро `django-edw` обеспечивает fail-closed барьеры, покрытые **193 обязательными runtime-тестами**:
+В проектах, где включены запись (`read_only=False`) и пакетные операции ([InfLabs `djangorestframework-bulk` `0.3.0a1`](https://github.com/infolabs/django-rest-framework-bulk/tree/e39983cb549ddc5245e726ab26261e318964258a)), ядро `django-edw` обеспечивает fail-closed барьеры, покрытые **196 обязательными runtime-тестами**:
 
 1. **`R1` — Запрет массового `DELETE` по умолчанию (Default-Deny)**: Пакетное удаление коллекции без явно разрешённого фильтра области видимости и прав на удаление блокируется.
 2. **`R2` — Привязка к родительскому scope вложенного URL**: Во вложенных маршрутах (`/terms/<parent_pk>/children/`, `/data-marts/<mart_pk>/entities/`) тело запроса и query-параметры не могут подменить родителя или витрину из URL.

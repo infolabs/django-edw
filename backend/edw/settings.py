@@ -44,6 +44,12 @@ REST_DEFAULTS = {
     'data_mart_principal_scope': None,
     'term_queryset_filter': None,
     'entity_queryset_filter': None,
+    'similarity_source_queryset_filter': None,
+    'similarity_profile_term_filter': None,
+    'similarity_ancestor_closure': None,
+    'similarity_conflict_terms': None,
+    'similarity_relation_terms': None,
+    'similarity_relation_target_labels': None,
     # Считать фасеты списка (`potential_terms_ids`, `real_terms_ids`); `?facets=false` — для одного запроса.
     'term_facets': True,
 }
@@ -207,6 +213,42 @@ def get_search_settings():
 
 def get_search_setting(key, default=None):
     return get_search_settings().get(key, default)
+
+
+SEMANTIC_SIMILARITY_DEFAULTS = {
+    'default_limit': 10,
+    'max_limit': 50,
+    'candidate_pool_factor': 5,
+    'min_pool_size': 100,
+    'max_pool_size': 250,
+    'max_sql_expanded_terms': 200,
+    'phase1_max_postings': 25000,
+    'small_scope_threshold': 2048,
+    'structural_depth_beta': 0.35,
+    'routing_ancestor_decay': 0.85,
+    'relation_sideways_decay': 0.55,
+    'min_match_ratio': 0.15,
+    'default_min_score': 0.05,
+    'max_descendant_expansion': 64,
+    'max_sibling_expansion': 16,
+    'xor_conflict_weight': 0.6,
+    'routing_axis_exponent': 0.5,
+    'similarity_axis_exponent': 0.25,
+    'symmetric_axis_exponent': 0.25,
+    'axis_scoped_excess': True,
+    'ic_cache_timeout': 300,
+}
+
+
+def get_semantic_similarity_settings():
+    """Hybrid semantic similarity & routing settings (re-read per call for override_settings)."""
+    merged = dict(SEMANTIC_SIMILARITY_DEFAULTS)
+    merged.update(getattr(settings, 'EDW_SEMANTIC_SIMILARITY', {}) or {})
+    return merged
+
+
+def get_semantic_similarity_setting(key, default=None):
+    return get_semantic_similarity_settings().get(key, default)
 
 
 CLASSIFY = {

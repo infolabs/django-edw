@@ -221,6 +221,61 @@
     font-size: 11.5px;
     color: var(--color-text-secondary, #5b6777);
   }
+  .sim-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+  .sim-row {
+    display: grid;
+    grid-template-columns: minmax(150px, 240px) 1fr 86px;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    background: var(--color-background-primary, #ffffff);
+    border: 1px solid var(--color-border-primary, #e2e8f0);
+    cursor: pointer;
+    transition: border-color 0.12s ease;
+  }
+  .sim-row:hover { border-color: #0f766e; }
+  .sim-row-active { border-color: #0f766e; box-shadow: 0 0 0 1px rgba(15,118,110,0.25); }
+  .sim-row-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+  .sim-rank { color: var(--color-text-secondary, #64748b); margin-right: 4px; font-variant-numeric: tabular-nums; }
+  .sim-name { font-weight: 600; }
+  .sim-bar-track {
+    display: flex;
+    height: 12px;
+    border-radius: 6px;
+    overflow: hidden;
+    background: rgba(148, 163, 184, 0.18);
+  }
+  .sim-bar-exact { background: #0f766e; height: 100%; }
+  .sim-bar-gen { background: #0284c7; height: 100%; }
+  .sim-row-score { text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .sim-slots-sub { color: var(--color-text-secondary, #64748b); font-size: 11px; margin-left: 4px; }
+  .sim-detail-box {
+    background: var(--color-background-primary, #ffffff);
+    border: 1px solid var(--color-border-primary, #d8e0e8);
+    border-radius: 8px;
+    padding: 9px 11px;
+  }
+  .sim-detail-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    margin-bottom: 7px;
+  }
+  .sim-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .sim-chip {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    border: 1px solid transparent;
+  }
+  .sim-chip-exact { background: rgba(15,118,110,0.12); color: #0f766e; border-color: rgba(15,118,110,0.3); font-weight: 500; }
+  .sim-chip-gen { background: rgba(2,132,199,0.11); color: #0369a1; border-color: rgba(2,132,199,0.28); }
+  .sim-chip-miss { background: rgba(148,163,184,0.14); color: var(--color-text-secondary, #64748b); }
+  .sim-chip-conf { background: rgba(220,38,38,0.11); color: #b91c1c; border-color: rgba(220,38,38,0.3); font-weight: 500; }
 </style>
 </head>
 <body>
@@ -324,114 +379,751 @@ Boolean requesting whether a visible border and background is provided by the ho
 - omitted: host decides border`)}),nC=m.object({method:m.literal("ui/request-display-mode"),params:m.object({mode:ma.describe("The display mode being requested.")})}),zR=m.object({mode:ma.describe("The display mode that was actually set. May differ from requested if not supported.")}).passthrough(),xR=m.union([m.literal("model"),m.literal("app")]).describe("Tool visibility scope - who can access the tool."),rC=m.object({resourceUri:m.string().optional(),visibility:m.array(xR).optional().describe(`Who can access this tool. Default: ["model", "app"]
 - "model": Tool visible to and callable by the agent
 - "app": Tool callable by the app from this server only`),csp:m.never().optional(),permissions:m.never().optional()}),iC=m.object({mimeTypes:m.array(m.string()).optional().describe('Array of supported MIME types for UI resources.\nMust include `"text/html;profile=mcp-app"` for MCP Apps support.')}),oC=m.object({method:m.literal("ui/download-file"),params:m.object({contents:m.array(m.union([Qr,ei])).describe("Resource contents to download \u2014 embedded (inline data) or linked (host fetches). Uses standard MCP resource types.")})}),aC=m.object({method:m.literal("ui/message"),params:m.object({role:m.literal("user").describe('Message role, currently only "user" is supported.'),content:m.array(Et).describe("Message content blocks (text, image, etc.).")})}),sC=m.object({method:m.literal("ui/notifications/sandbox-resource-ready"),params:m.object({html:m.string().describe("HTML content to load into the inner iframe."),sandbox:m.string().optional().describe("Optional override for the inner iframe's sandbox attribute."),csp:Vg.optional().describe("CSP configuration from resource metadata."),permissions:Fg.optional().describe("Sandbox permissions from resource metadata.")})}),kR=m.object({method:m.literal("ui/notifications/tool-result"),params:Vn.describe("Standard MCP tool execution result.")}),By=m.object({toolInfo:m.object({id:bt.optional().describe("JSON-RPC id of the tools/call request."),tool:Zn.describe("Tool definition including name, inputSchema, etc.")}).optional().describe("Metadata of the tool call that instantiated this App."),theme:cR.optional().describe("Current color theme preference."),styles:SR.optional().describe("Style configuration for theming the app."),displayMode:ma.optional().describe("How the UI is currently displayed."),availableDisplayModes:m.array(ma).optional().describe("Display modes the host supports."),containerDimensions:m.union([m.object({height:m.number().describe("Fixed container height in pixels.")}),m.object({maxHeight:m.union([m.number(),m.undefined()]).optional().describe("Maximum container height in pixels.")})]).and(m.union([m.object({width:m.number().describe("Fixed container width in pixels.")}),m.object({maxWidth:m.union([m.number(),m.undefined()]).optional().describe("Maximum container width in pixels.")})])).optional().describe(`Container dimensions. Represents the dimensions of the iframe or other
-container holding the app. Specify either width or maxWidth, and either height or maxHeight.`),locale:m.string().optional().describe("User's language and region preference in BCP 47 format."),timeZone:m.string().optional().describe("User's timezone in IANA format."),userAgent:m.string().optional().describe("Host application identifier."),platform:m.union([m.literal("web"),m.literal("desktop"),m.literal("mobile")]).optional().describe("Platform type for responsive design decisions."),deviceCapabilities:m.object({touch:m.boolean().optional().describe("Whether the device supports touch input."),hover:m.boolean().optional().describe("Whether the device supports hover interactions.")}).optional().describe("Device input capabilities."),safeAreaInsets:m.object({top:m.number().describe("Top safe area inset in pixels."),right:m.number().describe("Right safe area inset in pixels."),bottom:m.number().describe("Bottom safe area inset in pixels."),left:m.number().describe("Left safe area inset in pixels.")}).optional().describe("Mobile safe area boundaries in pixels.")}).passthrough(),wR=m.object({method:m.literal("ui/notifications/host-context-changed"),params:By.describe("Partial context update containing only changed fields.")}),cC=m.object({method:m.literal("ui/update-model-context"),params:m.object({content:m.array(Et).optional().describe("Context content blocks (text, image, etc.)."),structuredContent:m.record(m.string(),m.unknown().describe("Structured content for machine-readable context data.")).optional().describe("Structured content for machine-readable context data.")})}),lC=m.object({method:m.literal("ui/initialize"),params:m.object({appInfo:Pt.describe("App identification (name and version)."),appCapabilities:$R.describe("Features and capabilities this app provides."),protocolVersion:m.string().describe("Protocol version this app supports.")})}),IR=m.object({protocolVersion:m.string().describe('Negotiated protocol version string (e.g., "2025-11-21").'),hostInfo:Pt.describe("Host application identification and version."),hostCapabilities:yR.describe("Features and capabilities provided by the host."),hostContext:By.describe("Rich context about the host environment.")}).passthrough(),RR={target:"draft-2020-12"};async function Vy(e,t){let i=e["~standard"];if(i.jsonSchema)return i.jsonSchema[t](RR);throw Error(`Schema (vendor: ${i.vendor}) does not implement Standard JSON Schema (~standard.jsonSchema). Use a library that does (zod v4, ArkType, Valibot) or wrap your schema accordingly.`)}async function Fy(e,t,i=""){let o=await e["~standard"].validate(t);if(o.issues){let n=o.issues.map(r=>{let a=r.path?.map(s=>typeof s=="object"?s.key:s).join(".");return a?`${a}: ${r.message}`:r.message}).join("; ");throw Error(i+n)}return o.value}function Bg(e){let t=document.documentElement;t.setAttribute("data-theme",e),t.style.colorScheme=e}function Jg(e,t=document.documentElement){for(let[i,o]of Object.entries(e))o!==void 0&&t.style.setProperty(i,o)}function PR(e,t){let i={...e,...t};return t.experimental!==void 0&&(i.experimental={...e.experimental,...t.experimental}),t.tools!==void 0&&(i.tools={...e.tools,...t.tools}),i}var Uu=class e extends Lg{_appInfo;_appCapabilities;options;_hostCapabilities;_hostInfo;_hostContext;_registeredTools={};_initializedSent=!1;_registeredEvents=new Set;_events=new Mg;_methods=new qg;setRequestHandler=(...t)=>{let[i,...o]=qy("request",t)??t;this._methods.claim(i,"setRequestHandler"),super.setRequestHandler.call(this,i,...o)};setNotificationHandler=(...t)=>{let[i,...o]=qy("notification",t)??t;this._methods.claim(i,"setNotificationHandler"),super.setNotificationHandler.call(this,i,...o)};removeRequestHandler=t=>{this._methods.release(t),super.removeRequestHandler(t)};removeNotificationHandler=t=>{this._methods.release(t),super.removeNotificationHandler(t)};replaceRequestHandler=(t,...i)=>{this._methods.replace(t),super.setRequestHandler.call(this,t,...i)};_assertInitialized(t){if(this._initializedSent)return;let i=`[ext-apps] App.${t}() called before connect() completed the ui/initialize handshake. Await app.connect() before calling this method, or move data loading to an ontoolresult handler.`;if(this.options?.strict)throw Error(i);console.warn(`${i}. This will throw in a future release.`)}eventSchemas={toolinput:fR,toolinputpartial:hR,toolresult:kR,toolcancelled:gR,hostcontextchanged:wR};static ONE_SHOT_EVENTS=new Set(["toolinput","toolinputpartial","toolresult","toolcancelled"]);_everHadListener=new Set;_assertHandlerTiming(t){if(!e.ONE_SHOT_EVENTS.has(t)||this._everHadListener.has(t)||(this._everHadListener.add(t),!this._initializedSent))return;let i=`[ext-apps] "${String(t)}" handler registered after connect() completed the ui/initialize handshake. The host may have already sent this notification. Register handlers before calling app.connect().`;if(this.options?.strict)throw Error(i);console.warn(i)}setEventHandler(t,i){i&&this._assertHandlerTiming(t),this._ensureEventSlot(t),this._events.setHandler(t,i)}addEventListener(t,i){this._assertHandlerTiming(t),this._ensureEventSlot(t),this._events.addEventListener(t,i)}removeEventListener(t,i){this._events.removeEventListener(t,i)}_ensureEventSlot(t){if(this._registeredEvents.has(t))return;let i=this.eventSchemas[t];if(!i)throw Error(`Unknown event: ${String(t)}`);this.setNotificationHandler(i.shape.method.value,{params:i.shape.params},o=>{let n=o;t==="hostcontextchanged"&&(this._hostContext={...this._hostContext,...n}),this._events.dispatch(t,n)}),this._registeredEvents.add(t)}getEventHandler(t){return this._events.getHandler(t)}warnIfRequestHandlerReplaced(t,i,o){i&&o&&console.warn(`[MCP Apps] ${t} handler replaced. Previous handler will no longer be called.`)}constructor(t,i={},o={autoResize:!0}){super(o),this._appInfo=t,this._appCapabilities=i,this.options=o,this._methods.replace("notifications/cancelled"),this._methods.replace("notifications/progress"),!o.allowUnsafeEval&&m.config({jitless:!0}),this.replaceRequestHandler("ping",n=>(console.log("Received ping:",n.params),{})),this.setEventHandler("hostcontextchanged",void 0)}buildContext(t){return t}registerAppCapabilities(t){if(this.transport)throw Error("Cannot register capabilities after transport is established");this._appCapabilities=PR(this._appCapabilities,t)}registerTool(t,i,o){if(this._registeredTools[t])throw Error(`Tool ${t} is already registered`);let n=this,r=()=>{n._initializedSent&&n._appCapabilities.tools?.listChanged&&n.sendToolListChanged()},a=i.inputSchema!==void 0,s={title:i.title,description:i.description,inputSchema:i.inputSchema,outputSchema:i.outputSchema,annotations:i.annotations,_meta:i._meta,enabled:!0,enable(){this.enabled=!0,r()},disable(){this.enabled=!1,r()},update(c){Object.assign(this,c),r()},remove(){n._registeredTools[t]===s&&(delete n._registeredTools[t],r())},handler:async(c,l)=>{if(!s.enabled)throw Error(`Tool ${t} is disabled`);let d;if(a){let p=s.inputSchema,f=p?await Fy(p,c??{},`Invalid input for tool ${t}: `):c??{};d=await o(f,l)}else d=await o(l);return s.outputSchema&&!d.isError&&(d.structuredContent=await Fy(s.outputSchema,d.structuredContent,`Invalid output for tool ${t}: `)),d}};return this._registeredTools[t]=s,!this._appCapabilities.tools&&!this.transport&&this.registerAppCapabilities({tools:{listChanged:!0}}),this.ensureToolHandlersInitialized(),r(),s}_toolHandlersInitialized=!1;ensureToolHandlersInitialized(){this._toolHandlersInitialized||(this._toolHandlersInitialized=!0,this.oncalltool=async(t,i)=>{let o=this._registeredTools[t.name];if(!o)throw Error(`Tool ${t.name} not found`);return o.handler(t.arguments,i)},this.onlisttools=async(t,i)=>({tools:await Promise.all(Object.entries(this._registeredTools).filter(([o,n])=>n.enabled).map(async([o,n])=>{let r={name:o,title:n.title,description:n.description,inputSchema:n.inputSchema?await Vy(n.inputSchema,"input"):{type:"object",properties:{}}};return n.outputSchema&&(r.outputSchema=await Vy(n.outputSchema,"output")),n.annotations&&(r.annotations=n.annotations),n._meta&&(r._meta=n._meta),r}))}))}async sendToolListChanged(t={}){this._assertInitialized("sendToolListChanged"),await this.notification({method:"notifications/tools/list_changed",params:t})}getHostCapabilities(){return this._hostCapabilities}getHostVersion(){return this._hostInfo}getHostContext(){return this._hostContext}get ontoolinput(){return this.getEventHandler("toolinput")}set ontoolinput(t){this.setEventHandler("toolinput",t)}get ontoolinputpartial(){return this.getEventHandler("toolinputpartial")}set ontoolinputpartial(t){this.setEventHandler("toolinputpartial",t)}get ontoolresult(){return this.getEventHandler("toolresult")}set ontoolresult(t){this.setEventHandler("toolresult",t)}get ontoolcancelled(){return this.getEventHandler("toolcancelled")}set ontoolcancelled(t){this.setEventHandler("toolcancelled",t)}get onhostcontextchanged(){return this.getEventHandler("hostcontextchanged")}set onhostcontextchanged(t){this.setEventHandler("hostcontextchanged",t)}_onteardown;get onteardown(){return this._onteardown}set onteardown(t){this.warnIfRequestHandlerReplaced("onteardown",this._onteardown,t),this._onteardown=t,this.replaceRequestHandler("ui/resource-teardown",{params:bR.shape.params,result:_R},(i,o)=>{if(!this._onteardown)throw Error("No onteardown handler set");return this._onteardown(i,o)})}_oncalltool;get oncalltool(){return this._oncalltool}set oncalltool(t){this.warnIfRequestHandlerReplaced("oncalltool",this._oncalltool,t),this._oncalltool=t,this.replaceRequestHandler("tools/call",(i,o)=>{if(!this._oncalltool)throw Error("No oncalltool handler set");return this._oncalltool(i.params,o)})}_onlisttools;get onlisttools(){return this._onlisttools}set onlisttools(t){this.warnIfRequestHandlerReplaced("onlisttools",this._onlisttools,t),this._onlisttools=t,this.replaceRequestHandler("tools/list",(i,o)=>{if(!this._onlisttools)throw Error("No onlisttools handler set");return this._onlisttools(i.params,o)})}assertCapabilityForMethod(t){switch(t){case"sampling/createMessage":if(!this._hostCapabilities?.sampling)throw Error(`Host does not support sampling (required for ${t})`);break}}assertRequestHandlerCapability(t){switch(t){case"tools/call":case"tools/list":if(!this._appCapabilities.tools)throw Error(`Client does not support tool capability (required for ${t})`);return;default:return}}assertNotificationCapability(t){}async callServerTool(t,i){if(this._assertInitialized("callServerTool"),typeof t=="string")throw Error(`callServerTool() expects an object as its first argument, but received a string ("${t}"). Did you mean: callServerTool({ name: "${t}", arguments: { ... } })?`);return await this.request({method:"tools/call",params:t},{onprogress:()=>{},resetTimeoutOnProgress:!0,...i})}async readServerResource(t,i){return this._assertInitialized("readServerResource"),await this.request({method:"resources/read",params:t},i)}async listServerResources(t,i){return this._assertInitialized("listServerResources"),await this.request({method:"resources/list",params:t},i)}async createSamplingMessage(t,i){return this._assertInitialized("createSamplingMessage"),await this.request({method:"sampling/createMessage",params:t},i)}sendMessage(t,i){return this._assertInitialized("sendMessage"),this.request({method:"ui/message",params:t},pR,i)}sendLog(t){return this.notification({method:"notifications/message",params:t})}updateModelContext(t,i){return this._assertInitialized("updateModelContext"),this.request({method:"ui/update-model-context",params:t},qn,i)}openLink(t,i){return this._assertInitialized("openLink"),this.request({method:"ui/open-link",params:t},dR,i)}sendOpenLink=this.openLink;downloadFile(t,i){return this._assertInitialized("downloadFile"),this.request({method:"ui/download-file",params:t},mR,i)}requestTeardown(t={}){return this.notification({method:"ui/notifications/request-teardown",params:t})}requestDisplayMode(t,i){return this._assertInitialized("requestDisplayMode"),this.request({method:"ui/request-display-mode",params:t},zR,i)}sendSizeChanged(t){return this.notification({method:"ui/notifications/size-changed",params:t})}setupSizeChangedNotifications(){let t=!1,i=0,o=0,n=()=>{t||(t=!0,requestAnimationFrame(()=>{t=!1;let a=document.documentElement,s=a.style.height;a.style.height="max-content";let c=Math.ceil(a.getBoundingClientRect().height);a.style.height=s;let l=Math.ceil(window.innerWidth);(l!==i||c!==o)&&(i=l,o=c,this.sendSizeChanged({width:l,height:c}))}))};n();let r=new ResizeObserver(n);return r.observe(document.documentElement),r.observe(document.body),()=>r.disconnect()}async connect(t=new Zg(window.parent,window.parent),i){if(this.transport)throw Error("App is already connected. Call close() before connecting again.");this._initializedSent=!1;try{await super.connect(t);let o=await this.request({method:"ui/initialize",params:{appCapabilities:this._appCapabilities,appInfo:this._appInfo,protocolVersion:aR}},IR,i);if(o===void 0)throw Error(`Server sent invalid initialize result: ${o}`);this._hostCapabilities=o.hostCapabilities,this._hostInfo=o.hostInfo,this._hostContext=o.hostContext,await this.notification({method:"ui/notifications/initialized"}),this._initializedSent=!0,this.options?.autoResize&&this.setupSizeChangedNotifications()}catch(o){throw this.close(),o}}};var _t=["#0f766e","#2563eb","#d97706","#7c3aed","#dc2626","#059669","#db2777","#4f46e5","#ca8a04","#0891b2"],We=null,tt="auto",Hg={},sn=new Uu({name:"EDW Analytics",version:"0.2.0"},{});function K(e){return String(e??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}function ee(e){let t=Number(e||0);return Number.isFinite(t)?t.toLocaleString("ru-RU"):String(e??"")}function TR(e){if(!e)return"bar";let t=e.chart_type;if(t&&t!=="auto")return t;if(e.view_kind==="timeline")return"stacked";if(e.view_kind==="profile")return"bar";let i=e.cols||[],o=e.rows||[],n=e.cols_axis&&e.cols_axis.slug||"";return i.length>=3&&(n.includes("year")||n.includes("month")||n.includes("date"))?o.length<=8?"line":"heatmap":i.length>0&&o.length>6&&i.length>5?"heatmap":"bar"}function ER(e){let t=document.getElementById("app");if(!t)return;let i=e&&(e.title||e.data_mart||e.rows||e.query)||"\u0432\u0438\u0442\u0440\u0438\u043D\u0430 EDW";t.innerHTML=`
+container holding the app. Specify either width or maxWidth, and either height or maxHeight.`),locale:m.string().optional().describe("User's language and region preference in BCP 47 format."),timeZone:m.string().optional().describe("User's timezone in IANA format."),userAgent:m.string().optional().describe("Host application identifier."),platform:m.union([m.literal("web"),m.literal("desktop"),m.literal("mobile")]).optional().describe("Platform type for responsive design decisions."),deviceCapabilities:m.object({touch:m.boolean().optional().describe("Whether the device supports touch input."),hover:m.boolean().optional().describe("Whether the device supports hover interactions.")}).optional().describe("Device input capabilities."),safeAreaInsets:m.object({top:m.number().describe("Top safe area inset in pixels."),right:m.number().describe("Right safe area inset in pixels."),bottom:m.number().describe("Bottom safe area inset in pixels."),left:m.number().describe("Left safe area inset in pixels.")}).optional().describe("Mobile safe area boundaries in pixels.")}).passthrough(),wR=m.object({method:m.literal("ui/notifications/host-context-changed"),params:By.describe("Partial context update containing only changed fields.")}),cC=m.object({method:m.literal("ui/update-model-context"),params:m.object({content:m.array(Et).optional().describe("Context content blocks (text, image, etc.)."),structuredContent:m.record(m.string(),m.unknown().describe("Structured content for machine-readable context data.")).optional().describe("Structured content for machine-readable context data.")})}),lC=m.object({method:m.literal("ui/initialize"),params:m.object({appInfo:Pt.describe("App identification (name and version)."),appCapabilities:$R.describe("Features and capabilities this app provides."),protocolVersion:m.string().describe("Protocol version this app supports.")})}),IR=m.object({protocolVersion:m.string().describe('Negotiated protocol version string (e.g., "2025-11-21").'),hostInfo:Pt.describe("Host application identification and version."),hostCapabilities:yR.describe("Features and capabilities provided by the host."),hostContext:By.describe("Rich context about the host environment.")}).passthrough(),RR={target:"draft-2020-12"};async function Vy(e,t){let i=e["~standard"];if(i.jsonSchema)return i.jsonSchema[t](RR);throw Error(`Schema (vendor: ${i.vendor}) does not implement Standard JSON Schema (~standard.jsonSchema). Use a library that does (zod v4, ArkType, Valibot) or wrap your schema accordingly.`)}async function Fy(e,t,i=""){let o=await e["~standard"].validate(t);if(o.issues){let n=o.issues.map(r=>{let a=r.path?.map(s=>typeof s=="object"?s.key:s).join(".");return a?`${a}: ${r.message}`:r.message}).join("; ");throw Error(i+n)}return o.value}function Bg(e){let t=document.documentElement;t.setAttribute("data-theme",e),t.style.colorScheme=e}function Jg(e,t=document.documentElement){for(let[i,o]of Object.entries(e))o!==void 0&&t.style.setProperty(i,o)}function PR(e,t){let i={...e,...t};return t.experimental!==void 0&&(i.experimental={...e.experimental,...t.experimental}),t.tools!==void 0&&(i.tools={...e.tools,...t.tools}),i}var Uu=class e extends Lg{_appInfo;_appCapabilities;options;_hostCapabilities;_hostInfo;_hostContext;_registeredTools={};_initializedSent=!1;_registeredEvents=new Set;_events=new Mg;_methods=new qg;setRequestHandler=(...t)=>{let[i,...o]=qy("request",t)??t;this._methods.claim(i,"setRequestHandler"),super.setRequestHandler.call(this,i,...o)};setNotificationHandler=(...t)=>{let[i,...o]=qy("notification",t)??t;this._methods.claim(i,"setNotificationHandler"),super.setNotificationHandler.call(this,i,...o)};removeRequestHandler=t=>{this._methods.release(t),super.removeRequestHandler(t)};removeNotificationHandler=t=>{this._methods.release(t),super.removeNotificationHandler(t)};replaceRequestHandler=(t,...i)=>{this._methods.replace(t),super.setRequestHandler.call(this,t,...i)};_assertInitialized(t){if(this._initializedSent)return;let i=`[ext-apps] App.${t}() called before connect() completed the ui/initialize handshake. Await app.connect() before calling this method, or move data loading to an ontoolresult handler.`;if(this.options?.strict)throw Error(i);console.warn(`${i}. This will throw in a future release.`)}eventSchemas={toolinput:fR,toolinputpartial:hR,toolresult:kR,toolcancelled:gR,hostcontextchanged:wR};static ONE_SHOT_EVENTS=new Set(["toolinput","toolinputpartial","toolresult","toolcancelled"]);_everHadListener=new Set;_assertHandlerTiming(t){if(!e.ONE_SHOT_EVENTS.has(t)||this._everHadListener.has(t)||(this._everHadListener.add(t),!this._initializedSent))return;let i=`[ext-apps] "${String(t)}" handler registered after connect() completed the ui/initialize handshake. The host may have already sent this notification. Register handlers before calling app.connect().`;if(this.options?.strict)throw Error(i);console.warn(i)}setEventHandler(t,i){i&&this._assertHandlerTiming(t),this._ensureEventSlot(t),this._events.setHandler(t,i)}addEventListener(t,i){this._assertHandlerTiming(t),this._ensureEventSlot(t),this._events.addEventListener(t,i)}removeEventListener(t,i){this._events.removeEventListener(t,i)}_ensureEventSlot(t){if(this._registeredEvents.has(t))return;let i=this.eventSchemas[t];if(!i)throw Error(`Unknown event: ${String(t)}`);this.setNotificationHandler(i.shape.method.value,{params:i.shape.params},o=>{let n=o;t==="hostcontextchanged"&&(this._hostContext={...this._hostContext,...n}),this._events.dispatch(t,n)}),this._registeredEvents.add(t)}getEventHandler(t){return this._events.getHandler(t)}warnIfRequestHandlerReplaced(t,i,o){i&&o&&console.warn(`[MCP Apps] ${t} handler replaced. Previous handler will no longer be called.`)}constructor(t,i={},o={autoResize:!0}){super(o),this._appInfo=t,this._appCapabilities=i,this.options=o,this._methods.replace("notifications/cancelled"),this._methods.replace("notifications/progress"),!o.allowUnsafeEval&&m.config({jitless:!0}),this.replaceRequestHandler("ping",n=>(console.log("Received ping:",n.params),{})),this.setEventHandler("hostcontextchanged",void 0)}buildContext(t){return t}registerAppCapabilities(t){if(this.transport)throw Error("Cannot register capabilities after transport is established");this._appCapabilities=PR(this._appCapabilities,t)}registerTool(t,i,o){if(this._registeredTools[t])throw Error(`Tool ${t} is already registered`);let n=this,r=()=>{n._initializedSent&&n._appCapabilities.tools?.listChanged&&n.sendToolListChanged()},a=i.inputSchema!==void 0,s={title:i.title,description:i.description,inputSchema:i.inputSchema,outputSchema:i.outputSchema,annotations:i.annotations,_meta:i._meta,enabled:!0,enable(){this.enabled=!0,r()},disable(){this.enabled=!1,r()},update(c){Object.assign(this,c),r()},remove(){n._registeredTools[t]===s&&(delete n._registeredTools[t],r())},handler:async(c,l)=>{if(!s.enabled)throw Error(`Tool ${t} is disabled`);let d;if(a){let p=s.inputSchema,f=p?await Fy(p,c??{},`Invalid input for tool ${t}: `):c??{};d=await o(f,l)}else d=await o(l);return s.outputSchema&&!d.isError&&(d.structuredContent=await Fy(s.outputSchema,d.structuredContent,`Invalid output for tool ${t}: `)),d}};return this._registeredTools[t]=s,!this._appCapabilities.tools&&!this.transport&&this.registerAppCapabilities({tools:{listChanged:!0}}),this.ensureToolHandlersInitialized(),r(),s}_toolHandlersInitialized=!1;ensureToolHandlersInitialized(){this._toolHandlersInitialized||(this._toolHandlersInitialized=!0,this.oncalltool=async(t,i)=>{let o=this._registeredTools[t.name];if(!o)throw Error(`Tool ${t.name} not found`);return o.handler(t.arguments,i)},this.onlisttools=async(t,i)=>({tools:await Promise.all(Object.entries(this._registeredTools).filter(([o,n])=>n.enabled).map(async([o,n])=>{let r={name:o,title:n.title,description:n.description,inputSchema:n.inputSchema?await Vy(n.inputSchema,"input"):{type:"object",properties:{}}};return n.outputSchema&&(r.outputSchema=await Vy(n.outputSchema,"output")),n.annotations&&(r.annotations=n.annotations),n._meta&&(r._meta=n._meta),r}))}))}async sendToolListChanged(t={}){this._assertInitialized("sendToolListChanged"),await this.notification({method:"notifications/tools/list_changed",params:t})}getHostCapabilities(){return this._hostCapabilities}getHostVersion(){return this._hostInfo}getHostContext(){return this._hostContext}get ontoolinput(){return this.getEventHandler("toolinput")}set ontoolinput(t){this.setEventHandler("toolinput",t)}get ontoolinputpartial(){return this.getEventHandler("toolinputpartial")}set ontoolinputpartial(t){this.setEventHandler("toolinputpartial",t)}get ontoolresult(){return this.getEventHandler("toolresult")}set ontoolresult(t){this.setEventHandler("toolresult",t)}get ontoolcancelled(){return this.getEventHandler("toolcancelled")}set ontoolcancelled(t){this.setEventHandler("toolcancelled",t)}get onhostcontextchanged(){return this.getEventHandler("hostcontextchanged")}set onhostcontextchanged(t){this.setEventHandler("hostcontextchanged",t)}_onteardown;get onteardown(){return this._onteardown}set onteardown(t){this.warnIfRequestHandlerReplaced("onteardown",this._onteardown,t),this._onteardown=t,this.replaceRequestHandler("ui/resource-teardown",{params:bR.shape.params,result:_R},(i,o)=>{if(!this._onteardown)throw Error("No onteardown handler set");return this._onteardown(i,o)})}_oncalltool;get oncalltool(){return this._oncalltool}set oncalltool(t){this.warnIfRequestHandlerReplaced("oncalltool",this._oncalltool,t),this._oncalltool=t,this.replaceRequestHandler("tools/call",(i,o)=>{if(!this._oncalltool)throw Error("No oncalltool handler set");return this._oncalltool(i.params,o)})}_onlisttools;get onlisttools(){return this._onlisttools}set onlisttools(t){this.warnIfRequestHandlerReplaced("onlisttools",this._onlisttools,t),this._onlisttools=t,this.replaceRequestHandler("tools/list",(i,o)=>{if(!this._onlisttools)throw Error("No onlisttools handler set");return this._onlisttools(i.params,o)})}assertCapabilityForMethod(t){switch(t){case"sampling/createMessage":if(!this._hostCapabilities?.sampling)throw Error(`Host does not support sampling (required for ${t})`);break}}assertRequestHandlerCapability(t){switch(t){case"tools/call":case"tools/list":if(!this._appCapabilities.tools)throw Error(`Client does not support tool capability (required for ${t})`);return;default:return}}assertNotificationCapability(t){}async callServerTool(t,i){if(this._assertInitialized("callServerTool"),typeof t=="string")throw Error(`callServerTool() expects an object as its first argument, but received a string ("${t}"). Did you mean: callServerTool({ name: "${t}", arguments: { ... } })?`);return await this.request({method:"tools/call",params:t},{onprogress:()=>{},resetTimeoutOnProgress:!0,...i})}async readServerResource(t,i){return this._assertInitialized("readServerResource"),await this.request({method:"resources/read",params:t},i)}async listServerResources(t,i){return this._assertInitialized("listServerResources"),await this.request({method:"resources/list",params:t},i)}async createSamplingMessage(t,i){return this._assertInitialized("createSamplingMessage"),await this.request({method:"sampling/createMessage",params:t},i)}sendMessage(t,i){return this._assertInitialized("sendMessage"),this.request({method:"ui/message",params:t},pR,i)}sendLog(t){return this.notification({method:"notifications/message",params:t})}updateModelContext(t,i){return this._assertInitialized("updateModelContext"),this.request({method:"ui/update-model-context",params:t},qn,i)}openLink(t,i){return this._assertInitialized("openLink"),this.request({method:"ui/open-link",params:t},dR,i)}sendOpenLink=this.openLink;downloadFile(t,i){return this._assertInitialized("downloadFile"),this.request({method:"ui/download-file",params:t},mR,i)}requestTeardown(t={}){return this.notification({method:"ui/notifications/request-teardown",params:t})}requestDisplayMode(t,i){return this._assertInitialized("requestDisplayMode"),this.request({method:"ui/request-display-mode",params:t},zR,i)}sendSizeChanged(t){return this.notification({method:"ui/notifications/size-changed",params:t})}setupSizeChangedNotifications(){let t=!1,i=0,o=0,n=()=>{t||(t=!0,requestAnimationFrame(()=>{t=!1;let a=document.documentElement,s=a.style.height;a.style.height="max-content";let c=Math.ceil(a.getBoundingClientRect().height);a.style.height=s;let l=Math.ceil(window.innerWidth);(l!==i||c!==o)&&(i=l,o=c,this.sendSizeChanged({width:l,height:c}))}))};n();let r=new ResizeObserver(n);return r.observe(document.documentElement),r.observe(document.body),()=>r.disconnect()}async connect(t=new Zg(window.parent,window.parent),i){if(this.transport)throw Error("App is already connected. Call close() before connecting again.");this._initializedSent=!1;try{await super.connect(t);let o=await this.request({method:"ui/initialize",params:{appCapabilities:this._appCapabilities,appInfo:this._appInfo,protocolVersion:aR}},IR,i);if(o===void 0)throw Error(`Server sent invalid initialize result: ${o}`);this._hostCapabilities=o.hostCapabilities,this._hostInfo=o.hostInfo,this._hostContext=o.hostContext,await this.notification({method:"ui/notifications/initialized"}),this._initializedSent=!0,this.options?.autoResize&&this.setupSizeChangedNotifications()}catch(o){throw this.close(),o}}};const App = Uu, applyDocumentTheme = Bg, applyHostStyleVariables = Jg;
+const PALETTE = [
+  '#0f766e', '#2563eb', '#d97706', '#7c3aed', '#dc2626',
+  '#059669', '#db2777', '#4f46e5', '#ca8a04', '#0891b2',
+];
+
+let currentData = null;
+let activeMode = 'auto';
+let selectedSimIndex = 0;
+let hostCaps = {};
+
+const app = new App({ name: 'EDW Analytics', version: '0.2.0' }, {});
+
+function esc(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function fmtNum(n) {
+  const v = Number(n || 0);
+  return Number.isFinite(v) ? v.toLocaleString('ru-RU') : String(n ?? '');
+}
+
+function pickDefaultMode(data) {
+  if (!data) return 'bar';
+  const pref = data.chart_type;
+  if (pref && pref !== 'auto') return pref;
+  if (data.view_kind === 'timeline') return 'stacked';
+  if (data.view_kind === 'profile') return 'bar';
+  if (data.view_kind === 'similar') return 'similar';
+  const cols = data.cols || [];
+  const rows = data.rows || [];
+  const colAxisSlug = (data.cols_axis && data.cols_axis.slug) || '';
+  if (cols.length >= 3 && (colAxisSlug.includes('year') || colAxisSlug.includes('month') || colAxisSlug.includes('date'))) {
+    return rows.length <= 8 ? 'line' : 'heatmap';
+  }
+  if (cols.length > 0 && rows.length > 6 && cols.length > 5) {
+    return 'heatmap';
+  }
+  return 'bar';
+}
+
+function renderLoading(args) {
+  const root = document.getElementById('app');
+  if (!root) return;
+  const target = (args && (args.title || args.data_mart || args.rows || args.query)) || 'витрина EDW';
+  root.innerHTML = `
     <div class="card">
       <div class="loading-row">
         <span class="spinner"></span>
-        <span>\u0417\u0430\u0433\u0440\u0443\u0437\u043A\u0430 \u0430\u043D\u0430\u043B\u0438\u0442\u0438\u0447\u0435\u0441\u043A\u043E\u0433\u043E \u0441\u0440\u0435\u0437\u0430 (${K(i)})\u2026</span>
+        <span>Загрузка аналитического среза (${esc(target)})…</span>
       </div>
     </div>
-  `}function NR(e){if(!e)return"";let t=[];return e.tokens_saved>0&&t.push(`<strong>\u2212${K(e.savings_pct)}% \u0442\u043E\u043A\u0435\u043D\u043E\u0432</strong> (~${ee(e.tokens_saved)} \u0441\u044D\u043A\u043E\u043D\u043E\u043C\u043B\u0435\u043D\u043E)`),e.equivalent_rest_calls>1&&t.push(`\u0437\u0430\u043F\u0440\u043E\u0441\u044B <strong>${ee(e.equivalent_rest_calls)} \u2192 1</strong>`),e.expanded_terms_count>0&&t.push(`\u043E\u043D\u0442\u043E\u043B\u043E\u0433\u0438\u044F <strong>${ee(e.input_concepts_count||1)} \u2192 ${ee(e.expanded_terms_count)}</strong> \u0443\u0437\u043B\u043E\u0432`),e.entities_aggregated>0&&t.push(`\u043E\u0431\u0440\u0430\u0431\u043E\u0442\u0430\u043D\u043E \u043D\u0430 \u0441\u0435\u0440\u0432\u0435\u0440\u0435: <strong>${ee(e.entities_aggregated)}</strong> (0 \u041F\u0414\u043D \u0432 LLM)`),t.length?`<div class="telemetry-bar">\u{1F9EC} <span>Graft \u0434\u043B\u044F EDW:</span> ${t.join(" \xB7 ")}</div>`:""}function OR(e,t){let i=e.rows||[],o=e.cols||[],n=e.row_totals||[],r=e.matrix||[],a=o.length>0;if(!i.length)return'<div class="empty-box">\u041D\u0435\u0442 \u043D\u0435\u043F\u0443\u0441\u0442\u044B\u0445 \u043A\u043E\u0440\u0437\u0438\u043D \u0434\u043B\u044F \u0432\u044B\u0431\u0440\u0430\u043D\u043D\u043E\u0433\u043E \u0441\u0440\u0435\u0437\u0430.</div>';if(!a){let j=Math.max(1,...n),q=26,Y=8,V=230,ie=70,Se=760,G=Se-V-ie,ae=Math.max(120,i.length*(q+Y)+28),de="";return i.forEach((me,Ee)=>{let ze=Number(n[Ee]||0),nt=Math.max(ze>0?3:0,Math.round(ze/j*G)),dt=14+Ee*(q+Y),rt=String(me.name||me.slug||"").slice(0,34),it=_t[Ee%_t.length];de+=`
+  `;
+}
+
+function renderTelemetryBar(tel) {
+  if (!tel) return '';
+  const bits = [];
+  if (tel.tokens_saved > 0) {
+    bits.push(`<strong>−${esc(tel.savings_pct)}% токенов</strong> (~${fmtNum(tel.tokens_saved)} сэкономлено)`);
+  }
+  if (tel.equivalent_rest_calls > 1) {
+    bits.push(`запросы <strong>${fmtNum(tel.equivalent_rest_calls)} → 1</strong>`);
+  }
+  if (tel.expanded_terms_count > 0) {
+    bits.push(`онтология <strong>${fmtNum(tel.input_concepts_count || 1)} → ${fmtNum(tel.expanded_terms_count)}</strong> узлов`);
+  }
+  if (tel.entities_aggregated > 0) {
+    bits.push(`обработано на сервере: <strong>${fmtNum(tel.entities_aggregated)}</strong> (0 ПДн в LLM)`);
+  }
+  if (!bits.length) return '';
+  return `<div class="telemetry-bar">🧬 <span>Graft для EDW:</span> ${bits.join(' · ')}</div>`;
+}
+
+function renderLineOrBarSvg(data, mode) {
+  const rows = data.rows || [];
+  const cols = data.cols || [];
+  const rowTotals = data.row_totals || [];
+  const matrix = data.matrix || [];
+  const is2D = cols.length > 0;
+
+  if (!rows.length) {
+    return `<div class="empty-box">Нет непустых корзин для выбранного среза.</div>`;
+  }
+
+  // 1D Horizontal bar chart
+  if (!is2D) {
+    const maxVal = Math.max(1, ...rowTotals);
+    const barH = 26;
+    const gap = 8;
+    const leftW = 230;
+    const rightPad = 70;
+    const width = 760;
+    const plotW = width - leftW - rightPad;
+    const height = Math.max(120, rows.length * (barH + gap) + 28);
+    let bars = '';
+    rows.forEach((r, idx) => {
+      const val = Number(rowTotals[idx] || 0);
+      const w = Math.max(val > 0 ? 3 : 0, Math.round((val / maxVal) * plotW));
+      const y = 14 + idx * (barH + gap);
+      const label = String(r.name || r.slug || '').slice(0, 34);
+      const color = PALETTE[idx % PALETTE.length];
+      bars += `
         <g>
-          <title>${K(me.name)} (${K(me.path)}): ${ee(ze)}</title>
-          <text x="${V-10}" y="${dt+17}" text-anchor="end" class="svg-label">${K(rt)}</text>
-          <rect x="${V}" y="${dt+2}" width="${nt}" height="${q-4}" rx="4" fill="${it}" opacity="0.88"/>
-          <text x="${V+nt+8}" y="${dt+17}" class="svg-val">${ee(ze)}</text>
+          <title>${esc(r.name)} (${esc(r.path)}): ${fmtNum(val)}</title>
+          <text x="${leftW - 10}" y="${y + 17}" text-anchor="end" class="svg-label">${esc(label)}</text>
+          <rect x="${leftW}" y="${y + 2}" width="${w}" height="${barH - 4}" rx="4" fill="${color}" opacity="0.88"/>
+          <text x="${leftW + w + 8}" y="${y + 17}" class="svg-val">${fmtNum(val)}</text>
         </g>
-      `}),`<div class="svg-wrap"><svg viewBox="0 0 ${Se} ${ae}" class="chart-svg">${de}</svg></div>`}let s=i.slice(0,8),c=780,l=340,d=52,p=20,f=22,h=o.length>8?78:48,v=c-d-p,$=l-f-h,y=1;if(t==="stacked")for(let j=0;j<o.length;j++){let q=0;for(let Y=0;Y<s.length;Y++)q+=Number(r[Y]&&r[Y][j]||0);q>y&&(y=q)}else for(let j=0;j<s.length;j++)for(let q=0;q<o.length;q++){let Y=Number(r[j]&&r[j][q]||0);Y>y&&(y=Y)}let T="";for(let j=0;j<=4;j++){let q=Math.round(y*j/4),Y=f+$-j/4*$;T+=`
-      <line x1="${d}" y1="${Y}" x2="${c-p}" y2="${Y}" class="svg-grid"/>
-      <text x="${d-8}" y="${Y+4}" text-anchor="end" class="svg-axis">${ee(q)}</text>
-    `}let I=v/Math.max(1,o.length),E="";o.forEach((j,q)=>{let Y=d+I*q+I/2,V=String(j.name||j.slug||"").slice(0,14);o.length>8?E+=`<text x="${Y}" y="${f+$+16}" transform="rotate(35 ${Y} ${f+$+16})" class="svg-axis">${K(V)}</text>`:E+=`<text x="${Y}" y="${f+$+20}" text-anchor="middle" class="svg-axis">${K(V)}</text>`});let Z="";if(t==="line")s.forEach((j,q)=>{let Y=_t[q%_t.length],V=[],ie="";o.forEach((Se,G)=>{let ae=Number(r[q]&&r[q][G]||0),de=d+I*G+I/2,me=f+$-ae/y*$;V.push(`${de.toFixed(1)},${me.toFixed(1)}`),ie+=`<circle cx="${de.toFixed(1)}" cy="${me.toFixed(1)}" r="3.8" fill="${Y}"><title>${K(j.name)} \xB7 ${K(Se.name)}: ${ee(ae)}</title></circle>`}),Z+=`<polyline fill="none" stroke="${Y}" stroke-width="2.4" points="${V.join(" ")}"/>${ie}`});else if(t==="stacked"){let j=Math.min(44,Math.max(8,I*.64));o.forEach((q,Y)=>{let V=0,ie=d+I*Y+(I-j)/2;s.forEach((Se,G)=>{let ae=Number(r[G]&&r[G][Y]||0);if(ae<=0)return;let de=ae/y*$,me=f+$-V-de;V+=de;let Ee=_t[G%_t.length];Z+=`<rect x="${ie.toFixed(1)}" y="${me.toFixed(1)}" width="${j.toFixed(1)}" height="${Math.max(1.5,de).toFixed(1)}" fill="${Ee}" opacity="0.9"><title>${K(Se.name)} \xB7 ${K(q.name)}: ${ee(ae)}</title></rect>`})})}else{let j=I*.78,q=Math.max(3,j/Math.max(1,s.length));o.forEach((Y,V)=>{let ie=d+I*V+(I-j)/2;s.forEach((Se,G)=>{let ae=Number(r[G]&&r[G][V]||0),de=ae/y*$,me=ie+G*q,Ee=f+$-de,ze=_t[G%_t.length];Z+=`<rect x="${me.toFixed(1)}" y="${Ee.toFixed(1)}" width="${Math.max(2,q-1).toFixed(1)}" height="${Math.max(ae>0?2:0,de).toFixed(1)}" rx="2" fill="${ze}" opacity="0.88"><title>${K(Se.name)} \xB7 ${K(Y.name)}: ${ee(ae)}</title></rect>`})})}return`
-    <div class="legend-bar">${s.map((j,q)=>`<span class="legend-item"><i style="background:${_t[q%_t.length]}"></i>${K(j.name)} (${ee(n[q]||0)})</span>`).join("")}</div>
-    <div class="svg-wrap"><svg viewBox="0 0 ${c} ${l}" class="chart-svg">${T}${E}${Z}</svg></div>
-  `}function CR(e){let t=e.rows||[],i=e.cols||[],o=e.matrix||[],n=e.row_totals||[];if(!i.length)return Hy(e);let r=1;o.forEach(c=>c.forEach(l=>{l>r&&(r=l)}));let a=`<tr><th>${K(e.rows_axis&&e.rows_axis.name||"\u0413\u0440\u0443\u043F\u043F\u0430")}</th>`;i.forEach(c=>{a+=`<th class="num">${K(c.name)}</th>`}),a+='<th class="num">\u0423\u043D\u0438\u043A.</th></tr>';let s="";return t.forEach((c,l)=>{s+=`<tr><td class="row-name" title="${K(c.path)}">${K(c.name)}</td>`,i.forEach((d,p)=>{let f=Number(o[l]&&o[l][p]||0),h=f>0?(.12+.72*(f/r)).toFixed(2):"0",v=f>0?`style="background: rgba(15, 118, 110, ${h}); font-weight:600;"`:"";s+=`<td class="num" ${v}>${f>0?ee(f):"\xB7"}</td>`}),s+=`<td class="num total-col">${ee(n[l]||0)}</td></tr>`}),`<div class="table-scroll"><table class="data-table heatmap-table"><thead>${a}</thead><tbody>${s}</tbody></table></div>`}function Hy(e){let t=e.rows||[],i=e.cols||[],o=e.matrix||[],n=e.row_totals||[],r=e.col_totals||[];if(!i.length){let c="";return t.forEach((l,d)=>{c+=`<tr><td>${K(l.name)}</td><td><code>${K(l.path)}</code></td><td class="num total-col">${ee(n[d]||0)}</td></tr>`}),`
+      `;
+    });
+    return `<div class="svg-wrap"><svg viewBox="0 0 ${width} ${height}" class="chart-svg">${bars}</svg></div>`;
+  }
+
+  // 2D chart: X = cols, Series = top 8 rows
+  const seriesRows = rows.slice(0, 8);
+  const width = 780;
+  const height = 340;
+  const padL = 52;
+  const padR = 20;
+  const padT = 22;
+  const padB = cols.length > 8 ? 78 : 48;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  let maxY = 1;
+  if (mode === 'stacked') {
+    for (let c = 0; c < cols.length; c++) {
+      let colSum = 0;
+      for (let r = 0; r < seriesRows.length; r++) {
+        colSum += Number((matrix[r] && matrix[r][c]) || 0);
+      }
+      if (colSum > maxY) maxY = colSum;
+    }
+  } else {
+    for (let r = 0; r < seriesRows.length; r++) {
+      for (let c = 0; c < cols.length; c++) {
+        const v = Number((matrix[r] && matrix[r][c]) || 0);
+        if (v > maxY) maxY = v;
+      }
+    }
+  }
+
+  let grid = '';
+  for (let i = 0; i <= 4; i++) {
+    const yVal = Math.round((maxY * i) / 4);
+    const y = padT + plotH - (i / 4) * plotH;
+    grid += `
+      <line x1="${padL}" y1="${y}" x2="${width - padR}" y2="${y}" class="svg-grid"/>
+      <text x="${padL - 8}" y="${y + 4}" text-anchor="end" class="svg-axis">${fmtNum(yVal)}</text>
+    `;
+  }
+
+  const stepX = plotW / Math.max(1, cols.length);
+  let xLabels = '';
+  cols.forEach((col, cIdx) => {
+    const cx = padL + stepX * cIdx + stepX / 2;
+    const lbl = String(col.name || col.slug || '').slice(0, 14);
+    if (cols.length > 8) {
+      xLabels += `<text x="${cx}" y="${padT + plotH + 16}" transform="rotate(35 ${cx} ${padT + plotH + 16})" class="svg-axis">${esc(lbl)}</text>`;
+    } else {
+      xLabels += `<text x="${cx}" y="${padT + plotH + 20}" text-anchor="middle" class="svg-axis">${esc(lbl)}</text>`;
+    }
+  });
+
+  let marks = '';
+  if (mode === 'line') {
+    seriesRows.forEach((row, rIdx) => {
+      const color = PALETTE[rIdx % PALETTE.length];
+      const pts = [];
+      let circles = '';
+      cols.forEach((col, cIdx) => {
+        const v = Number((matrix[rIdx] && matrix[rIdx][cIdx]) || 0);
+        const cx = padL + stepX * cIdx + stepX / 2;
+        const cy = padT + plotH - (v / maxY) * plotH;
+        pts.push(`${cx.toFixed(1)},${cy.toFixed(1)}`);
+        circles += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.8" fill="${color}"><title>${esc(row.name)} · ${esc(col.name)}: ${fmtNum(v)}</title></circle>`;
+      });
+      marks += `<polyline fill="none" stroke="${color}" stroke-width="2.4" points="${pts.join(' ')}"/>${circles}`;
+    });
+  } else if (mode === 'stacked') {
+    const barW = Math.min(44, Math.max(8, stepX * 0.64));
+    cols.forEach((col, cIdx) => {
+      let accH = 0;
+      const x = padL + stepX * cIdx + (stepX - barW) / 2;
+      seriesRows.forEach((row, rIdx) => {
+        const v = Number((matrix[rIdx] && matrix[rIdx][cIdx]) || 0);
+        if (v <= 0) return;
+        const h = (v / maxY) * plotH;
+        const y = padT + plotH - accH - h;
+        accH += h;
+        const color = PALETTE[rIdx % PALETTE.length];
+        marks += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1.5, h).toFixed(1)}" fill="${color}" opacity="0.9"><title>${esc(row.name)} · ${esc(col.name)}: ${fmtNum(v)}</title></rect>`;
+      });
+    });
+  } else {
+    const groupW = stepX * 0.78;
+    const singleW = Math.max(3, groupW / Math.max(1, seriesRows.length));
+    cols.forEach((col, cIdx) => {
+      const gx = padL + stepX * cIdx + (stepX - groupW) / 2;
+      seriesRows.forEach((row, rIdx) => {
+        const v = Number((matrix[rIdx] && matrix[rIdx][cIdx]) || 0);
+        const h = (v / maxY) * plotH;
+        const x = gx + rIdx * singleW;
+        const y = padT + plotH - h;
+        const color = PALETTE[rIdx % PALETTE.length];
+        marks += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(2, singleW - 1).toFixed(1)}" height="${Math.max(v > 0 ? 2 : 0, h).toFixed(1)}" rx="2" fill="${color}" opacity="0.88"><title>${esc(row.name)} · ${esc(col.name)}: ${fmtNum(v)}</title></rect>`;
+      });
+    });
+  }
+
+  const legend = seriesRows
+    .map(
+      (r, idx) =>
+        `<span class="legend-item"><i style="background:${PALETTE[idx % PALETTE.length]}"></i>${esc(r.name)} (${fmtNum(rowTotals[idx] || 0)})</span>`
+    )
+    .join('');
+
+  return `
+    <div class="legend-bar">${legend}</div>
+    <div class="svg-wrap"><svg viewBox="0 0 ${width} ${height}" class="chart-svg">${grid}${xLabels}${marks}</svg></div>
+  `;
+}
+
+function renderHeatmap(data) {
+  const rows = data.rows || [];
+  const cols = data.cols || [];
+  const matrix = data.matrix || [];
+  const rowTotals = data.row_totals || [];
+  if (!cols.length) return renderTable(data);
+
+  let maxCell = 1;
+  matrix.forEach((r) => r.forEach((v) => { if (v > maxCell) maxCell = v; }));
+
+  let thead = `<tr><th>${esc((data.rows_axis && data.rows_axis.name) || 'Группа')}</th>`;
+  cols.forEach((c) => { thead += `<th class="num">${esc(c.name)}</th>`; });
+  thead += `<th class="num">Уник.</th></tr>`;
+
+  let tbody = '';
+  rows.forEach((r, rIdx) => {
+    tbody += `<tr><td class="row-name" title="${esc(r.path)}">${esc(r.name)}</td>`;
+    cols.forEach((c, cIdx) => {
+      const v = Number((matrix[rIdx] && matrix[rIdx][cIdx]) || 0);
+      const alpha = v > 0 ? (0.12 + 0.72 * (v / maxCell)).toFixed(2) : '0';
+      const style = v > 0 ? `style="background: rgba(15, 118, 110, ${alpha}); font-weight:600;"` : '';
+      tbody += `<td class="num" ${style}>${v > 0 ? fmtNum(v) : '·'}</td>`;
+    });
+    tbody += `<td class="num total-col">${fmtNum(rowTotals[rIdx] || 0)}</td></tr>`;
+  });
+
+  return `<div class="table-scroll"><table class="data-table heatmap-table"><thead>${thead}</thead><tbody>${tbody}</tbody></table></div>`;
+}
+
+function renderTable(data) {
+  const rows = data.rows || [];
+  const cols = data.cols || [];
+  const matrix = data.matrix || [];
+  const rowTotals = data.row_totals || [];
+  const colTotals = data.col_totals || [];
+
+  if (!cols.length) {
+    let tbody = '';
+    rows.forEach((r, idx) => {
+      tbody += `<tr><td>${esc(r.name)}</td><td><code>${esc(r.path)}</code></td><td class="num total-col">${fmtNum(rowTotals[idx] || 0)}</td></tr>`;
+    });
+    return `
       <div class="table-scroll">
         <table class="data-table">
-          <thead><tr><th>${K(e.rows_axis&&e.rows_axis.name||"\u041A\u043E\u0440\u0437\u0438\u043D\u0430")}</th><th>\u041F\u0443\u0442\u044C EDW</th><th class="num">\u041E\u0431\u044A\u0435\u043A\u0442\u043E\u0432</th></tr></thead>
-          <tbody>${c}</tbody>
+          <thead><tr><th>${esc((data.rows_axis && data.rows_axis.name) || 'Корзина')}</th><th>Путь EDW</th><th class="num">Объектов</th></tr></thead>
+          <tbody>${tbody}</tbody>
         </table>
       </div>
-    `}let a=`<tr><th>${K(e.rows_axis&&e.rows_axis.name||"\u0421\u0442\u0440\u043E\u043A\u0430")}</th>`;i.forEach(c=>{a+=`<th class="num">${K(c.name)}</th>`}),a+='<th class="num">\u0412\u0441\u0435\u0433\u043E (\u0443\u043D\u0438\u043A.)</th></tr>';let s="";return t.forEach((c,l)=>{s+=`<tr><td class="row-name">${K(c.name)}</td>`,i.forEach((d,p)=>{s+=`<td class="num">${ee(o[l]&&o[l][p]||0)}</td>`}),s+=`<td class="num total-col">${ee(n[l]||0)}</td></tr>`}),r.length&&(s+='<tr class="tfoot-row"><td><strong>\u0418\u0442\u043E\u0433\u043E (\u0443\u043D\u0438\u043A.)</strong></td>',r.forEach(c=>{s+=`<td class="num"><strong>${ee(c)}</strong></td>`}),s+=`<td class="num total-col"><strong>${ee(e.total_distinct_entities||0)}</strong></td></tr>`),`<div class="table-scroll"><table class="data-table"><thead>${a}</thead><tbody>${s}</tbody></table></div>`}function jR(e){if(e.comparison&&Array.isArray(e.comparison)){let r=e.comparison.slice(0,25);if(!r.length)return'<div class="empty-box">\u041D\u0435\u0442 \u043F\u0440\u0438\u0437\u043D\u0430\u043A\u043E\u0432, \u043F\u0440\u043E\u0448\u0435\u0434\u0448\u0438\u0445 \u0444\u0438\u043B\u044C\u0442\u0440 min_support \u0434\u043B\u044F \u0441\u0440\u0430\u0432\u043D\u0435\u043D\u0438\u044F \u043A\u043E\u0433\u043E\u0440\u0442.</div>';let a="";return r.forEach(s=>{let c=Number(s.freq_a_pct||0),l=Number(s.freq_b_pct||0),d=s.fdr_q!==null&&s.fdr_q!==void 0&&Number(s.fdr_q)<.05;a+=`
+    `;
+  }
+
+  let thead = `<tr><th>${esc((data.rows_axis && data.rows_axis.name) || 'Строка')}</th>`;
+  cols.forEach((c) => { thead += `<th class="num">${esc(c.name)}</th>`; });
+  thead += `<th class="num">Всего (уник.)</th></tr>`;
+
+  let tbody = '';
+  rows.forEach((r, rIdx) => {
+    tbody += `<tr><td class="row-name">${esc(r.name)}</td>`;
+    cols.forEach((_, cIdx) => {
+      tbody += `<td class="num">${fmtNum((matrix[rIdx] && matrix[rIdx][cIdx]) || 0)}</td>`;
+    });
+    tbody += `<td class="num total-col">${fmtNum(rowTotals[rIdx] || 0)}</td></tr>`;
+  });
+  if (colTotals.length) {
+    tbody += `<tr class="tfoot-row"><td><strong>Итого (уник.)</strong></td>`;
+    colTotals.forEach((v) => { tbody += `<td class="num"><strong>${fmtNum(v)}</strong></td>`; });
+    tbody += `<td class="num total-col"><strong>${fmtNum(data.total_distinct_entities || 0)}</strong></td></tr>`;
+  }
+  return `<div class="table-scroll"><table class="data-table"><thead>${thead}</thead><tbody>${tbody}</tbody></table></div>`;
+}
+
+function renderProfileView(data) {
+  if (data.comparison && Array.isArray(data.comparison)) {
+    const items = data.comparison.slice(0, 25);
+    if (!items.length) {
+      return `<div class="empty-box">Нет признаков, прошедших фильтр min_support для сравнения когорт.</div>`;
+    }
+    let rowsHtml = '';
+    items.forEach((it) => {
+      const pA = Number(it.freq_a_pct || 0);
+      const pB = Number(it.freq_b_pct || 0);
+      const sig = it.fdr_q !== null && it.fdr_q !== undefined && Number(it.fdr_q) < 0.05;
+      rowsHtml += `
         <tr>
-          <td><strong>${K(s.label)}</strong> <code>${K(s.concept_code)}</code></td>
-          <td class="num">${ee(s.count_a)} (${c.toFixed(1)}%)</td>
-          <td class="num">${ee(s.count_b)} (${l.toFixed(1)}%)</td>
+          <td><strong>${esc(it.label)}</strong> <code>${esc(it.concept_code)}</code></td>
+          <td class="num">${fmtNum(it.count_a)} (${pA.toFixed(1)}%)</td>
+          <td class="num">${fmtNum(it.count_b)} (${pB.toFixed(1)}%)</td>
           <td>
             <div class="dual-bar">
-              <span class="bar-a" style="width:${Math.min(100,c)}%" title="\u041A\u043E\u0433\u043E\u0440\u0442\u0430 A: ${c.toFixed(1)}%"></span>
-              <span class="bar-b" style="width:${Math.min(100,l)}%" title="\u041A\u043E\u0433\u043E\u0440\u0442\u0430 B: ${l.toFixed(1)}%"></span>
+              <span class="bar-a" style="width:${Math.min(100, pA)}%" title="Когорта A: ${pA.toFixed(1)}%"></span>
+              <span class="bar-b" style="width:${Math.min(100, pB)}%" title="Когорта B: ${pB.toFixed(1)}%"></span>
             </div>
           </td>
-          <td class="num">${s.odds_ratio!=null?Number(s.odds_ratio).toFixed(2):"\u2014"}</td>
-          <td class="num">${d?`<span class="badge-sig">q=${Number(s.fdr_q).toFixed(3)}</span>`:s.fdr_q!=null?Number(s.fdr_q).toFixed(3):"\u2014"}</td>
+          <td class="num">${it.odds_ratio != null ? Number(it.odds_ratio).toFixed(2) : '—'}</td>
+          <td class="num">${sig ? `<span class="badge-sig">q=${Number(it.fdr_q).toFixed(3)}</span>` : (it.fdr_q != null ? Number(it.fdr_q).toFixed(3) : '—')}</td>
         </tr>
-      `}),`
+      `;
+    });
+    return `
       <div class="meta-pills">
-        <span class="pill">\u041A\u043E\u0433\u043E\u0440\u0442\u0430 A: <strong>${ee(e.reviewed_patients_a)}</strong> \u043F\u0440\u043E\u0432\u0435\u0440\u0435\u043D\u043D\u044B\u0445 \u043F\u0430\u0446\u0438\u0435\u043D\u0442\u043E\u0432</span>
-        <span class="pill">\u041A\u043E\u0433\u043E\u0440\u0442\u0430 B: <strong>${ee(e.reviewed_patients_b)}</strong> \u043F\u0440\u043E\u0432\u0435\u0440\u0435\u043D\u043D\u044B\u0445 \u043F\u0430\u0446\u0438\u0435\u043D\u0442\u043E\u0432</span>
-        <span class="pill">\u041F\u0435\u0440\u0435\u0441\u0435\u0447\u0435\u043D\u0438\u0435 \u0438\u0441\u043A\u043B\u044E\u0447\u0435\u043D\u043E: <strong>${ee(e.overlap_patients_excluded||0)}</strong></span>
+        <span class="pill">Когорта A: <strong>${fmtNum(data.reviewed_patients_a)}</strong> проверенных пациентов</span>
+        <span class="pill">Когорта B: <strong>${fmtNum(data.reviewed_patients_b)}</strong> проверенных пациентов</span>
+        <span class="pill">Пересечение исключено: <strong>${fmtNum(data.overlap_patients_excluded || 0)}</strong></span>
       </div>
       <div class="table-scroll">
         <table class="data-table">
-          <thead><tr><th>\u041F\u0440\u0438\u0437\u043D\u0430\u043A HPO</th><th class="num">\u041A\u043E\u0433\u043E\u0440\u0442\u0430 A</th><th class="num">\u041A\u043E\u0433\u043E\u0440\u0442\u0430 B</th><th>\u0414\u043E\u043B\u0438 A / B</th><th class="num">OR</th><th class="num">BH-FDR q</th></tr></thead>
-          <tbody>${a}</tbody>
+          <thead><tr><th>Признак HPO</th><th class="num">Когорта A</th><th class="num">Когорта B</th><th>Доли A / B</th><th class="num">OR</th><th class="num">BH-FDR q</th></tr></thead>
+          <tbody>${rowsHtml}</tbody>
         </table>
       </div>
-    `}let t=e.present_findings||[],i=e.absent_findings||[],o=`
+    `;
+  }
+
+  const present = data.present_findings || [];
+  const absent = data.absent_findings || [];
+  let html = `
     <div class="meta-pills">
-      <span class="pill">\u041F\u0430\u0446\u0438\u0435\u043D\u0442\u043E\u0432 \u0432 \u043A\u043E\u0433\u043E\u0440\u0442\u0435: <strong>${ee(e.cohort_patients_total)}</strong></span>
-      <span class="pill">\u0421 \u0437\u0430\u0432\u0435\u0440\u0448\u0451\u043D\u043D\u043E\u0439 \u0432\u0440\u0430\u0447\u0435\u0431\u043D\u043E\u0439 \u0440\u0435\u0432\u0438\u0437\u0438\u0435\u0439 (\u0437\u043D\u0430\u043C\u0435\u043D\u0430\u0442\u0435\u043B\u044C): <strong>${ee(e.reviewed_patients_count)}</strong></span>
-      <span class="pill">\u0418\u0441\u0442\u043E\u0447\u043D\u0438\u043A \u043E\u0442\u0440\u0438\u0446\u0430\u043D\u0438\u0439: <code>${K(e.absent_source||"reviewed_finding")}</code></span>
+      <span class="pill">Пациентов в когорте: <strong>${fmtNum(data.cohort_patients_total)}</strong></span>
+      <span class="pill">С завершённой врачебной ревизией (знаменатель): <strong>${fmtNum(data.reviewed_patients_count)}</strong></span>
+      <span class="pill">Источник отрицаний: <code>${esc(data.absent_source || 'reviewed_finding')}</code></span>
     </div>
-  `,n=(r,a,s)=>{if(!r.length)return`<div class="sub-empty">${K(s)}: \u043D\u0435\u0442 \u0434\u0430\u043D\u043D\u044B\u0445.</div>`;let c="";return r.slice(0,20).forEach(l=>{let d=Number(l.frequency_pct||0),p=l.by_role?Object.entries(l.by_role).map(([f,h])=>`${K(f)}: ${ee(h)}`).join(", "):"";c+=`
+  `;
+  const renderList = (arr, tone, title) => {
+    if (!arr.length) return `<div class="sub-empty">${esc(title)}: нет данных.</div>`;
+    let trs = '';
+    arr.slice(0, 20).forEach((f) => {
+      const pct = Number(f.frequency_pct || 0);
+      const roles = f.by_role
+        ? Object.entries(f.by_role).map(([k, v]) => `${esc(k)}: ${fmtNum(v)}`).join(', ')
+        : '';
+      trs += `
         <tr>
-          <td><strong>${K(l.label)}</strong> <code>${K(l.concept_code)}</code>${p?`<div class="role-sub">${p}</div>`:""}</td>
-          <td class="num">${ee(l.patient_count)}</td>
-          <td class="num">${d.toFixed(1)}%</td>
-          <td style="width:160px"><div class="single-bar"><span class="${a}" style="width:${Math.min(100,d)}%"></span></div></td>
+          <td><strong>${esc(f.label)}</strong> <code>${esc(f.concept_code)}</code>${roles ? `<div class="role-sub">${roles}</div>` : ''}</td>
+          <td class="num">${fmtNum(f.patient_count)}</td>
+          <td class="num">${pct.toFixed(1)}%</td>
+          <td style="width:160px"><div class="single-bar"><span class="${tone}" style="width:${Math.min(100, pct)}%"></span></div></td>
         </tr>
-      `}),`
-      <h4 class="sub-head">${K(s)}</h4>
-      <div class="table-scroll"><table class="data-table"><thead><tr><th>\u041F\u0440\u0438\u0437\u043D\u0430\u043A HPO</th><th class="num">\u041F\u0430\u0446\u0438\u0435\u043D\u0442\u043E\u0432</th><th class="num">\u0427\u0430\u0441\u0442\u043E\u0442\u0430</th><th>\u0414\u043E\u043B\u044F</th></tr></thead><tbody>${c}</tbody></table></div>
-    `};return o+=n(t,"bar-present","\u041F\u043E\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0451\u043D\u043D\u044B\u0435 \u043F\u0440\u0438\u0437\u043D\u0430\u043A\u0438 (\u041D\u0430\u043B\u0438\u0447\u0438\u0435 / present)"),o+=n(i,"bar-absent","\u0418\u0441\u043A\u043B\u044E\u0447\u0451\u043D\u043D\u044B\u0435 \u0432\u0440\u0430\u0447\u043E\u043C \u043F\u0440\u0438\u0437\u043D\u0430\u043A\u0438 (\u041E\u0442\u0440\u0438\u0446\u0430\u043D\u0438\u0435 / absent)"),o}function AR(e){let t=e.datamarts||[],i=e.suggested_axes||[],o=t.map(r=>`<option value="${K(r.slug)}" ${r.slug===e.selected_data_mart?"selected":""}>${K(r.name)} (${K(r.slug)})</option>`).join(""),n=i.map(r=>`<option value="${K(r.path)}">${K(r.name)} [${K(r.path)}]</option>`).join("");return`
+      `;
+    });
+    return `
+      <h4 class="sub-head">${esc(title)}</h4>
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>Признак HPO</th><th class="num">Пациентов</th><th class="num">Частота</th><th>Доля</th></tr></thead><tbody>${trs}</tbody></table></div>
+    `;
+  };
+  html += renderList(present, 'bar-present', 'Подтверждённые признаки (Наличие / present)');
+  html += renderList(absent, 'bar-absent', 'Исключённые врачом признаки (Отрицание / absent)');
+  return html;
+}
+
+function renderSimilarView(data) {
+  const results = Array.isArray(data.results) ? data.results : [];
+  const qProf = data.query_profile || {};
+  const slots = Array.isArray(qProf.slots) ? qProf.slots : [];
+  const src = data.source_entity;
+  const modeMap = {
+    similarity: 'Похожие профили (Phenomizer, θ=0.75)',
+    routing: 'Подбор исполнителя / врача (Маршрутизация, θ=1.0)',
+    symmetric: 'Симметричная близость (1-в-1, θ=0.50)',
+  };
+
+  let headerPills = `<div class="meta-pills">
+    <span class="pill pill-ok">Режим: <strong>${esc(modeMap[data.mode] || data.mode || 'similarity')}</strong></span>
+    ${src && src.id != null ? `<span class="pill">Эталон: <strong>${esc(src.entity_name || ('#' + src.id))}</strong> (#${esc(src.id)})</span>` : ''}
+    <span class="pill">Слотов запроса: <strong>${fmtNum(qProf.slots_count ?? slots.length)}</strong> · осей: <strong>${fmtNum(qProf.axes_count ?? 1)}</strong></span>
+  </div>`;
+
+  if (!results.length) {
+    return headerPills + `<div class="empty-box">В выбранной витрине не найдено кандидатов выше порога min_score.</div>`;
+  }
+
+  const selIdx = Math.min(Math.max(0, selectedSimIndex), results.length - 1);
+  let rowsHtml = '';
+  results.forEach((item, idx) => {
+    const ent = item.entity || {};
+    const sim = item.similarity || {};
+    const pct = Number(sim.score_pct ?? ((sim.score || 0) * 100));
+    const exactCnt = (sim.exact_matches || []).length;
+    const genCnt = (sim.generalized_matches || []).length;
+    const matchedTot = Math.max(1, exactCnt + genCnt);
+    const exactW = Math.min(100, pct * (exactCnt / matchedTot));
+    const genW = Math.max(0, Math.min(100 - exactW, pct - exactW));
+    const activeCls = idx === selIdx ? ' sim-row-active' : '';
+    const title = ent.entity_name || `#${ent.id}`;
+    rowsHtml += `
+      <div class="sim-row${activeCls}" data-sim-idx="${idx}">
+        <div class="sim-row-label" title="${esc(title)} (id=${esc(ent.id)})">
+          <span class="sim-rank">${idx + 1}.</span>
+          <span class="sim-name">${esc(title)}</span>
+        </div>
+        <div class="sim-bar-track" title="Точно: ${exactCnt} · Близко по дереву: ${genCnt}">
+          <span class="sim-bar-exact" style="width:${exactW.toFixed(1)}%"></span>
+          <span class="sim-bar-gen" style="width:${genW.toFixed(1)}%"></span>
+        </div>
+        <div class="sim-row-score">
+          <strong>${pct.toFixed(1)}%</strong>
+          <span class="sim-slots-sub">${fmtNum(sim.matched_slots || 0)}/${fmtNum(sim.total_slots || 0)}</span>
+        </div>
+      </div>
+    `;
+  });
+
+  const inspected = results[selIdx] || {};
+  const iEnt = inspected.entity || {};
+  const iSim = inspected.similarity || {};
+  const dirIcons = { broader: '↑ обобщ.', narrower: '↓ подтип', sideways: '↔ MICA' };
+
+  const exactChips = (iSim.exact_matches || [])
+    .map((m) => `<span class="sim-chip sim-chip-exact" title="${esc(m.path)} (IC=${esc(m.ic)})">✓ ${esc(m.name)}</span>`)
+    .join('');
+  const genChips = (iSim.generalized_matches || [])
+    .map((gm) => {
+      const d = dirIcons[gm.direction] || '≈';
+      const mica = gm.mica_term && gm.direction === 'sideways' ? ` · MICA: ${gm.mica_term}` : '';
+      return `<span class="sim-chip sim-chip-gen" title="${esc(gm.query_term)} → ${esc(gm.matched_term)}${esc(mica)} (${esc(gm.similarity)})">${esc(d)}: ${esc(gm.matched_term)} <em>(${Math.round(Number(gm.similarity || 0) * 100)}%)</em></span>`;
+    })
+    .join('');
+  const missChips = (iSim.missing_terms || [])
+    .map((mt) => `<span class="sim-chip sim-chip-miss">− ${esc(mt)}</span>`)
+    .join('');
+  const confChips = (iSim.xor_conflicts || [])
+    .map((cf) => `<span class="sim-chip sim-chip-conf">⚠ ${esc(cf)}</span>`)
+    .join('');
+
+  return `
+    ${headerPills}
+    <div class="legend-bar">
+      <span class="legend-item"><i style="background:#0f766e"></i>Точное совпадение узла</span>
+      <span class="legend-item"><i style="background:#0284c7"></i>Обобщение / подтип / общий предок MICA (Lin-IC)</span>
+      <span class="legend-item" style="margin-left:auto;color:var(--color-text-secondary,#64748b)">Кликните строку для расшифровки</span>
+    </div>
+    <div class="sim-list">${rowsHtml}</div>
+    <div class="sim-detail-box">
+      <div class="sim-detail-head">
+        <strong>#${selIdx + 1} ${esc(iEnt.entity_name || ('#' + iEnt.id))}</strong>
+        <span>Сходство: <strong>${Number(iSim.score_pct ?? 0).toFixed(1)}%</strong> · слотов: ${fmtNum(iSim.matched_slots || 0)}/${fmtNum(iSim.total_slots || 0)} · осей: ${fmtNum(iSim.covered_axes || 0)}/${fmtNum(iSim.total_axes || 0)}</span>
+      </div>
+      <div class="sim-chips">
+        ${exactChips}${genChips}${missChips}${confChips}
+      </div>
+    </div>
+  `;
+}
+
+function renderWorkspaceView(data) {
+  const marts = data.datamarts || [];
+  const axes = data.suggested_axes || [];
+  const dmOpts = marts
+    .map((m) => `<option value="${esc(m.slug)}" ${m.slug === data.selected_data_mart ? 'selected' : ''}>${esc(m.name)} (${esc(m.slug)})</option>`)
+    .join('');
+  const axisOpts = axes
+    .map((a) => `<option value="${esc(a.path)}">${esc(a.name)} [${esc(a.path)}]</option>`)
+    .join('');
+
+  return `
     <div class="workspace-form">
       <div class="form-row">
-        <label>\u0412\u0438\u0442\u0440\u0438\u043D\u0430 \u0434\u0430\u043D\u043D\u044B\u0445
-          <select id="ws-dm">${o}</select>
+        <label>Витрина данных
+          <select id="ws-dm">${dmOpts}</select>
         </label>
-        <label>\u0421\u0442\u0440\u043E\u043A\u0438 / \u0441\u0435\u0440\u0438\u0438 (\u043E\u0441\u044C Y)
-          <input id="ws-rows" list="ws-axes-list" placeholder="\u043D\u0430\u043F\u0440\u0438\u043C\u0435\u0440 orphan-diseases \u0438\u043B\u0438 stand-themes/kinship-role" value="${i[0]?K(i[0].path):"added-year"}"/>
+        <label>Строки / серии (ось Y)
+          <input id="ws-rows" list="ws-axes-list" placeholder="например orphan-diseases или stand-themes/kinship-role" value="${axes[0] ? esc(axes[0].path) : 'added-year'}"/>
         </label>
-        <label>\u0421\u0442\u043E\u043B\u0431\u0446\u044B (\u043E\u0441\u044C X, \u043D\u0435\u043E\u0431\u044F\u0437.)
-          <input id="ws-cols" list="ws-axes-list" placeholder="\u043D\u0430\u043F\u0440\u0438\u043C\u0435\u0440 added-year \u0438\u043B\u0438 added-month" value=""/>
+        <label>Столбцы (ось X, необяз.)
+          <input id="ws-cols" list="ws-axes-list" placeholder="например added-year или added-month" value=""/>
         </label>
-        <datalist id="ws-axes-list">${n}</datalist>
+        <datalist id="ws-axes-list">${axisOpts}</datalist>
       </div>
       <div class="form-actions">
-        <button type="button" id="ws-run-btn" class="btn-primary">\u041F\u043E\u0441\u0442\u0440\u043E\u0438\u0442\u044C \u0441\u0440\u0435\u0437</button>
+        <button type="button" id="ws-run-btn" class="btn-primary">Построить срез</button>
       </div>
     </div>
-  `}function UR(e){let t=e.rows||[],i=e.cols||[],o=e.matrix||[],n=e.row_totals||[],r=s=>`"${String(s??"").replace(/"/g,'""')}"`,a=[];return i.length?(a.push([r(e.rows_axis&&e.rows_axis.name||"Row"),...i.map(s=>r(s.name)),'"Distinct_Total"'].join(",")),t.forEach((s,c)=>{a.push([r(s.name),...(o[c]||[]).map(l=>Number(l||0)),Number(n[c]||0)].join(","))})):(a.push(['"Bucket"','"Path"','"Count"'].join(",")),t.forEach((s,c)=>{a.push([r(s.name),r(s.path),Number(n[c]||0)].join(","))})),a.join(`
-`)}function Jy(e,t,i){let o=new Blob([e],{type:i}),n=URL.createObjectURL(o),r=document.createElement("a");r.href=n,r.download=t,document.body.appendChild(r),r.click(),r.remove(),setTimeout(()=>URL.revokeObjectURL(n),1e3)}function Du(e){We=e;let t=document.getElementById("app");if(!t)return;if(!e){t.innerHTML='<div class="card"><div class="empty-box">\u041E\u0436\u0438\u0434\u0430\u043D\u0438\u0435 \u0434\u0430\u043D\u043D\u044B\u0445 \u0441\u0440\u0435\u0437\u0430 EDW\u2026</div></div>';return}if(e.truncated){t.innerHTML=`<div class="card"><div class="empty-box">${K(e.message)}</div></div>`;return}let i=e.view_kind||"pivot";tt==="auto"&&(tt=TR(e));let o=i==="pivot"||i==="timeline",n=Array.isArray(e.cols)&&e.cols.length>0,r=!!(Hg&&Hg.updateModelContext),a="";o&&(a=`<div class="btn-group">${[["bar","\u0421\u0442\u043E\u043B\u0431\u0446\u044B"],...n?[["line","\u041B\u0438\u043D\u0438\u0438"],["stacked","\u0421\u0442\u0435\u043A"],["heatmap","Heatmap"]]:[],["table","\u0422\u0430\u0431\u043B\u0438\u0446\u0430"]].map(([v,$])=>`<button type="button" data-mode="${v}" class="btn-tab ${tt===v?"active":""}">${$}</button>`).join("")}</div>`);let s="";i==="workspace"?s=AR(e):i==="profile"?s=jR(e):tt==="table"?s=Hy(e):tt==="heatmap"?s=CR(e):s=OR(e,tt);let c=[];if(e.bucket_semantics&&c.push(e.bucket_semantics==="exclusive"?'<span class="pill pill-ok">\u041A\u043E\u0440\u0437\u0438\u043D\u044B \u0432\u0437\u0430\u0438\u043C\u043E\u0438\u0441\u043A\u043B\u044E\u0447\u0430\u044E\u0449\u0438\u0435 (XOR)</span>':'<span class="pill pill-warn">\u041A\u043E\u0440\u0437\u0438\u043D\u044B \u043F\u0435\u0440\u0435\u0441\u0435\u043A\u0430\u044E\u0449\u0438\u0435\u0441\u044F (OR: \u043E\u0431\u044A\u0435\u043A\u0442 \u043C\u043E\u0436\u0435\u0442 \u0432\u0445\u043E\u0434\u0438\u0442\u044C \u0432 \u043D\u0435\u0441\u043A\u043E\u043B\u044C\u043A\u043E \u0433\u0440\u0443\u043F\u043F)</span>'),e.status_breakdown_totals){let h=e.status_breakdown_totals;c.push(`<span class="pill">\u0421\u0442\u0430\u0442\u0443\u0441\u044B \u0434\u0438\u0430\u0433\u043D\u043E\u0437\u043E\u0432: \u043F\u043E\u0434\u0442\u0432. <strong>${ee(h.confirmed||0)}</strong> \xB7 \u043F\u0440\u0435\u0434\u043F\u043E\u043B. <strong>${ee(h.suspected||0)}</strong> \xB7 \u043D\u0435\u0443\u0442\u043E\u0447\u043D. <strong>${ee(h.unknown||0)}</strong></span>`)}e.unassigned_count&&e.unassigned_count.rows!=null&&c.push(`<span class="pill">\u0411\u0435\u0437 \u0442\u0435\u0433\u0430 \u0441\u0442\u0440\u043E\u043A\u0438: <strong>${ee(e.unassigned_count.rows)}</strong></span>`),t.innerHTML=`
+  `;
+}
+
+function toCsv(data) {
+  const rows = data.rows || [];
+  const cols = data.cols || [];
+  const matrix = data.matrix || [];
+  const rowTotals = data.row_totals || [];
+  const escCsv = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+  const lines = [];
+  if (cols.length) {
+    lines.push([escCsv((data.rows_axis && data.rows_axis.name) || 'Row'), ...cols.map((c) => escCsv(c.name)), '"Distinct_Total"'].join(','));
+    rows.forEach((r, i) => {
+      lines.push([escCsv(r.name), ...(matrix[i] || []).map((v) => Number(v || 0)), Number(rowTotals[i] || 0)].join(','));
+    });
+  } else {
+    lines.push(['"Bucket"', '"Path"', '"Count"'].join(','));
+    rows.forEach((r, i) => {
+      lines.push([escCsv(r.name), escCsv(r.path), Number(rowTotals[i] || 0)].join(','));
+    });
+  }
+  return lines.join('\n');
+}
+
+function downloadBlob(content, filename, mime) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function render(data) {
+  currentData = data;
+  const root = document.getElementById('app');
+  if (!root) return;
+  if (!data) {
+    root.innerHTML = `<div class="card"><div class="empty-box">Ожидание данных среза EDW…</div></div>`;
+    return;
+  }
+  if (data.truncated) {
+    root.innerHTML = `<div class="card"><div class="empty-box">${esc(data.message)}</div></div>`;
+    return;
+  }
+
+  const kind = data.view_kind || 'pivot';
+  if (activeMode === 'auto') {
+    activeMode = pickDefaultMode(data);
+  }
+
+  const showChartSwitcher = kind === 'pivot' || kind === 'timeline';
+  const hasCols = Array.isArray(data.cols) && data.cols.length > 0;
+  const canUpdateCtx = Boolean(hostCaps && hostCaps.updateModelContext);
+
+  let modeButtons = '';
+  if (showChartSwitcher) {
+    const modes = [
+      ['bar', 'Столбцы'],
+      ...(hasCols ? [['line', 'Линии'], ['stacked', 'Стек'], ['heatmap', 'Heatmap']] : []),
+      ['table', 'Таблица'],
+    ];
+    modeButtons = `<div class="btn-group">${modes
+      .map(([m, lbl]) => `<button type="button" data-mode="${m}" class="btn-tab ${activeMode === m ? 'active' : ''}">${lbl}</button>`)
+      .join('')}</div>`;
+  }
+
+  let bodyHtml = '';
+  if (kind === 'workspace') {
+    bodyHtml = renderWorkspaceView(data);
+  } else if (kind === 'profile') {
+    bodyHtml = renderProfileView(data);
+  } else if (kind === 'similar') {
+    bodyHtml = renderSimilarView(data);
+  } else {
+    if (activeMode === 'table') bodyHtml = renderTable(data);
+    else if (activeMode === 'heatmap') bodyHtml = renderHeatmap(data);
+    else bodyHtml = renderLineOrBarSvg(data, activeMode);
+  }
+
+  const extraMeta = [];
+  if (data.bucket_semantics) {
+    extraMeta.push(
+      data.bucket_semantics === 'exclusive'
+        ? '<span class="pill pill-ok">Корзины взаимоисключающие (XOR)</span>'
+        : '<span class="pill pill-warn">Корзины пересекающиеся (OR: объект может входить в несколько групп)</span>'
+    );
+  }
+  if (data.status_breakdown_totals) {
+    const sb = data.status_breakdown_totals;
+    extraMeta.push(
+      `<span class="pill">Статусы диагнозов: подтв. <strong>${fmtNum(sb.confirmed || 0)}</strong> · предпол. <strong>${fmtNum(sb.suspected || 0)}</strong> · неуточн. <strong>${fmtNum(sb.unknown || 0)}</strong></span>`
+    );
+  }
+  if (data.unassigned_count && data.unassigned_count.rows != null) {
+    extraMeta.push(`<span class="pill">Без тега строки: <strong>${fmtNum(data.unassigned_count.rows)}</strong></span>`);
+  }
+
+  root.innerHTML = `
     <div class="card">
       <div class="card-header">
         <div>
-          <h3 class="card-title">${K(e.title||"\u0410\u043D\u0430\u043B\u0438\u0442\u0438\u0447\u0435\u0441\u043A\u0438\u0439 \u0441\u0440\u0435\u0437 EDW")}</h3>
-          ${e.subtitle?`<div class="card-subtitle">${K(e.subtitle)}</div>`:""}
+          <h3 class="card-title">${esc(data.title || 'Аналитический срез EDW')}</h3>
+          ${data.subtitle ? `<div class="card-subtitle">${esc(data.subtitle)}</div>` : ''}
         </div>
         <div class="header-controls">
-          ${a}
-          ${o?'<button type="button" id="btn-csv" class="btn-ghost" title="\u0421\u043A\u0430\u0447\u0430\u0442\u044C CSV">CSV</button>':""}
-          ${o&&tt!=="table"&&tt!=="heatmap"?'<button type="button" id="btn-svg" class="btn-ghost" title="\u0421\u043A\u0430\u0447\u0430\u0442\u044C SVG">SVG</button>':""}
-          ${r&&i!=="workspace"?'<button type="button" id="btn-ctx" class="btn-ghost" title="\u041F\u0440\u0438\u043A\u0440\u0435\u043F\u0438\u0442\u044C \u0441\u0440\u0435\u0437 \u043A \u0441\u043B\u0435\u0434\u0443\u044E\u0449\u0435\u043C\u0443 \u0441\u043E\u043E\u0431\u0449\u0435\u043D\u0438\u044E">+ \u0412 \u043A\u043E\u043D\u0442\u0435\u043A\u0441\u0442</button>':""}
+          ${modeButtons}
+          ${showChartSwitcher ? `<button type="button" id="btn-csv" class="btn-ghost" title="Скачать CSV">CSV</button>` : ''}
+          ${showChartSwitcher && activeMode !== 'table' && activeMode !== 'heatmap' ? `<button type="button" id="btn-svg" class="btn-ghost" title="Скачать SVG">SVG</button>` : ''}
+          ${canUpdateCtx && kind !== 'workspace' ? `<button type="button" id="btn-ctx" class="btn-ghost" title="Прикрепить срез к следующему сообщению">+ В контекст</button>` : ''}
         </div>
       </div>
-      ${c.length?`<div class="meta-pills">${c.join("")}</div>`:""}
-      <div class="card-body">${s}</div>
-      ${NR(e.telemetry)}
+      ${extraMeta.length ? `<div class="meta-pills">${extraMeta.join('')}</div>` : ''}
+      <div class="card-body">${bodyHtml}</div>
+      ${renderTelemetryBar(data.telemetry)}
     </div>
-  `,t.querySelectorAll("[data-mode]").forEach(h=>{h.addEventListener("click",()=>{tt=h.getAttribute("data-mode")||"bar",Du(We)})});let l=document.getElementById("btn-csv");l&&l.addEventListener("click",()=>{Jy(UR(We),"edw_slice.csv","text/csv;charset=utf-8")});let d=document.getElementById("btn-svg");d&&d.addEventListener("click",()=>{let h=t.querySelector("svg.chart-svg");h&&Jy(h.outerHTML,"edw_chart.svg","image/svg+xml;charset=utf-8")});let p=document.getElementById("btn-ctx");p&&p.addEventListener("click",async()=>{let h=We.title||"\u0421\u0440\u0435\u0437 EDW",v=JSON.stringify({title:We.title,data_mart:We.data_mart,bucket_semantics:We.bucket_semantics,total_distinct_entities:We.total_distinct_entities,rows:(We.rows||[]).slice(0,15),cols:(We.cols||[]).slice(0,15),row_totals:(We.row_totals||[]).slice(0,15)},null,2);try{await sn.updateModelContext({content:[{type:"text",text:`\u0412\u044B\u0431\u0440\u0430\u043D\u043D\u044B\u0439 \u0430\u043D\u0430\u043B\u0438\u0442\u0438\u0447\u0435\u0441\u043A\u0438\u0439 \u0441\u0440\u0435\u0437 EDW:
-${v}`,_meta:{"com.google.antigravity/ui":{label:h}}}]}),p.textContent="\u2713 \u041F\u0440\u0438\u043A\u0440\u0435\u043F\u043B\u0435\u043D\u043E"}catch{p.textContent="\u041E\u0448\u0438\u0431\u043A\u0430"}});let f=document.getElementById("ws-run-btn");f&&f.addEventListener("click",async()=>{let h=document.getElementById("ws-dm")?.value||"",v=document.getElementById("ws-rows")?.value.trim()||"",$=document.getElementById("ws-cols")?.value.trim()||"";if(v){f.disabled=!0,f.textContent="\u041F\u043E\u0441\u0442\u0440\u043E\u0435\u043D\u0438\u0435\u2026";try{let y=await sn.callServerTool({name:"edw_pivot",arguments:{data_mart:h||void 0,rows:v,cols:$||void 0}});tt="auto",y&&y.structuredContent&&Du(y.structuredContent)}catch(y){f.disabled=!1,f.textContent=`\u041E\u0448\u0438\u0431\u043A\u0430: ${y?.message||y}`}}})}sn.ontoolinput=({arguments:e})=>{tt="auto",ER(e)};sn.ontoolresult=e=>{tt="auto",Du(e&&e.structuredContent||null)};sn.onhostcontextchanged=e=>{e?.theme&&Bg(e.theme),e?.styles?.variables&&Jg(e.styles.variables)};(async()=>{try{await sn.connect(),Hg=sn.getHostCapabilities()||{};let e=sn.getHostContext();e?.theme&&Bg(e.theme),e?.styles?.variables&&Jg(e.styles.variables),We&&Du(We)}catch{}})();})();
+  `;
+
+  root.querySelectorAll('[data-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeMode = btn.getAttribute('data-mode') || 'bar';
+      render(currentData);
+    });
+  });
+
+  root.querySelectorAll('[data-sim-idx]').forEach((rowEl) => {
+    rowEl.addEventListener('click', () => {
+      selectedSimIndex = Number(rowEl.getAttribute('data-sim-idx') || 0);
+      render(currentData);
+    });
+  });
+
+  const csvBtn = document.getElementById('btn-csv');
+  if (csvBtn) {
+    csvBtn.addEventListener('click', () => {
+      downloadBlob(toCsv(currentData), 'edw_slice.csv', 'text/csv;charset=utf-8');
+    });
+  }
+
+  const svgBtn = document.getElementById('btn-svg');
+  if (svgBtn) {
+    svgBtn.addEventListener('click', () => {
+      const svgEl = root.querySelector('svg.chart-svg');
+      if (svgEl) {
+        downloadBlob(svgEl.outerHTML, 'edw_chart.svg', 'image/svg+xml;charset=utf-8');
+      }
+    });
+  }
+
+  const ctxBtn = document.getElementById('btn-ctx');
+  if (ctxBtn) {
+    ctxBtn.addEventListener('click', async () => {
+      const label = currentData.title || 'Срез EDW';
+      const summary = JSON.stringify(
+        {
+          title: currentData.title,
+          data_mart: currentData.data_mart,
+          bucket_semantics: currentData.bucket_semantics,
+          total_distinct_entities: currentData.total_distinct_entities,
+          rows: (currentData.rows || []).slice(0, 15),
+          cols: (currentData.cols || []).slice(0, 15),
+          row_totals: (currentData.row_totals || []).slice(0, 15),
+        },
+        null,
+        2
+      );
+      try {
+        await app.updateModelContext({
+          content: [
+            {
+              type: 'text',
+              text: `Выбранный аналитический срез EDW:\n${summary}`,
+              _meta: { 'com.google.antigravity/ui': { label } },
+            },
+          ],
+        });
+        ctxBtn.textContent = '✓ Прикреплено';
+      } catch (_err) {
+        ctxBtn.textContent = 'Ошибка';
+      }
+    });
+  }
+
+  const wsRunBtn = document.getElementById('ws-run-btn');
+  if (wsRunBtn) {
+    wsRunBtn.addEventListener('click', async () => {
+      const dm = document.getElementById('ws-dm')?.value || '';
+      const r = document.getElementById('ws-rows')?.value.trim() || '';
+      const c = document.getElementById('ws-cols')?.value.trim() || '';
+      if (!r) return;
+      wsRunBtn.disabled = true;
+      wsRunBtn.textContent = 'Построение…';
+      try {
+        const res = await app.callServerTool({
+          name: 'edw_pivot',
+          arguments: {
+            data_mart: dm || undefined,
+            rows: r,
+            cols: c || undefined,
+          },
+        });
+        activeMode = 'auto';
+        if (res && res.structuredContent) {
+          render(res.structuredContent);
+        }
+      } catch (err) {
+        wsRunBtn.disabled = false;
+        wsRunBtn.textContent = `Ошибка: ${err?.message || err}`;
+      }
+    });
+  }
+}
+
+app.ontoolinput = ({ arguments: args }) => {
+  activeMode = 'auto';
+  selectedSimIndex = 0;
+  renderLoading(args);
+};
+
+app.ontoolresult = (result) => {
+  activeMode = 'auto';
+  selectedSimIndex = 0;
+  render((result && result.structuredContent) || null);
+};
+
+app.onhostcontextchanged = (ctx) => {
+  if (ctx?.theme) applyDocumentTheme(ctx.theme);
+  if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+};
+
+(async () => {
+  try {
+    await app.connect();
+    hostCaps = app.getHostCapabilities() || {};
+    const ctx = app.getHostContext();
+    if (ctx?.theme) applyDocumentTheme(ctx.theme);
+    if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+    if (currentData) render(currentData);
+  } catch (_err) {
+    // Standalone preview fallback
+  }
+})();
+})();
 /*! Bundled license information:
 
 @modelcontextprotocol/client/dist/src-4TMN2cj3.mjs:

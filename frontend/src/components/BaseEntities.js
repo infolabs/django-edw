@@ -98,10 +98,21 @@ class BaseEntities extends Component {
 
     this.props.actions.notifyLoadingEntities();
 
+    const dataMartHashData = getDatamartsData()[entry_point_id];
+    if (dataMartHashData?.similar_to) {
+      request_options.similar_to = dataMartHashData.similar_to;
+      this.props.actions.getEntities({
+        mart_id: entry_point_id,
+        options_obj: request_options,
+        subj_ids,
+        options_arr,
+      });
+      return;
+    }
+
     if (!hasTermsTree) {
-      const dataMartData = getDatamartsData()[entry_point_id];
-      if (dataMartData?.offset && dataMartData.offset !== request_options.offset) {
-        request_options.offset = dataMartData.offset;
+      if (dataMartHashData?.offset && dataMartHashData.offset !== request_options.offset) {
+        request_options.offset = dataMartHashData.offset;
         this.props.actions.getEntities({
           mart_id: entry_point_id,
           options_obj: request_options,

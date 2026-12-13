@@ -9,7 +9,7 @@ Unlike traditional split architectures where transactional CRUD apps, faceted se
 1. **Polymorphic Master Entities (`Entity`)** — typed domain models (`django-polymorphic`) with `django-fsm-2` lifecycles, typed relations (`EntityRelation`), dynamic characteristics/marks, and batch-prefetched REST serialization.
 2. **Boolean Semantic Classification Tree (`Term`)** — an MPTT hierarchy where every node simultaneously acts as a controlled-vocabulary concept, a dynamic UI facet, a folder composition rule (`OR`, `XOR`, `AND`), an argument to first-class boolean negation (`NOT`), or an exact-match ontology anchor (`system_flags.exact_match`).
 3. **Declarative Data Marts (`DataMart`)** — zero-SQL projections defined by positive `terms` and negative `exclude_terms` that serve **simultaneously** as a human faceted web view, a server-side analytical REST/pivot endpoint, and a sandboxed authorization boundary for AI agents (`data_mart_principal_scope`).
-4. **Native MCP Analytics & Managed CRUD Layer (`mcp/edw_mcp/`)** — a zero-dependency Model Context Protocol server and interactive MCP App (`ui://edw-mcp/analytics.html`) with **10 universal tools** (6 analytical read tools + 4 managed CRUD/tagging tools) that lets LLM agents explore schemas, run boolean cohort queries, compute 2D cross-tabulations, compose derived DataMarts, and apply controlled semantic tags without raw SQL or PII exposure (**~98.7% context token reduction** in clinical MDM benchmarks).
+4. **Native MCP Analytics & Managed CRUD Layer (`mcp/edw_mcp/`)** — a zero-dependency Model Context Protocol server and interactive MCP App (`ui://edw-mcp/analytics.html`) with **11 universal tools** (7 analytical read tools + 4 managed CRUD/tagging tools) that lets LLM agents explore schemas, run boolean cohort queries, rank fuzzy semantic similarity & expert routing (`edw_find_similar`), compute 2D cross-tabulations, compose derived DataMarts, and apply controlled semantic tags without raw SQL or PII exposure (**~98.7% context token reduction** in clinical MDM benchmarks).
 
 ---
 
@@ -27,13 +27,13 @@ flowchart LR
 
     subgraph API["Django 5.2 + DRF 3.18 (EDW_REST Policy)"]
         REST["Faceted List, Managed CRUD & Bulk API\n/edw/api/data-marts/ · /terms/ · /entities/"]
-        PIVOT["Server-Side Analytics\n/pivot/ & /facet-counts/"]
+        PIVOT["Server-Side Analytics & Similarity\n/pivot/ · /facet-counts/ · /similar/"]
         SCOPE["Zero-Trust Hooks & write_backend\n*_queryset_filter & data_mart_principal_scope"]
     end
 
     subgraph Consumers["Human & AI Consumers"]
         UI["Portal, DRF Browsable API & React 18 UI"]
-        MCP["edw-mcp ('Graft for EDW')\n10 Core Tools (Read + CRUD) + MCP App UI"]
+        MCP["edw-mcp ('Graft for EDW')\n11 Core Tools (Read + CRUD) + MCP App UI"]
         EXT["Tier-2 Domain Extensions\n(EDW_MCP_EXTENSIONS)"]
     end
 
@@ -53,9 +53,10 @@ flowchart LR
 | **Ontology & DAG Exact-Match (`exact_match`)** | `BaseTerm.SYSTEM_FLAGS.exact_match` disables automatic subtree expansion on designated branches — enabling asymmetric DAG projections (e.g., upward ancestor closure for positive clinical findings alongside downward descendant closure for verified negative assertions). |
 | **Server-Side Analytics Without SQL** | `GET /edw/api/entities/pivot/` and `/edw/api/data-marts/<pk>/entities/pivot/` compute 1D & 2D cross-tabulations (`rows × cols`) with automatic `bucket_semantics` (`mutually_exclusive` for `XOR` vs `overlapping` for `OR`), `unassigned` counts, marginal unique totals, and `total_distinct_entities`. `GET .../entities/facet-counts/` serves bounded multi-level facet count trees. Both endpoints compose natively with `?group_by=<mode>&alike=<id>`. |
 | **Declarative Entity Grouping & Drill-Down (`group_by` / `alike`)** | Pure Django 5.2 ORM `EntityQuerySet.group_by(*fields)` and `alike(pk, *fields)` with null/empty singleton safety (`__singleton__:<pk>`), deterministic priority-representative selection (`_group_rep_priority`), `RESTMeta.group_by_modes` (`?group_by=<mode>&alike=<id>&ordering=-group_size`), `prepare_group_by_queryset` hook, and per-representative `group_size` / `alike` / `get_group_extra()` serialization. |
-| **PostgreSQL-Tuned Performance** | Benchmarked on **1,000,000 entities / 7.7M term links**: single-query `SELECT DISTINCT` facet boundary resolution (`2.7s → ~0.15–0.20s`), `OR`-over-`AND` execution (`4.8s → ~0.43s`), migration helper `entity_terms_term_index` for Index-Only Scans, SQL-fingerprinted facet cache keys (`_get_query_fingerprint`), and zero-`N+1` batch attribute prefetching. |
-| **Zero-Trust REST Policy, Managed CRUD & Bulk Safety** | Central `EDW_REST` configuration (`read_only`, `resource_read_only`, `resource_permission_classes`, `write_backend`, `enable_auth_urls`, `enable_rebuild_urls`, `allowed_entity_models`, `entity_queryset_filter`, `term_queryset_filter`, `data_mart_queryset_filter`, `data_mart_principal_scope`), `EdwBulkSafeMetadata` for DRF Browsable API write forms on bulk collections, writable `DataMart` `exclude_terms` / `relations_spec`, `UNAUTHENTICATED_USER = None` hardening, least-privilege DB role compatibility, and R1–R5 bulk mutation guards (`193` mandatory runtime safety cases). |
-| **Tier-1 AI Layer ("Graft for EDW")** | `mcp/edw_mcp/` provides 6 analytical read tools (`edw_list_datamarts`, `edw_datamart_map`, `edw_search_terms`, `edw_query_entities`, `edw_pivot`, `edw_analytics_workspace`) + 4 managed CRUD tools (`edw_save_datamart`, `edw_delete_datamart`, `edw_manage_term`, `edw_tag_entities`, gated by `EDW_MCP_ALLOW_WRITES`), interactive chart/heatmap UI resource `ui://edw-mcp/analytics.html`, headless bot mode (`EDW_HEADLESS=1`), built-in Graft token-savings telemetry, and `EDW_MCP_EXTENSIONS` plugin loading. |
+| **Hybrid Semantic Similarity & Routing (`semantic_similar` / `/similar/`)** | Combines hard boolean DataMart / `NOT` constraints with Information-Content (IC) weighted MPTT/DAG similarity (asymmetric Tversky-IC + 1-to-1 Lin MICA alignment + virtual taxonomic `EntityRelation` slots via `similarity_relation_terms` + axis-scoped candidate excess `axis_scoped_excess` + `AND`-axis coverage + `XOR`/polarity conflict penalties). Supports `mode="similarity"` ($\theta=0.75$, Phenomizer / case-based retrieval), `mode="routing"` ($\theta=1.0$, Jinn-style best-matching executor/expert dispatch without penalizing broad portfolios; legacy `get_similar` delegates here with `DeprecationWarning`), and `mode="symmetric"` ($\theta=0.50$), returning full `source_entity` summary cards and match explanations (`exact_matches`, `generalized_matches`, `missing_terms`, `xor_conflicts`). |
+| **PostgreSQL-Tuned Performance** | Benchmarked on **1,000,000 entities / 7.64M–7.7M term links** on PostgreSQL 16: single-query `SELECT DISTINCT` facet boundary resolution (`2.7s → ~0.15–0.20s`), `OR`-over-`AND` execution (`4.8s → ~0.43s`), two-phase `Index Only Scan` + WAND posting budget + `CROSS JOIN LATERAL` semantic similarity (`p50 = 24.4 ms`, `p95 = 27.0 ms` for 8-term profiles — **3.0–3.5× faster** than legacy `get_similar`; **`p50 = 3.2 ms`** for 25-expert routing in a 1M-entity DB), SQL-fingerprinted facet cache keys, and zero-`N+1` batch attribute prefetching. |
+| **Zero-Trust REST Policy, Managed CRUD & Bulk Safety** | Central `EDW_REST` configuration (`read_only`, `resource_read_only`, `resource_permission_classes`, `write_backend`, `enable_auth_urls`, `enable_rebuild_urls`, `allowed_entity_models`, `entity_queryset_filter`, `term_queryset_filter`, `data_mart_queryset_filter`, `data_mart_principal_scope`, `similarity_*` hooks), `EdwBulkSafeMetadata` for DRF Browsable API write forms on bulk collections, writable `DataMart` `exclude_terms` / `relations_spec`, `UNAUTHENTICATED_USER = None` hardening, least-privilege DB role compatibility, and R1–R5 bulk mutation guards (`196` mandatory runtime safety cases). |
+| **Tier-1 AI Layer ("Graft for EDW")** | `mcp/edw_mcp/` provides 7 analytical read tools (`edw_list_datamarts`, `edw_datamart_map`, `edw_search_terms`, `edw_query_entities`, `edw_find_similar`, `edw_pivot`, `edw_analytics_workspace`) + 4 managed CRUD tools (`edw_save_datamart`, `edw_delete_datamart`, `edw_manage_term`, `edw_tag_entities`, gated by `EDW_MCP_ALLOW_WRITES`), interactive chart/heatmap/similarity UI resource `ui://edw-mcp/analytics.html`, headless bot mode (`EDW_HEADLESS=1`), built-in Graft token-savings telemetry, and `EDW_MCP_EXTENSIONS` plugin loading. |
 
 ---
 
@@ -105,6 +106,17 @@ GET /edw/api/data-marts/cohort-registry/entities/pivot/?rows=clinical-sections&c
 
 Returns exact distinct entity intersections, `row_totals`, `col_totals`, `unassigned`, `total_distinct_entities`, and explicit axis `bucket_semantics` (`"overlapping"` for `OR` axes so clients/LLMs never falsely sum overlapping percentages to 100%, vs `"mutually_exclusive"` for `XOR` axes).
 
+### 2b. Hybrid Semantic Similarity & Expert Routing (`similar`)
+
+```http
+# Find top-10 semantically similar cases to entity 142 (Tversky-IC θ=0.75 + Lin MICA),
+# while strictly filtering out XOR / polarity conflicts:
+GET /edw/api/data-marts/cohort-registry/entities/similar/?similar_to=142&mode=similarity&strict_xor=true&limit=10
+
+# Route a complex case (or explicit target profile) to the best-matching executor/specialist (θ=1.0):
+GET /edw/api/data-marts/expert-profiles/entities/similar/?similar_to=142&mode=routing&limit=5
+```
+
 ### 3. Zero-Trust `EDW_REST` Policy & AI-Agent DataMart Sandboxing
 
 ```python
@@ -123,6 +135,9 @@ EDW_REST = {
     # Restricts AI service accounts to an explicit allow-list of DataMarts
     # without hiding those DataMarts from human clinicians/analysts:
     "data_mart_principal_scope": "myapp.edw_policy.scope_agent_datamarts",
+    # Optional: promote semantic EntityRelation links (e.g. specific diagnoses)
+    # into IC-weighted virtual taxonomic slots in /entities/similar/:
+    "similarity_relation_terms": ("diagnosed-disease",),
 }
 ```
 
@@ -155,7 +170,7 @@ In MCP tools (`edw_datamart_map`, `edw_query_entities`, `edw_pivot`), any term s
 ## Verified Runtime Matrix, Isolated Installation & Provenance
 
 - **Verified runtime matrix**: **CPython 3.12.3 · Django 5.2.18 · Django REST Framework 3.18.3**, using [InfLabs `djangorestframework-bulk` `0.3.0a1`](https://github.com/infolabs/django-rest-framework-bulk/tree/e39983cb549ddc5245e726ab26261e318964258a) (exact commit `e39983cb549ddc5245e726ab26261e318964258a`, not upstream PyPI `0.2.1`).
-- **Canonical reproducible build & offline safety gate**: **[INSTALL.md](INSTALL.md)** (`scripts/check_safety.sh` + `scripts/check_clean_source.py`). It requires an offline verified wheelhouse and the pinned React 18 frontend bundle (`scripts/safety-inputs.json`), builds the wheel deterministically twice, verifies SHA-256 and `RECORD` integrity, and runs the **193 mandatory runtime safety cases** (`runtime_tests/` + `runtime_tests_safety_alias/`) plus migration drift checks.
+- **Canonical reproducible build & offline safety gate**: **[INSTALL.md](INSTALL.md)** (`scripts/check_safety.sh` + `scripts/check_clean_source.py`). It requires an offline verified wheelhouse and the pinned React 18 frontend bundle (`scripts/safety-inputs.json`), builds the wheel deterministically twice, verifies SHA-256 and `RECORD` integrity, and runs the **196 mandatory runtime safety cases** (`runtime_tests/` + `runtime_tests_safety_alias/`) plus migration drift checks.
 - **Scope boundaries of the library gate**:
   - `django-edw` is a library core, not a turnkey Service Desk product.
   - Optional extras declared in `pyproject.toml` (`auth`, `admin`, `search`, `task`, `geo`) and auxiliary packages (`email_auth`, `social_extra`) are outside the mandatory runtime gate and require separate validation if enabled by a host project.

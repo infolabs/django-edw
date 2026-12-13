@@ -171,6 +171,9 @@ const TileItemMixin = (Base) => class extends Base {
               title={title}
             >
               {title}
+              {data && data.similarity && data.similarity.score_pct != null && (
+                <span className="ex-similarity-badge">{` ${Math.round(Number(data.similarity.score_pct))}%`}</span>
+              )}
             </a>
           </h4>
         </div>

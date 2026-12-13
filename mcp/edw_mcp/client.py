@@ -129,6 +129,7 @@ class EdwClient:
         self._ssl_ctx = self._build_ssl_context()
         self._server_pivot_supported: bool | None = None
         self._server_facet_counts_supported: bool | None = None
+        self._server_similar_supported: bool | None = None
         self._terms_cache: tuple[float, list[dict[str, Any]]] | None = None
 
     def _build_ssl_context(self) -> ssl.SSLContext | None:
@@ -691,3 +692,213 @@ class EdwClient:
                 "raw_records_exposed": 0,
             },
         }
+
+    def find_similar(
+        self,
+        *,
+        data_mart: str | int,
+        similar_to_entity: int | None = None,
+        like_terms: list[str | int] | str | None = None,
+        mode: str = "similarity",
+        terms_csv: str | None = None,
+        search: str | None = None,
+        group_by: str | None = None,
+        strict_xor: bool = False,
+        min_score: float = 0.05,
+        limit: int = 10,
+    ) -> tuple[dict[str, Any], int]:
+        dm = self.resolve_datamart(data_mart)
+        like_resolved: list[dict[str, Any]] = []
+        if like_terms:
+            raw_items = [like_terms] if isinstance(like_terms, (str, int)) else list(like_terms)
+            for item in raw_items:
+                s = str(item).strip()
+                if not s:
+                    continue
+                if s.startswith(("!", "-")):
+                    raise ValueError(
+                        "В 'like_terms' нельзя передавать отрицания ('!'/'-'); используйте 'exclude_terms'."
+                    )
+                t_obj = self.resolve_term_ref(s)
+                like_resolved.append(t_obj)
+
+        if similar_to_entity is None and not like_resolved:
+            raise ValueError("Укажите 'similar_to_entity' (ID объекта-эталона) и/или 'like_terms'.")
+
+        like_csv = ",".join(str(t["id"]) for t in like_resolved) if like_resolved else None
+        endpoint = f"/edw/api/data-marts/{dm['id']}/entities/similar/"
+
+        if self._server_similar_supported is not False:
+            try:
+                payload, raw_bytes = self.get_json(
+                    endpoint,
+                    {
+                        "similar_to": similar_to_entity,
+                        "like_terms": like_csv,
+                        "mode": mode,
+                        "terms": terms_csv,
+                        "search": search,
+                        "group_by": group_by,
+                        "strict_xor": "true" if strict_xor else "false",
+                        "min_score": min_score,
+                        "limit": limit,
+                    },
+                )
+                self._server_similar_supported = True
+                payload["execution_mode"] = "server_similar"
+                return payload, raw_bytes
+            except EdwApiError as exc:
+                if exc.status_code != 404 or (
+                    isinstance(exc.payload, dict) and "Source entity" in str(exc.payload.get("detail", ""))
+                ):
+                    raise
+                self._server_similar_supported = False
+
+        # Stage-0 client fallback for legacy servers without /entities/similar/
+        return self._client_fallback_similar(
+            dm=dm,
+            similar_to_entity=similar_to_entity,
+            like_resolved=like_resolved,
+            mode=mode,
+            terms_csv=terms_csv,
+            search=search,
+            group_by=group_by,
+            min_score=min_score,
+            limit=limit,
+        )
+
+    def _client_fallback_similar(
+        self,
+        *,
+        dm: dict[str, Any],
+        similar_to_entity: int | None,
+        like_resolved: list[dict[str, Any]],
+        mode: str,
+        terms_csv: str | None,
+        search: str | None,
+        group_by: str | None,
+        min_score: float,
+        limit: int,
+    ) -> tuple[dict[str, Any], int]:
+        slot_terms = list(like_resolved)
+        source_payload = None
+        total_raw_bytes = 0
+
+        if similar_to_entity is not None:
+            src_detail, b_src = self.get_json(f"/edw/api/entities/{int(similar_to_entity)}/")
+            total_raw_bytes += b_src
+            source_payload = {
+                "id": src_detail.get("id", int(similar_to_entity)),
+                "entity_name": src_detail.get("entity_name") or f"#{similar_to_entity}",
+            }
+            all_by_id = {int(t["id"]): t for t in self._fetch_all_terms()}
+            for tid in src_detail.get("terms_ids") or src_detail.get("active_terms_ids") or []:
+                t_obj = all_by_id.get(int(tid))
+                if t_obj and not str(t_obj.get("path") or t_obj.get("slug") or "").startswith(
+                    ("added-", "entity")
+                ):
+                    slot_terms.append(t_obj)
+
+        dedup_slots: list[dict[str, Any]] = []
+        seen_ids: set[int] = set()
+        for t in slot_terms:
+            tid = int(t["id"])
+            if tid not in seen_ids:
+                seen_ids.add(tid)
+                dedup_slots.append(t)
+
+        ent_url = f"/edw/api/data-marts/{dm['id']}/entities/"
+        base_terms = [x for x in (terms_csv or "").split(",") if x]
+        hits_by_id: dict[int, dict[str, Any]] = {}
+        matched_by_id: dict[int, list[dict[str, Any]]] = {}
+
+        for slot in dedup_slots[:12]:
+            merged_terms = ",".join(base_terms + [str(slot["id"])])
+            page, b_page = self.get_json(
+                ent_url,
+                {
+                    "terms": merged_terms,
+                    "search": search,
+                    "group_by": group_by,
+                    "limit": min(50, max(limit * 2, 20)),
+                    "facets": "false",
+                },
+            )
+            total_raw_bytes += b_page
+            res = page.get("results") or {}
+            objs = res.get("objects") if isinstance(res, dict) else res
+            for obj in objs or []:
+                oid = int(obj["id"])
+                if similar_to_entity is not None and oid == int(similar_to_entity):
+                    continue
+                hits_by_id[oid] = obj
+                matched_by_id.setdefault(oid, []).append(slot)
+
+        total_slots = max(1, len(dedup_slots[:12]))
+        ranked: list[dict[str, Any]] = []
+        for oid, obj in hits_by_id.items():
+            m_slots = matched_by_id.get(oid, [])
+            score = round(len(m_slots) / float(total_slots), 4)
+            if score < min_score:
+                continue
+            m_ids = {int(s["id"]) for s in m_slots}
+            ranked.append({
+                "entity": obj,
+                "similarity": {
+                    "score": score,
+                    "score_pct": round(score * 100.0, 1),
+                    "matched_slots": len(m_slots),
+                    "total_slots": total_slots,
+                    "covered_axes": 1 if m_slots else 0,
+                    "total_axes": 1,
+                    "exact_matches": [
+                        {"term_id": int(s["id"]), "path": s.get("path"), "name": s.get("name"), "ic": 1.0}
+                        for s in m_slots
+                    ],
+                    "generalized_matches": [],
+                    "missing_terms": [
+                        str(s.get("name") or s.get("slug"))
+                        for s in dedup_slots[:12]
+                        if int(s["id"]) not in m_ids
+                    ],
+                    "xor_conflicts": [],
+                },
+            })
+
+        ranked.sort(key=lambda r: (-r["similarity"]["score"], int(r["entity"]["id"])))
+        ranked = ranked[:limit]
+        theta = {"similarity": 0.75, "routing": 1.0, "symmetric": 0.5}.get(mode, 0.75)
+        payload = {
+            "data_mart": {"id": dm["id"], "slug": dm.get("slug"), "name": dm.get("name")},
+            "mode": mode,
+            "asymmetry_theta": theta,
+            "source_entity": source_payload,
+            "query_profile": {
+                "slots_count": len(dedup_slots[:12]),
+                "axes_count": 1 if dedup_slots else 0,
+                "slots": [
+                    {
+                        "term_id": int(s["id"]),
+                        "slug": s.get("slug"),
+                        "path": s.get("path"),
+                        "name": s.get("name"),
+                        "ic": 1.0,
+                        "axis": (str(s.get("path") or "").split("/")[0] or str(s.get("slug") or "")),
+                    }
+                    for s in dedup_slots[:12]
+                ],
+            },
+            "total_distinct_entities": len(hits_by_id),
+            "count": len(ranked),
+            "results": ranked,
+            "execution_mode": "client_fallback_stage0",
+            "telemetry": {
+                "entities_aggregated": len(hits_by_id),
+                "candidate_pool_evaluated": len(hits_by_id),
+                "input_concepts_count": len(dedup_slots[:12]),
+                "expanded_terms_count": len(dedup_slots[:12]),
+                "equivalent_rest_calls": len(dedup_slots[:12]) + 2,
+                "raw_records_exposed": len(ranked),
+            },
+        }
+        return payload, max(total_raw_bytes, 1024)

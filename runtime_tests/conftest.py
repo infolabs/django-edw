@@ -25,13 +25,17 @@ def reset_alias_routers():
 @pytest.fixture(autouse=True)
 def reset_edw_caches():
     """Drop EDW class-level caches between tests (locmem cache backend)."""
+    from edw.rest.similarity import clear_term_ic_cache
+
     cache.clear()
+    clear_term_ic_cache()
     EntityModel._entities_types_cache = None
     EntityModel._content_type_cache = {}
     if hasattr(DataMartModel, '_base_entity_model_cache'):
         DataMartModel._base_entity_model_cache = None
     yield
     cache.clear()
+    clear_term_ic_cache()
     EntityModel._entities_types_cache = None
 
 

@@ -11,6 +11,7 @@ const PALETTE = [
 
 let currentData = null;
 let activeMode = 'auto';
+let selectedSimIndex = 0;
 let hostCaps = {};
 
 const app = new App({ name: 'EDW Analytics', version: '0.2.0' }, {});
@@ -34,6 +35,7 @@ function pickDefaultMode(data) {
   if (pref && pref !== 'auto') return pref;
   if (data.view_kind === 'timeline') return 'stacked';
   if (data.view_kind === 'profile') return 'bar';
+  if (data.view_kind === 'similar') return 'similar';
   const cols = data.cols || [];
   const rows = data.rows || [];
   const colAxisSlug = (data.cols_axis && data.cols_axis.slug) || '';
@@ -378,6 +380,100 @@ function renderProfileView(data) {
   return html;
 }
 
+function renderSimilarView(data) {
+  const results = Array.isArray(data.results) ? data.results : [];
+  const qProf = data.query_profile || {};
+  const slots = Array.isArray(qProf.slots) ? qProf.slots : [];
+  const src = data.source_entity;
+  const modeMap = {
+    similarity: 'Похожие профили (Phenomizer, θ=0.75)',
+    routing: 'Подбор исполнителя / врача (Маршрутизация, θ=1.0)',
+    symmetric: 'Симметричная близость (1-в-1, θ=0.50)',
+  };
+
+  let headerPills = `<div class="meta-pills">
+    <span class="pill pill-ok">Режим: <strong>${esc(modeMap[data.mode] || data.mode || 'similarity')}</strong></span>
+    ${src && src.id != null ? `<span class="pill">Эталон: <strong>${esc(src.entity_name || ('#' + src.id))}</strong> (#${esc(src.id)})</span>` : ''}
+    <span class="pill">Слотов запроса: <strong>${fmtNum(qProf.slots_count ?? slots.length)}</strong> · осей: <strong>${fmtNum(qProf.axes_count ?? 1)}</strong></span>
+  </div>`;
+
+  if (!results.length) {
+    return headerPills + `<div class="empty-box">В выбранной витрине не найдено кандидатов выше порога min_score.</div>`;
+  }
+
+  const selIdx = Math.min(Math.max(0, selectedSimIndex), results.length - 1);
+  let rowsHtml = '';
+  results.forEach((item, idx) => {
+    const ent = item.entity || {};
+    const sim = item.similarity || {};
+    const pct = Number(sim.score_pct ?? ((sim.score || 0) * 100));
+    const exactCnt = (sim.exact_matches || []).length;
+    const genCnt = (sim.generalized_matches || []).length;
+    const matchedTot = Math.max(1, exactCnt + genCnt);
+    const exactW = Math.min(100, pct * (exactCnt / matchedTot));
+    const genW = Math.max(0, Math.min(100 - exactW, pct - exactW));
+    const activeCls = idx === selIdx ? ' sim-row-active' : '';
+    const title = ent.entity_name || `#${ent.id}`;
+    rowsHtml += `
+      <div class="sim-row${activeCls}" data-sim-idx="${idx}">
+        <div class="sim-row-label" title="${esc(title)} (id=${esc(ent.id)})">
+          <span class="sim-rank">${idx + 1}.</span>
+          <span class="sim-name">${esc(title)}</span>
+        </div>
+        <div class="sim-bar-track" title="Точно: ${exactCnt} · Близко по дереву: ${genCnt}">
+          <span class="sim-bar-exact" style="width:${exactW.toFixed(1)}%"></span>
+          <span class="sim-bar-gen" style="width:${genW.toFixed(1)}%"></span>
+        </div>
+        <div class="sim-row-score">
+          <strong>${pct.toFixed(1)}%</strong>
+          <span class="sim-slots-sub">${fmtNum(sim.matched_slots || 0)}/${fmtNum(sim.total_slots || 0)}</span>
+        </div>
+      </div>
+    `;
+  });
+
+  const inspected = results[selIdx] || {};
+  const iEnt = inspected.entity || {};
+  const iSim = inspected.similarity || {};
+  const dirIcons = { broader: '↑ обобщ.', narrower: '↓ подтип', sideways: '↔ MICA' };
+
+  const exactChips = (iSim.exact_matches || [])
+    .map((m) => `<span class="sim-chip sim-chip-exact" title="${esc(m.path)} (IC=${esc(m.ic)})">✓ ${esc(m.name)}</span>`)
+    .join('');
+  const genChips = (iSim.generalized_matches || [])
+    .map((gm) => {
+      const d = dirIcons[gm.direction] || '≈';
+      const mica = gm.mica_term && gm.direction === 'sideways' ? ` · MICA: ${gm.mica_term}` : '';
+      return `<span class="sim-chip sim-chip-gen" title="${esc(gm.query_term)} → ${esc(gm.matched_term)}${esc(mica)} (${esc(gm.similarity)})">${esc(d)}: ${esc(gm.matched_term)} <em>(${Math.round(Number(gm.similarity || 0) * 100)}%)</em></span>`;
+    })
+    .join('');
+  const missChips = (iSim.missing_terms || [])
+    .map((mt) => `<span class="sim-chip sim-chip-miss">− ${esc(mt)}</span>`)
+    .join('');
+  const confChips = (iSim.xor_conflicts || [])
+    .map((cf) => `<span class="sim-chip sim-chip-conf">⚠ ${esc(cf)}</span>`)
+    .join('');
+
+  return `
+    ${headerPills}
+    <div class="legend-bar">
+      <span class="legend-item"><i style="background:#0f766e"></i>Точное совпадение узла</span>
+      <span class="legend-item"><i style="background:#0284c7"></i>Обобщение / подтип / общий предок MICA (Lin-IC)</span>
+      <span class="legend-item" style="margin-left:auto;color:var(--color-text-secondary,#64748b)">Кликните строку для расшифровки</span>
+    </div>
+    <div class="sim-list">${rowsHtml}</div>
+    <div class="sim-detail-box">
+      <div class="sim-detail-head">
+        <strong>#${selIdx + 1} ${esc(iEnt.entity_name || ('#' + iEnt.id))}</strong>
+        <span>Сходство: <strong>${Number(iSim.score_pct ?? 0).toFixed(1)}%</strong> · слотов: ${fmtNum(iSim.matched_slots || 0)}/${fmtNum(iSim.total_slots || 0)} · осей: ${fmtNum(iSim.covered_axes || 0)}/${fmtNum(iSim.total_axes || 0)}</span>
+      </div>
+      <div class="sim-chips">
+        ${exactChips}${genChips}${missChips}${confChips}
+      </div>
+    </div>
+  `;
+}
+
 function renderWorkspaceView(data) {
   const marts = data.datamarts || [];
   const axes = data.suggested_axes || [];
@@ -481,6 +577,8 @@ function render(data) {
     bodyHtml = renderWorkspaceView(data);
   } else if (kind === 'profile') {
     bodyHtml = renderProfileView(data);
+  } else if (kind === 'similar') {
+    bodyHtml = renderSimilarView(data);
   } else {
     if (activeMode === 'table') bodyHtml = renderTable(data);
     else if (activeMode === 'heatmap') bodyHtml = renderHeatmap(data);
@@ -528,6 +626,13 @@ function render(data) {
   root.querySelectorAll('[data-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
       activeMode = btn.getAttribute('data-mode') || 'bar';
+      render(currentData);
+    });
+  });
+
+  root.querySelectorAll('[data-sim-idx]').forEach((rowEl) => {
+    rowEl.addEventListener('click', () => {
+      selectedSimIndex = Number(rowEl.getAttribute('data-sim-idx') || 0);
       render(currentData);
     });
   });
@@ -615,11 +720,13 @@ function render(data) {
 
 app.ontoolinput = ({ arguments: args }) => {
   activeMode = 'auto';
+  selectedSimIndex = 0;
   renderLoading(args);
 };
 
 app.ontoolresult = (result) => {
   activeMode = 'auto';
+  selectedSimIndex = 0;
   render((result && result.structuredContent) || null);
 };
 
