@@ -33,15 +33,25 @@ def _summarize_entity_obj(obj: dict[str, Any]) -> str:
     title = obj.get("entity_name") or obj.get("name") or obj.get("case_id") or f"#{obj.get('id')}"
     bits = [f"- **{title}** (`id={obj.get('id')}`)"]
     extra = obj.get("extra") if isinstance(obj.get("extra"), dict) else {}
-    for key in ("patient_ref", "case_id", "gender", "birth_year", "status", "review_status", "concept_code", "code"):
+    g_size = int(extra.get("group_size") or 0)
+    if g_size > 1:
+        g_btn = extra.get("group_button_label") or f"Похожие ({g_size})"
+        bits.append(f"группа=**{g_btn}** (`alike={obj.get('id')}`)")
+        if isinstance(extra.get("group_member_roles"), list) and extra["group_member_roles"]:
+            bits.append(f"состав=`{', '.join(str(r) for r in extra['group_member_roles'])}`")
+        if int(extra.get("group_pending_count") or 0) > 0:
+            bits.append(f"ожид_проверки=`{extra['group_pending_count']}`")
+    for key in ("patient_ref", "case_id", "gender", "sex", "birth_year", "status", "review_status", "concept_code", "code"):
         val = obj.get(key) if obj.get(key) not in (None, "") else extra.get(key)
         if val not in (None, ""):
             bits.append(f"{key}=`{val}`")
     short_chars = obj.get("short_characteristics") or []
     if isinstance(short_chars, list):
         for ch in short_chars[:5]:
-            if isinstance(ch, dict) and ch.get("name") and ch.get("value"):
-                bits.append(f"{ch['name']}: {ch['value']}")
+            if isinstance(ch, dict) and ch.get("name"):
+                val_txt = ch.get("value") or ", ".join(str(v) for v in (ch.get("values") or []) if v)
+                if val_txt:
+                    bits.append(f"{ch['name']}: {val_txt}")
     return " · ".join(bits)
 
 
@@ -119,11 +129,20 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
             scope=scope,
             terms_csv=terms_csv,
             search=args.get("search"),
+            group_by=args.get("group_by"),
+            alike=int(args["alike"]) if args.get("alike") not in (None, "") else None,
         )
         dm_info = payload.get("data_mart") or {}
+        grp_mode = payload.get("group_by_mode")
+        before_grp = payload.get("total_entities_before_group")
+        grp_suffix = (
+            f" · группировка `{grp_mode}` (всего до схлопывания: **{before_grp}**)"
+            if grp_mode and grp_mode != "none" and before_grp is not None
+            else ""
+        )
         lines = [
             f"Карта фасетов витрины `{dm_info.get('slug')}` (**{dm_info.get('name')}**, модель `{dm_info.get('entity_model', 'entity')}`):",
-            f"Всего уникальных объектов в выборке: **{payload.get('total_distinct_entities', 0)}** (режим `{payload.get('execution_mode')}`)",
+            f"Всего уникальных объектов в выборке: **{payload.get('total_distinct_entities', 0)}** (режим `{payload.get('execution_mode')}`){grp_suffix}",
         ]
         if resolved_filter:
             lines.append(
@@ -192,6 +211,8 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                         "description": "Необязательный список исключаемых терминов (оператор NOT: исключает сам термин и его активных потомков, либо точный узел для `exact_match`).",
                     },
                     "search": {"type": "string", "description": "Необязательный текстовый фильтр по разрешённым кодам сущностей."},
+                    "group_by": {"type": "string", "description": "Необязательный режим группировки объектов витрины (например `patient`, `case`, `family`)."},
+                    "alike": {"type": "integer", "description": "Необязательный `id` эталонного объекта для расчёта карты фасетов внутри одной раскрытой группы."},
                 },
                 "required": ["data_mart"],
             },
@@ -268,12 +289,19 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
         )
         limit = min(50, max(1, int(args.get("limit") or 15)))
         offset = max(0, int(args.get("offset") or 0))
+        req_group_by = str(args.get("group_by") or "").strip() or None
+        req_alike = int(args["alike"]) if args.get("alike") not in (None, "") else None
+        req_ordering = args.get("ordering")
+        if req_group_by and req_group_by != "none" and not req_alike and not req_ordering:
+            req_ordering = "-group_size,-created_at"
         data, raw_bytes = client.get_json(
             f"/edw/api/data-marts/{dm['id']}/entities/",
             {
                 "terms": terms_csv,
                 "search": args.get("search"),
-                "ordering": args.get("ordering"),
+                "ordering": req_ordering,
+                "group_by": req_group_by,
+                "alike": req_alike,
                 "limit": limit,
                 "offset": offset,
                 "facets": "false",
@@ -284,10 +312,29 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
         objects = res_block.get("objects") if isinstance(res_block, dict) else (data.get("results") or [])
         meta = res_block.get("meta") if isinstance(res_block, dict) else {}
         agg = (meta or {}).get("aggregation") or {}
+        active_gb_mode = (meta or {}).get("group_by_mode")
+        gb_options = (meta or {}).get("group_by_options") or []
+        total_entities_cnt = (meta or {}).get("total_entities_count")
+        alike_meta = (meta or {}).get("alike")
 
-        lines = [
-            f"Выборка из витрины `{dm.get('slug')}` (**{dm.get('name')}**): найдено **{total}** объектов (показаны {offset + 1}..{min(total, offset + len(objects))})."
-        ]
+        is_grouped = bool(active_gb_mode and active_gb_mode != "none" and not alike_meta and (meta or {}).get("group_by"))
+        if alike_meta and isinstance(alike_meta, dict):
+            g_lbl = alike_meta.get("group_chip_label") or alike_meta.get("group_name") or f"id={alike_meta.get('id')}"
+            lines = [
+                f"Раскрытие группы в витрине `{dm.get('slug')}` (**{g_lbl}**, режим `{active_gb_mode or req_group_by or 'group'}`): найдено **{total}** объектов (показаны {min(total, offset + 1)}..{min(total, offset + len(objects))})."
+            ]
+        elif is_grouped:
+            tot_note = f" (всего объектов до схлопывания: **{total_entities_cnt}**)" if total_entities_cnt is not None else ""
+            lines = [
+                f"Сгруппированная выборка из витрины `{dm.get('slug')}` (**{dm.get('name')}**, режим `group_by={active_gb_mode}`): найдено **{total}** групп{tot_note} (показаны {min(total, offset + 1)}..{min(total, offset + len(objects))})."
+            ]
+        else:
+            lines = [
+                f"Выборка из витрины `{dm.get('slug')}` (**{dm.get('name')}**): найдено **{total}** объектов (показаны {min(total, offset + 1)}..{min(total, offset + len(objects))})."
+            ]
+            avail_modes = [f"`{o.get('key')}` ({o.get('label')})" for o in gb_options if isinstance(o, dict) and o.get("key") and o.get("key") != "none"]
+            if avail_modes:
+                lines.append("Доступные режимы группировки (`group_by`): " + ", ".join(avail_modes))
         if resolved_terms:
             applied = ", ".join(
                 f"{'− ' if t.get('_negated') else ''}`{t.get('path')}` ({t.get('name')})"
@@ -322,6 +369,10 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
             structured_content={
                 "data_mart": {"id": dm["id"], "slug": dm.get("slug"), "name": dm.get("name")},
                 "count": total,
+                "total_entities_count": total_entities_cnt if total_entities_cnt is not None else total,
+                "group_by_mode": active_gb_mode,
+                "group_by_options": gb_options,
+                "alike": alike_meta,
                 "limit": limit,
                 "offset": offset,
                 "applied_terms": [{"id": t["id"], "path": t.get("path"), "name": t.get("name"), "negated": bool(t.get("_negated"))} for t in resolved_terms],
@@ -354,7 +405,9 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                         "description": "Список исключаемых `path` или `slug` терминов (оператор NOT: исключает объекты с этим термином или любым его активным потомком).",
                     },
                     "search": {"type": "string", "description": "Полнотекстовый фильтр по обезличенным публичным полям, кодам, диагнозам и характеристикам объектов (RU/EN морфология, многословный AND, унификация ё/е)."},
-                    "ordering": {"type": "string", "description": "Поле сортировки (например `-created_at`)."},
+                    "group_by": {"type": "string", "description": "Режим группировки похожих объектов: например `patient` (повторные приёмы одного пациента), `case` (версии случая) или `family` (участники одной семьи / семейного трио). По умолчанию сортирует группы по `-group_size,-created_at`."},
+                    "alike": {"type": "integer", "description": "ID объекта-представителя группы для раскрытия всех объектов внутри этой группы (например, всех осмотров пациента или всех участников семейного трио; передаётся вместе с соответствующим `group_by`)."},
+                    "ordering": {"type": "string", "description": "Поле сортировки (например `-created_at` или `-group_size,-created_at` при включённом `group_by`)."},
                     "limit": {"type": "integer", "description": "Размер страницы превью (1..50, по умолчанию 15)."},
                     "offset": {"type": "integer", "description": "Смещение пагинации (по умолчанию 0)."},
                 },
@@ -386,6 +439,8 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
             cols=cols_ref,
             terms_csv=terms_csv,
             search=args.get("search"),
+            group_by=str(args.get("group_by") or "").strip() or None,
+            alike=int(args["alike"]) if args.get("alike") not in (None, "") else None,
             top_n=top_n,
             include_empty=include_empty,
         )
@@ -420,6 +475,12 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
             f"- Без тега по оси строк: **{unassigned.get('rows', 0)}**"
             + (f" · по оси столбцов: **{unassigned.get('cols', 0)}**" if c_axis and unassigned.get("cols") is not None else ""),
         ]
+        piv_gb_mode = payload.get("group_by_mode")
+        piv_before_gb = payload.get("total_entities_before_group")
+        if piv_gb_mode and piv_gb_mode != "none" and payload.get("group_by"):
+            lines.append(
+                f"- Режим группировки: `{piv_gb_mode}` (**{total_distinct}** уникальных групп из **{piv_before_gb if piv_before_gb is not None else total_distinct}** объектов)"
+            )
         if resolved_terms:
             lines.append(
                 "- Предфильтр: "
@@ -454,10 +515,15 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
 
         body = "\n".join(lines)
         srv_tel = payload.get("telemetry") or {}
+        piv_gb_sub = (
+            f" · Группировка: {piv_gb_mode} ({total_distinct} групп)"
+            if piv_gb_mode and piv_gb_mode != "none" and payload.get("group_by")
+            else ""
+        )
         structured: dict[str, Any] = {
             "view_kind": "pivot",
             "title": auto_title,
-            "subtitle": f"Витрина: {dm_info.get('name', dm_info.get('slug', 'EDW'))} · Уникальных объектов: {total_distinct} · {sem_note}",
+            "subtitle": f"Витрина: {dm_info.get('name', dm_info.get('slug', 'EDW'))} · Уникальных объектов: {total_distinct}{piv_gb_sub} · {sem_note}",
             "chart_type": chart_type,
             **payload,
         }
@@ -504,6 +570,8 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                         "description": "Необязательный список исключаемых терминов (оператор NOT: исключает ветку и её активных потомков из когорты перед построением среза).",
                     },
                     "search": {"type": "string", "description": "Необязательный полнотекстовый предфильтр когорты по кодам/диагнозам/характеристикам (RU/EN морфология, многословный AND)."},
+                    "group_by": {"type": "string", "description": "Необязательный режим группировки перед подсчётом корзин: например `patient` (считать уникальных пациентов вместо повторных осмотров в витринах случаев) или `family` (считать уникальные семьи / трио в витринах пациентов)."},
+                    "alike": {"type": "integer", "description": "Необязательный `id` представителя группы для построения среза только внутри этой раскрытой группы."},
                     "top_n": {"type": "integer", "description": "Максимум корзин по каждой оси (1..200, по умолчанию 30)."},
                     "include_empty": {"type": "boolean", "description": "Включать ли пустые корзины (рекомендуется `true` для календарных осей `added-year` и `added-month`)."},
                     "chart_type": {
@@ -972,8 +1040,25 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
         entity_ids = [int(x) for x in (args.get("entity_ids") or [])]
         if not entity_ids:
             raise ValueError("Укажите непустой список 'entity_ids' (до 100 идентификаторов за вызов).")
+        expand_gb = str(args.get("expand_group_by") or "").strip()
+        if expand_gb and expand_gb != "none" and action in ("tag", "untag", "set_attributes"):
+            expanded_ordered: list[int] = []
+            seen_eids: set[int] = set()
+            for seed_eid in entity_ids:
+                alike_resp, _ = client.get_json(
+                    f"/edw/api/data-marts/{dm_pk}/entities/",
+                    {"group_by": expand_gb, "alike": seed_eid, "limit": 100, "facets": "false"},
+                )
+                alike_res = alike_resp.get("results") or {}
+                alike_objs = alike_res.get("objects") if isinstance(alike_res, dict) else []
+                resolved_ids = [int(o["id"]) for o in (alike_objs or []) if isinstance(o, dict) and o.get("id")]
+                for rid in (resolved_ids or [seed_eid]):
+                    if rid not in seen_eids:
+                        seen_eids.add(rid)
+                        expanded_ordered.append(rid)
+            entity_ids = expanded_ordered
         if len(entity_ids) > 100:
-            raise ValueError("За один вызов допускается не более 100 объектов в 'entity_ids'.")
+            raise ValueError("За один вызов допускается не более 100 объектов в 'entity_ids' (с учётом раскрытия группы).")
 
         if action == "delete_entity":
             for eid in entity_ids:
@@ -1059,6 +1144,10 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                         "type": "array",
                         "items": {"type": "integer"},
                         "description": "Список идентификаторов объектов (до 100 за вызов).",
+                    },
+                    "expand_group_by": {
+                        "type": "string",
+                        "description": "Необязательный режим группировки (`family`, `patient`, `case`): автоматически раскрывает каждый переданный `id` представителя до всех объектов его группы (`alike`) перед разметкой (`tag` / `untag` / `set_attributes`).",
                     },
                     "add_terms": {"type": "array", "items": {"type": "string"}, "description": "Прикладные термины (`id`, `slug`, `path`) для привязки."},
                     "remove_terms": {"type": "array", "items": {"type": "string"}, "description": "Прикладные термины (`id`, `slug`, `path`) для снятия."},

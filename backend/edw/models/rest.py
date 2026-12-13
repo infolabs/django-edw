@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import unicode_literals
 
+from collections import OrderedDict
 import types
 import random
 
@@ -121,6 +122,10 @@ class RESTOptions(object):
 
     group_by = []
     get_group_by = None
+    group_by_modes = None
+    default_group_by_mode = None
+    get_group_by_modes = None
+    prepare_group_by_queryset = None
     ordering_fields = None
     get_ordering_fields = None
 
@@ -536,6 +541,8 @@ class DynamicFilterMixin(object):
 
 class DynamicGroupByMixin(object):
 
+    _DISABLE_MODE_TOKENS = frozenset(('none', 'off', '0', 'false'))
+
     def initialize(self, request, queryset, view):
         """
         RUS: Объект запроса, который передается методу-обработчику, является экземпляром Request инфраструктуры REST,
@@ -548,16 +555,98 @@ class DynamicGroupByMixin(object):
         self.data_mart = request.GET['_data_mart']
         self.entity_model = request.GET.get(
             '_entity_model', self.data_mart.entities_model if self.data_mart is not None else queryset.model)
-        self.group_by = self.entity_model._rest_meta.group_by
+        rest_meta = self.entity_model._rest_meta
+        self.group_by = rest_meta.group_by
+        self.group_by_modes = rest_meta.group_by_modes
+        self.default_group_by_mode = rest_meta.default_group_by_mode
+        self._has_custom_get_group_by = rest_meta.get_group_by is not None
 
-        method = self.entity_model._rest_meta.get_group_by
-        if method is not None:
-            setattr(self, 'get_group_by', types.MethodType(method, self))
+        for attr_name in ('get_group_by', 'get_group_by_modes', 'prepare_group_by_queryset'):
+            method = getattr(rest_meta, attr_name, None)
+            if method is not None:
+                setattr(self, attr_name, types.MethodType(method, self))
+        if callable(self.default_group_by_mode):
+            self.default_group_by_mode = types.MethodType(self.default_group_by_mode, self)
+
+    def get_group_by_modes(self):
+        return self.group_by_modes
+
+    def get_normalized_group_by_modes(self):
+        raw_modes = self.get_group_by_modes()
+        normalized = OrderedDict()
+        if not raw_modes:
+            return normalized
+        items = raw_modes.items() if isinstance(raw_modes, dict) else raw_modes
+        for key, spec in items:
+            mode_key = str(key).strip()
+            if not mode_key:
+                continue
+            if isinstance(spec, dict):
+                fields = tuple(spec.get('fields') or ())
+                label = spec.get('label') or mode_key
+                button_label = spec.get('button_label')
+            else:
+                fields = tuple(spec or ())
+                label = mode_key
+                button_label = None
+            entry = {
+                'key': mode_key,
+                'label': str(label),
+                'fields': fields,
+            }
+            if button_label:
+                entry['button_label'] = str(button_label)
+            normalized[mode_key] = entry
+        return normalized
+
+    def get_group_by_options(self):
+        modes = self.get_normalized_group_by_modes()
+        options = []
+        for entry in modes.values():
+            opt = {'key': entry['key'], 'label': entry['label']}
+            if entry.get('button_label'):
+                opt['button_label'] = entry['button_label']
+            options.append(opt)
+        return options
+
+    def get_active_group_by_mode(self):
+        modes = self.get_normalized_group_by_modes()
+        query_params = getattr(self.request, 'query_params', self.request.GET)
+        raw_requested = str(query_params.get('group_by') or '').strip()
+        if modes:
+            if raw_requested and raw_requested in modes:
+                return raw_requested
+            default_mode = self.default_group_by_mode() if callable(self.default_group_by_mode) else self.default_group_by_mode
+            if default_mode and default_mode in modes:
+                return default_mode
+            if 'none' in modes:
+                return 'none'
+            return next(iter(modes.keys()))
+        if raw_requested.lower() in self._DISABLE_MODE_TOKENS:
+            return 'none'
+        return None
 
     def get_group_by(self):
         """
-        RUS: Получает переопределенный метод группировки данных объектов rest_meta.
+        RUS: Получает список полей группировки с учётом именованных режимов ``group_by_modes``
+        и query-параметра ``?group_by=<mode>``.
         """
-        return self.group_by
+        modes = self.get_normalized_group_by_modes()
+        if modes:
+            active_mode = self.get_active_group_by_mode()
+            if active_mode and active_mode in modes:
+                return list(modes[active_mode]['fields'])
+            return []
+        query_params = getattr(self.request, 'query_params', self.request.GET)
+        raw_requested = str(query_params.get('group_by') or '').strip().lower()
+        if raw_requested in self._DISABLE_MODE_TOKENS:
+            return []
+        return list(self.group_by or [])
+
+    def apply_group_by_preparation(self, queryset, active_mode=None):
+        preparer = getattr(self, 'prepare_group_by_queryset', None)
+        if callable(preparer):
+            return preparer(queryset, active_mode)
+        return queryset
 
 

@@ -432,6 +432,8 @@ class EdwClient:
         scope: str = "authorized",
         terms_csv: str | None = None,
         search: str | None = None,
+        group_by: str | None = None,
+        alike: int | None = None,
     ) -> dict[str, Any]:
         dm = self.resolve_datamart(data_mart)
         dm_pk = dm["id"]
@@ -446,6 +448,8 @@ class EdwClient:
                         "scope": scope,
                         "terms": terms_csv,
                         "search": search,
+                        "group_by": group_by,
+                        "alike": alike,
                     },
                 )
                 self._server_facet_counts_supported = True
@@ -459,7 +463,7 @@ class EdwClient:
         # Stage-0 fallback over existing /terms/tree/ + /entities/?limit=1
         ent_data, _ = self.get_json(
             f"/edw/api/data-marts/{dm_pk}/entities/",
-            {"limit": 1, "terms": terms_csv, "search": search},
+            {"limit": 1, "terms": terms_csv, "search": search, "group_by": group_by, "alike": alike},
         )
         total = int(ent_data.get("count") or 0)
         meta = (ent_data.get("results") or {}).get("meta") or {}
@@ -518,6 +522,8 @@ class EdwClient:
         cols: str | int | None = None,
         terms_csv: str | None = None,
         search: str | None = None,
+        group_by: str | None = None,
+        alike: int | None = None,
         top_n: int = 30,
         include_empty: bool = False,
     ) -> dict[str, Any]:
@@ -536,6 +542,8 @@ class EdwClient:
                         "cols": cols,
                         "terms": terms_csv,
                         "search": search,
+                        "group_by": group_by,
+                        "alike": alike,
                         "top_n": top_n,
                         "include_empty": "true" if include_empty else "false",
                     },
@@ -555,6 +563,8 @@ class EdwClient:
             cols=cols,
             terms_csv=terms_csv,
             search=search,
+            group_by=group_by,
+            alike=alike,
             top_n=top_n,
             include_empty=include_empty,
         )
@@ -567,6 +577,8 @@ class EdwClient:
         cols: str | int | None,
         terms_csv: str | None,
         search: str | None,
+        group_by: str | None = None,
+        alike: int | None = None,
         top_n: int,
         include_empty: bool,
     ) -> dict[str, Any]:
@@ -583,7 +595,14 @@ class EdwClient:
             merged = ",".join(base_terms + [str(i) for i in extra_ids])
             data, _ = self.get_json(
                 ent_url,
-                {"limit": 1, "facets": "false", "terms": merged or None, "search": search},
+                {
+                    "limit": 1,
+                    "facets": "false",
+                    "terms": merged or None,
+                    "search": search,
+                    "group_by": group_by,
+                    "alike": alike,
+                },
             )
             return int(data.get("count") or 0)
 

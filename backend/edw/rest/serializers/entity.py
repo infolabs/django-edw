@@ -170,14 +170,19 @@ class EntityBulkListSerializer(EntityDynamicMetaMixin,
 
     def to_representation(self, data):
         """
-        RUS: Для списка кратких представлений пакетно загружает характеристики и метки
-        всех объектов страницы (устраняет N+1). При группировке характеристики
-        берутся из QuerySet группы, поэтому предзагрузка не нужна.
+        RUS: Для списка кратких представлений пакетно загружает сводные данные (prefetch_entities_summary)
+        всех объектов страницы (устраняет N+1), а характеристики/метки предзагружает для одиночных строк;
+        для схлопнутых групп (group_size > 1) характеристики объединяются по QuerySet группы.
         """
         child = self.child
-        if isinstance(child, EntitySummarySerializerBase) and not child.group_by:
+        if isinstance(child, EntitySummarySerializerBase):
             data = list(data.all() if isinstance(data, models.manager.BaseManager) else data)
-            prefetch_entities_attributes(data)
+            if child.group_by:
+                singletons = [obj for obj in data if getattr(obj, child.group_size_alias, 0) <= 1]
+                if singletons:
+                    prefetch_entities_attributes(singletons)
+            else:
+                prefetch_entities_attributes(data)
             prefetch_entities_summary(data, child.context)
         return super(EntityBulkListSerializer, self).to_representation(data)
 
@@ -619,7 +624,13 @@ class EntitySummarySerializerBase(EntityCommonSerializer, metaclass=SerializerRe
             if extra is None:
                 extra = {}
             extra[self.group_size_alias] = self._group_size
-            extra.update(instance.get_group_extra(self.context))
+            group_ctx = dict(
+                self.context,
+                group_queryset=getattr(self, '_group_queryset', None),
+                group_size=self._group_size,
+                group_by_mode=self.context.get('group_by_mode'),
+            )
+            extra.update(instance.get_group_extra(group_ctx))
             group_aggregation = _get_aggregation(self._group_queryset, self.context['aggregation_meta'], self.root)
             if group_aggregation:
                 extra.update(group_aggregation)
@@ -1005,6 +1016,9 @@ class EntitySummaryMetadataSerializer(serializers.Serializer):
     view_component = serializers.SerializerMethodField()
     aggregation = serializers.SerializerMethodField()
     group_by = serializers.SerializerMethodField()
+    group_by_mode = serializers.SerializerMethodField()
+    group_by_options = serializers.SerializerMethodField()
+    total_entities_count = serializers.SerializerMethodField()
     alike = serializers.SerializerMethodField()
     potential_terms_ids = serializers.SerializerMethodField()
     real_terms_ids = serializers.SerializerMethodField()
@@ -1091,6 +1105,21 @@ class EntitySummaryMetadataSerializer(serializers.Serializer):
     def get_group_by(self, instance):
         return self.context['group_by']
 
+    def get_group_by_mode(self, instance):
+        return self.context.get('group_by_mode')
+
+    def get_group_by_options(self, instance):
+        return self.context.get('group_by_options') or []
+
+    def get_total_entities_count(self, instance):
+        val = self.context.get('total_entities_count')
+        if val is not None:
+            return val
+        filter_qs = self.context.get('filter_queryset')
+        if filter_qs is not None:
+            return int(filter_qs.order_by().values('pk').distinct().count())
+        return None
+
     def get_alike(self, instance):
         alike_id = self.context['alike']
         if alike_id is not None:
@@ -1100,10 +1129,18 @@ class EntitySummaryMetadataSerializer(serializers.Serializer):
             queryset = self.context['filter_queryset']
             try:
                 obj = queryset.get(id=alike_id)
-            except queryset.model.DoesNotExist:
+            except (queryset.model.DoesNotExist, queryset.model.MultipleObjectsReturned):
                 pass
             else:
-                result.update(obj.get_group_extra(self.context))
+                group_size = int(queryset.order_by().values('pk').distinct().count())
+                group_ctx = dict(
+                    self.context,
+                    group_queryset=queryset,
+                    group_size=group_size,
+                    group_by_mode=self.context.get('group_by_mode'),
+                )
+                result['group_size'] = group_size
+                result.update(obj.get_group_extra(group_ctx))
             return result
         else:
             return None

@@ -11,16 +11,16 @@
 - **Отсутствие сторонних Python-зависимостей**: запускается любым системным интерпретатором CPython `>=3.10`.
 - **6 базовых read-only инструментов аналитики**:
   1. `edw_list_datamarts` — список витрин данных, разрешённых принципалу агента (`EDW_REST['data_mart_principal_scope']`).
-  2. `edw_datamart_map` — компактная иерархическая карта фасетов со счётчиками объектов и правилами `OR`/`XOR`/`AND`.
+  2. `edw_datamart_map` — компактная иерархическая карта фасетов со счётчиками объектов или уникальных групп (`group_by`, `alike`) и правилами `OR`/`XOR`/`AND`.
   3. `edw_search_terms` — поиск терминов классификатора по названию, `slug`, `path` или `id`.
-  4. `edw_query_entities` — булевы выборки с поддержкой отрицаний `!slug` / `-id` и `exclude_terms`.
-  5. `edw_pivot` — серверная 1D/2D-кросс-табуляция (`rows × cols`) с контролем семантики осей (`overlapping` vs `mutually_exclusive`).
+  4. `edw_query_entities` — булевы выборки и группировка сущностей (`group_by`, `alike`, `-group_size`) с поддержкой отрицаний `!slug` / `-id` и `exclude_terms`.
+  5. `edw_pivot` — серверная 1D/2D-кросс-табуляция (`rows × cols`, с поддержкой дедупликации `group_by` / `alike`) и контролем семантики осей (`overlapping` vs `mutually_exclusive`).
   6. `edw_analytics_workspace` — вызов интерактивной панели графиков и тепловых карт (`ui://edw-mcp/analytics.html`); автоматически скрывается при `EDW_HEADLESS=1`.
 - **4 универсальных инструмента управляемого CRUD и семантической разметки** *(активны при `EDW_MCP_ALLOW_WRITES=1`, права контролируются на сервере политикой `EDW_REST` / `write_backend`)*:
   7. `edw_save_datamart` — создание и обновление декларативных витрин `DataMart` (наследование `source_mart`, исключения `NOT` `exclude_terms`, `relations_spec`) с мгновенным `preview_count`.
   8. `edw_delete_datamart` — удаление пользовательских/агентских витрин (`confirm=true`).
   9. `edw_manage_term` — создание, обновление и удаление прикладных осей и тегов `Term` (`OR`/`XOR`/`AND`, `characteristic`/`mark`/`relation`).
-  10. `edw_tag_entities` — пакетная привязка/снятие тегов (`add_terms`, `remove_terms`), запись `characteristics`/`marks`/`relations` и CRUD базовых `Entity` внутри разрешённой витрины.
+  10. `edw_tag_entities` — пакетная привязка/снятие тегов (`add_terms`, `remove_terms`, опция `expand_group_by` для разметки всех участников группы), запись `characteristics`/`marks`/`relations` и CRUD базовых `Entity` внутри разрешённой витрины.
 - **Безопасная цепочка загрузки учётных данных** (`edw_mcp.client.resolve_credentials`):
   1. переменная окружения `EDW_PASSWORD`;
   2. связка ключей macOS Keychain (`security find-generic-password -s $EDW_KEYCHAIN_SERVICE -a $EDW_USER`);

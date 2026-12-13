@@ -540,7 +540,7 @@ class EntityMetaFilter(BaseFilterBackend):
     def get_alike_param(self, request, view):
         param = request.query_params.get(self.alike_param, None)
         if param is not None:
-            if view.action == 'list':
+            if view.action in ('list', 'pivot', 'facet_counts'):
                 return serializers.IntegerField().to_internal_value(param)
             elif view.action == 'retrieve':
                 return True if serializers.BooleanField().to_internal_value(param) else None
@@ -594,7 +594,7 @@ class EntityMetaFilter(BaseFilterBackend):
                     queryset = queryset.annotate(**annotate_kwargs)
 
         else:
-            model_class = queryset.model
+            model_class = data_mart.entities_model if data_mart is not None else queryset.model
 
             if view.action in ("bulk_update", "partial_bulk_update"):
                 if data_mart is not None:
@@ -718,28 +718,61 @@ class EntityGroupByFilter(DynamicGroupByMixin, BaseFilterBackend):
 
     def filter_queryset(self, request, queryset, view):
         group_by = []
-        if view.action == 'list':
-            group_by = self._get_group_by(request, queryset, view)
+        active_mode = None
+        options = []
+        total_entities_count = None
+
+        if view.action in ('list', 'pivot', 'facet_counts'):
+            self.initialize(request, queryset, view)
+            options = self.get_group_by_options()
+            active_mode = self.get_active_group_by_mode()
+            query_params = getattr(request, 'query_params', request.GET)
+            explicit_analytics_group = (
+                view.action == 'list'
+                or bool(str(query_params.get('group_by') or '').strip())
+                or request.GET.get('_alike') is not None
+            )
+            group_by = self.get_group_by() if explicit_analytics_group else []
             if group_by:
+                queryset = self.apply_group_by_preparation(queryset, active_mode)
+                request.GET['_filter_queryset'] = queryset
                 alike_id = request.GET.get('_alike', None)
                 if alike_id is not None:
                     queryset = queryset.alike(alike_id, *group_by)
-                    # добавляем в информацию о фильтре
                     request.GET['_filter_queryset'] = queryset
-                queryset_with_counts = queryset.group_by(*group_by)
-                if isinstance(queryset_with_counts, DjangoQuerySet):
-                    count_value = queryset_with_counts.count()
-                    if count_value > 1:
-                        queryset = queryset_with_counts
-                    else:
-                        group_by = []
-                else:
-                    # В случае списка (например, при EmptyResultSet) просто сбрасываем group_by
+                    total_entities_count = int(queryset.order_by().values('pk').distinct().count())
                     group_by = []
+                else:
+                    total_entities_count = int(queryset.order_by().values('pk').distinct().count())
+                    queryset_with_counts = queryset.group_by(*group_by)
+                    if isinstance(queryset_with_counts, DjangoQuerySet):
+                        if options:
+                            queryset = queryset_with_counts
+                        else:
+                            count_value = queryset_with_counts.count()
+                            if count_value > 1:
+                                queryset = queryset_with_counts
+                            else:
+                                group_by = []
+                    else:
+                        # В случае списка (например, при EmptyResultSet) просто сбрасываем group_by
+                        group_by = []
+            elif options and view.action == 'list':
+                total_entities_count = int(queryset.order_by().values('pk').distinct().count())
         elif view.action == 'retrieve':
-            group_by = self._get_group_by(request, queryset, view)
+            self.initialize(request, queryset, view)
+            options = self.get_group_by_options()
+            active_mode = self.get_active_group_by_mode()
+            group_by = self.get_group_by()
+            if group_by:
+                prepared_filter_qs = request.GET.get('_filter_queryset')
+                if prepared_filter_qs is not None:
+                    request.GET['_filter_queryset'] = self.apply_group_by_preparation(prepared_filter_qs, active_mode)
 
         request.GET['_group_by'] = group_by
+        request.GET['_group_by_mode'] = active_mode
+        request.GET['_group_by_options'] = options
+        request.GET['_total_entities_count'] = total_entities_count
         return queryset
 
     def to_html(self, request, queryset, view):
@@ -804,6 +837,11 @@ class EntityOrderingFilter(OrderingFilter):
                 (name, label) for name, label in result
                 if name not in excluded and (allowed is None or name in allowed)
             ]
+        else:
+            request = kwargs.get('context', {}).get('request') or getattr(view, 'request', None)
+        if request is not None and request.GET.get('_group_by'):
+            if not any(name == 'group_size' for name, _ in result):
+                result.append(('group_size', _('Group size')))
         return result
 
 

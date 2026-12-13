@@ -426,6 +426,9 @@ def compute_entity_pivot(view, request):
         'row_totals': row_totals,
         'col_totals': col_totals,
         'total_distinct_entities': total_distinct,
+        'group_by_mode': request.GET.get('_group_by_mode'),
+        'group_by': list(request.GET.get('_group_by') or []),
+        'total_entities_before_group': request.GET.get('_total_entities_count'),
         'unassigned_count': {
             'rows': unassigned_rows,
             'cols': unassigned_cols,
@@ -626,6 +629,9 @@ def compute_entity_facet_counts(view, request):
         'max_depth': max_depth,
         'branch_limit': branch_limit,
         'total_distinct_entities': total_distinct,
+        'group_by_mode': request.GET.get('_group_by_mode'),
+        'group_by': list(request.GET.get('_group_by') or []),
+        'total_entities_before_group': request.GET.get('_total_entities_count'),
         'truncated_roots_count': root_truncated,
         'facets': facets,
         'telemetry': {

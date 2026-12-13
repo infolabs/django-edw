@@ -10,8 +10,11 @@ from __future__ import unicode_literals
 
 import pytest
 
+from django.db.models import Case, F, IntegerField, TextField, Value, When
+from django.db.models.functions import Upper
+
 from edw.models.defaults.term import Term
-from edw.tests.contract.app.models import ContractEntity, EntityRelation
+from edw.tests.contract.app.models import ContractEntity, ContractEntityChild, EntityRelation
 
 pytestmark = pytest.mark.django_db
 
@@ -55,6 +58,95 @@ def test_group_by_aggregates_same_values(entity_types):
     queryset = ContractEntity.objects.all().group_by('name')
     rows = list(queryset.values_list('name', 'group_size').order_by('name'))
     assert rows == [('Gamma', 1), ('Same', 2)]
+
+
+def test_group_by_and_alike_polymorphic_null_singleton_safety(entity_types):
+    base_a = ContractEntity.objects.create(name='BaseA')
+    base_b = ContractEntity.objects.create(name='BaseB')
+    empty_child = ContractEntityChild.objects.create(name='EmptyCode', code='')
+    c1 = ContractEntityChild.objects.create(name='Visit1', code='PAT-42')
+    c2 = ContractEntityChild.objects.create(name='Visit2', code='PAT-42')
+
+    grouped = ContractEntity.objects.all().group_by('contractentitychild__code')
+    by_pk = dict(grouped.values_list('pk', 'group_size'))
+
+    # NULL (BaseEntity without child) and '' must never merge with each other
+    assert by_pk == {
+        base_a.pk: 1,
+        base_b.pk: 1,
+        empty_child.pk: 1,
+        c2.pk: 2,
+    }
+
+    # alike on grouped key returns both visits; alike on NULL/empty returns only the singleton itself
+    assert set(ContractEntity.objects.all().alike(c2.pk, 'contractentitychild__code').values_list('pk', flat=True)) == {
+        c1.pk, c2.pk,
+    }
+    assert list(ContractEntity.objects.all().alike(base_a.pk, 'contractentitychild__code').values_list('pk', flat=True)) == [
+        base_a.pk,
+    ]
+    assert list(ContractEntity.objects.all().alike(empty_child.pk, 'contractentitychild__code').values_list('pk', flat=True)) == [
+        empty_child.pk,
+    ]
+
+
+def test_group_by_priority_representative_and_distinct_join_safety(entity_types):
+    proband = ContractEntityChild.objects.create(name='Proband', code='FAM-1')
+    mother = ContractEntityChild.objects.create(name='Mother', code='FAM-1')
+    father = ContractEntityChild.objects.create(name='Father', code='FAM-1')
+    solo = ContractEntity.objects.create(name='Solo')
+
+    t1 = Term.objects.create(name='Tag1', slug='tag-1')
+    t2 = Term.objects.create(name='Tag2', slug='tag-2')
+    proband.terms.add(t1, t2)
+    mother.terms.add(t1, t2)
+    father.terms.add(t1)
+    solo.terms.add(t2)
+
+    qs = (
+        ContractEntity.objects.filter(terms__in=[t1, t2])
+        .distinct()
+        .annotate(
+            _family_group_key=Case(
+                When(pk__in=[proband.pk, mother.pk, father.pk], then=Value('fam:1')),
+                default=Value(None),
+                output_field=TextField(),
+            ),
+            _group_rep_priority=Case(
+                When(pk=proband.pk, then=Value(1)),
+                default=Value(0),
+                output_field=IntegerField(),
+            ),
+        )
+    )
+    grouped = qs.group_by('_family_group_key')
+    rows = dict(grouped.values_list('pk', 'group_size'))
+    # Proband (lowest pk) is selected over father (highest pk), and M2M joins do not inflate group_size
+    assert rows == {proband.pk: 3, solo.pk: 1}
+    # Single-column values('pk') compiles cleanly for pivot / facet_counts IN (...) subqueries
+    sql, _ = grouped.order_by().values('pk').query.get_compiler(using=grouped.db).as_sql()
+    assert 'group_size' not in sql.lower().split('from', 1)[0]
+
+
+def test_group_by_preserves_joined_child_table_annotations_on_outer_query(entity_types):
+    c1 = ContractEntityChild.objects.create(name='SameName', code='abc-1')
+    c2 = ContractEntityChild.objects.create(name='SameName', code='abc-2')
+    base = ContractEntity.objects.create(name='BaseOnly')
+
+    # Pre-annotating an expression referencing a polymorphic child table JOIN (like get_summary_annotation)
+    # must re-establish the JOIN cleanly on the outer grouped QuerySet without missing FROM-clause errors.
+    qs = ContractEntity.objects.all().annotate(
+        _child_upper=Case(
+            When(contractentitychild__code__isnull=False, then=Upper(F('contractentitychild__code'))),
+            default=Value(None),
+            output_field=TextField(),
+        )
+    )
+    grouped = list(qs.group_by('name').order_by('-group_size', '-pk'))
+    assert [obj.pk for obj in grouped] == [c2.pk, base.pk]
+    assert [obj.group_size for obj in grouped] == [2, 1]
+    assert grouped[0]._child_upper == 'ABC-2'
+    assert grouped[1]._child_upper is None
 
 
 def test_inner_join_with_raw_subquery(entity_types):

@@ -16,7 +16,7 @@
 - **Query Parameters**:
   - `rows` *(required)* — parent `Term` ID, slug, or path whose direct children form the row buckets;
   - `cols` *(optional)* — parent `Term` ID, slug, or path whose direct children form the column buckets (omit for a 1D breakdown);
-  - `terms` / `exclude_terms` / `search` — optional pre-filters narrowing the entity cohort before aggregation;
+  - `terms` / `exclude_terms` / `search` / `group_by` / `alike` — optional pre-filters and deduplication modes narrowing or collapsing the entity cohort before aggregation;
   - `top_n` *(int, default `30`, range `1..200`)* — max buckets returned per axis;
   - `include_empty` *(bool, default `false`)* — include zero-count buckets;
   - `order` *(`"auto"` | `"count"` | `"tree"`, default `"auto"`)* — `"auto"` preserves natural MPTT tree order for `XOR` axes (e.g., ordered age brackets) and sorts `OR` axes by descending count.
@@ -64,7 +64,30 @@
   - `max_depth` *(int, default `2`, range `1..4`)* — depth window relative to `parent` (or tree root);
   - `branch_limit` *(int, default `25`, range `1..100`)* — max children returned per node (excess reported in `truncated_children_count`);
   - `include_empty` *(bool, default `false`)* — include zero-count nodes;
-  - `scope` *(`"authorized"` | `"datamart"`, default `"authorized"`)* — `"datamart"` restricts top-level roots to `DataMart.terms`, while `"authorized"` exposes all terms permitted by `term_queryset_filter` (allowing exploration of auxiliary dictionaries over the DataMart's entity cohort).
+  - `scope` *(`"authorized"` | `"datamart"`, default `"authorized"`)* — `"datamart"` restricts top-level roots to `DataMart.terms`, while `"authorized"` exposes all terms permitted by `term_queryset_filter` (allowing exploration of auxiliary dictionaries over the DataMart's entity cohort);
+  - `group_by` / `alike` *(optional)* — collapse counts to unique group representatives (e.g., unique patients or families) before computing facet totals.
+
+### 1.3. Declarative Entity Grouping & Drill-Down (`group_by` & `alike`)
+
+Entity models declare named grouping modes in `RESTMeta.group_by_modes` (and optionally override `prepare_group_by_queryset(queryset, mode, request=None)` for dynamic computed keys and `_group_rep_priority` representative ranking):
+
+```python
+class Patient(Entity):
+    class RESTMeta:
+        group_by_modes = {
+            "none": {"label": "All patients", "fields": ()},
+            "family": {"label": "By family (trio)", "fields": ("_family_group_key",)},
+        }
+        default_group_by_mode = "none"
+```
+
+- **ORM Guarantees (`EntityQuerySet.group_by` & `alike`)**:
+  - Pure Django 5.2 ORM `Subquery` + `OuterRef` (no raw `extra()` SQL and no `GROUP BY` conflicts with polymorphic/joined annotations).
+  - **Null/empty singleton safety**: rows with `NULL` or `""` in any grouping field receive a synthetic `__singleton__:<pk>` key so unrelated unlinked records never collapse into one bucket.
+  - **Priority representative selection**: chooses one deterministic representative per group ordered by `(_group_rep_priority ASC, created_at DESC, pk DESC)` (e.g., selecting the Proband as the family card representative) and annotates `group_size = Count('pk', distinct=True)`.
+- **REST Contract (`/entities/`, `/pivot/`, `/facet-counts/`)**:
+  - `?group_by=<mode>` collapses matching entities into representative rows, enables `?ordering=-group_size` (or `group_size`), and emits `results.meta.group_by_mode`, `results.meta.group_by`, `results.meta.group_by_options`, and `results.meta.total_entities_count` alongside each item's `group_size`, `alike` token, and optional `get_group_extra(context)` fields.
+  - `?group_by=<mode>&alike=<id>` drills down into all members sharing the same non-empty group key as entity `<id>`.
 
 ---
 

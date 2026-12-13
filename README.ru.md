@@ -51,7 +51,8 @@ flowchart LR
 |---|---|
 | **Полная булева алгебра на дереве** | Правила папок `OR_RULE`, `XOR_RULE`, `AND_RULE` + булев оператор исключения **`NOT`** первого класса (`SemanticNode('not')` → единый анти-джойн `NOT EXISTS` по закону де Моргана). Поддерживаются `DataMart.exclude_terms`, `?exclude_terms=`, знаковые `?terms=51,-52` и защита от комбинаторного взрыва КНФ `EDW_SEMANTIC_FILTER['cnf_limit']` (`16`). |
 | **Точное сопоставление для DAG-онтологий (`exact_match`)** | Системный флаг `BaseTerm.SYSTEM_FLAGS.exact_match` отключает авторасширение поддерева на специальных ветках — это позволяет сочетать восходящее замыкание положительных признаков с нисходящим замыканием подтверждённых отрицаний в глубоких DAG-графах (например, HPO). |
-| **Серверная аналитика без SQL** | Эндпоинты `GET /edw/api/entities/pivot/` и `/edw/api/data-marts/<pk>/entities/pivot/` строят 1D- и 2D-кросс-табуляции (`rows × cols`) с автоматической разметкой семантики осей (`mutually_exclusive` для `XOR` vs `overlapping` для `OR`), подсчётом `unassigned`, краевых уникальных итогов и `total_distinct_entities`. `GET .../entities/facet-counts/` возвращает иерархическую карту фасетов со счётчиками. |
+| **Серверная аналитика без SQL** | Эндпоинты `GET /edw/api/entities/pivot/` и `/edw/api/data-marts/<pk>/entities/pivot/` строят 1D- и 2D-кросс-табуляции (`rows × cols`) с автоматической разметкой семантики осей (`mutually_exclusive` для `XOR` vs `overlapping` для `OR`), подсчётом `unassigned`, краевых уникальных итогов и `total_distinct_entities`. `GET .../entities/facet-counts/` возвращает иерархическую карту фасетов со счётчиками. Оба маршрута прозрачно поддерживают группировку `?group_by=<mode>&alike=<id>`. |
+| **Декларативная группировка сущностей и drill-down (`group_by` / `alike`)** | Реализованные на чистом Django 5.2 ORM методы `EntityQuerySet.group_by(*fields)` и `alike(pk, *fields)` с защитой пустых ключей от склейки (`__singleton__:<pk>`), детерминированным выбором представителя по приоритету (`_group_rep_priority`), декларативным словарём `RESTMeta.group_by_modes` (`?group_by=<mode>&alike=<id>&ordering=-group_size`), хуком `prepare_group_by_queryset` и полями `group_size` / `alike` / `get_group_extra()` в сериализаторе. |
 | **Оптимизация под PostgreSQL 16** | Проверено бенчмарком на **1 000 000 сущностей и 7,7 млн связей**: расчёт активных фасетов за один `SELECT DISTINCT` (`2.7 с → ~0.15–0.20 с`), сложный профиль `OR поверх AND` (`4.8 с → ~0.43 с`), миграционная операция `entity_terms_term_index` под Index-Only Scan, SQL-фингерпринтинг ключей фасетного кэша (`_get_query_fingerprint`) и пакетная загрузка атрибутов страницы. |
 | **Zero-Trust политика `EDW_REST`, управляемый CRUD и безопасность Bulk API** | Централизованная настройка `EDW_REST` (`read_only`, `resource_read_only`, `resource_permission_classes`, `write_backend`, `enable_auth_urls`, `enable_rebuild_urls`, `allowed_entity_models`, `entity_queryset_filter`, `term_queryset_filter`, `data_mart_queryset_filter`, `data_mart_principal_scope`), `EdwBulkSafeMetadata` для HTML-форм записи DRF Browsable API, запись `exclude_terms` / `relations_spec` в витринах, поддержка `UNAUTHENTICATED_USER = None`, работа под least-privilege ролями БД и защита массовых операций `R1–R5` (**193** обязательных runtime-теста безопасности). |
 | **ИИ-контур «Graft для EDW» (`edw_mcp`)** | Пакет `mcp/edw_mcp/` предоставляет 6 аналитических read-инструментов (`edw_list_datamarts`, `edw_datamart_map`, `edw_search_terms`, `edw_query_entities`, `edw_pivot`, `edw_analytics_workspace`) + 4 управляемых CRUD-инструмента (`edw_save_datamart`, `edw_delete_datamart`, `edw_manage_term`, `edw_tag_entities`, переключатель `EDW_MCP_ALLOW_WRITES`), интерактивный UI-ресурс `ui://edw-mcp/analytics.html`, headless-режим (`EDW_HEADLESS=1`), телеметрию экономии токенов и доменные плагины Уровня 2 (`EDW_MCP_EXTENSIONS`). |
@@ -89,6 +90,11 @@ GET /edw/api/data-marts/cohort-registry/entities/?terms=51,-221,-223
 
 # Эквивалентная явная запись параметра исключений:
 GET /edw/api/data-marts/cohort-registry/entities/?terms=51&exclude_terms=221,223
+
+# Схлопнуть повторные визиты или семейные трио по декларативному режиму group_by,
+# а затем раскрыть всех участников группы представителя 42 через alike:
+GET /edw/api/data-marts/cohort-registry/entities/?group_by=family&ordering=-group_size
+GET /edw/api/data-marts/cohort-registry/entities/?group_by=family&alike=42
 ```
 
 ### 2. Серверная 2D-кросс-табуляция (`pivot`) без SQL
@@ -129,7 +135,7 @@ EDW_KEYCHAIN_SERVICE=edw-mcp \
 python -m edw_mcp.server --extensions mydomain_mcp
 ```
 
-Во всех инструментах `edw_mcp` (`edw_datamart_map`, `edw_query_entities`, `edw_pivot`) любой `slug`, `path` или `id` термина можно инвертировать префиксом `!` или `-` (например: `terms=["neurodevelopmental", "!hp-0001250"]` или `exclude_terms=["kin-proband"]`).
+Во всех инструментах `edw_mcp` (`edw_datamart_map`, `edw_query_entities`, `edw_pivot`) любой `slug`, `path` или `id` термина можно инвертировать префиксом `!` или `-` (например: `terms=["neurodevelopmental", "!hp-0001250"]` или `exclude_terms=["kin-proband"]`), а также агрегировать и раскрывать группы объектов через `group_by` / `alike` (и `expand_group_by` в `edw_tag_entities` для пакетной разметки всей семьи или серии приёмов по ID одного представителя).
 
 ---
 

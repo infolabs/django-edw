@@ -28,12 +28,20 @@ from django.core.exceptions import (
 from django.db import models, transaction, connections
 from django.db.models import (
     Q,
+    F,
+    Value,
     Count,
     Max,
     OuterRef,
     Subquery,
     Exists,
     # QuerySet
+)
+from django.db.models.functions import (
+    Cast,
+    Coalesce,
+    Concat,
+    NullIf,
 )
 try:
     from django.db.models.sql.datastructures import EmptyResultSet
@@ -144,109 +152,155 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
     GROUP_ID_ALIAS = '__group_id'
     _JOIN_INDEX_KEY = '_join_idx'
 
+    def _clone(self):
+        clone = super(BaseEntityQuerySet, self)._clone()
+        if hasattr(self, '_unresolved_annotations'):
+            clone._unresolved_annotations = dict(self._unresolved_annotations)
+        return clone
+
+    def annotate(self, *args, **kwargs):
+        clone = super(BaseEntityQuerySet, self).annotate(*args, **kwargs)
+        prev = dict(getattr(self, '_unresolved_annotations', None) or {})
+        if kwargs:
+            prev.update(kwargs)
+        clone._unresolved_annotations = prev
+        return clone
+
+    def _build_safe_group_key_expr(self, source_qs, field_name, use_unresolved=False):
+        """
+        Строит безопасное строковое выражение ключа группировки:
+        ``NULL`` и пустая строка ``''`` не склеиваются между разными объектами,
+        каждый такой объект получает собственный одиночный ключ ``__singleton__:<pk>``.
+        Поддерживает как поля модели/полиморфных подклассов, так и существующие аннотации QuerySet.
+        """
+        unresolved = getattr(source_qs, '_unresolved_annotations', None) or {}
+        if use_unresolved:
+            raw_expr = unresolved[field_name] if field_name in unresolved else F(field_name)
+        elif field_name in source_qs.query.annotations:
+            raw_expr = source_qs.query.annotations[field_name]
+        else:
+            raw_expr = F(field_name)
+        return Coalesce(
+            NullIf(Cast(raw_expr, output_field=models.TextField()), Value('')),
+            Concat(
+                Value('__singleton__:'),
+                Cast(F('pk'), output_field=models.TextField()),
+                output_field=models.TextField(),
+            ),
+            output_field=models.TextField(),
+        )
+
     def group_by(self, *fields):
         """
-        Возвращает результат запроса, сгруппированный по указанным полям.
-        
-        Создает SQL-запрос с GROUP BY, который группирует записи по указанным полям.
-        Дополнительно аннотирует результат размером группы (group_size) и идентификатором группы.
-        
-        Args:
-            *fields: Поля, по которым нужно группировать данные.
-            
-        Returns:
-            QuerySet: Клонированный QuerySet с примененной группировкой.
+        Возвращает результат запроса, сгруппированный по указанным полям или аннотациям.
+
+        Использует чистые ORM-подзапросы Django 5.2 (без regex-переписывания SQL и без ``query.extra``):
+        * поддерживает поля полиморфных дочерних моделей и вычисляемые аннотации;
+        * не склеивает ``NULL`` / ``''`` значения между несвязанными объектами;
+        * корректно считает ``COUNT(DISTINCT pk)`` даже при множественных M2M-соединениях терминов;
+        * при наличии аннотации ``_group_rep_priority`` выбирает представителем группы объект
+          с приоритетом ``> 0`` (например, пробанда в семье), иначе ``MAX(pk)``;
+        * сохраняет одноколоночный ``.values('pk')`` для аналитических подзапросов ``pivot`` / ``facet_counts``.
         """
-        group_by_annotation = {
-            self.GROUP_SIZE_ALIAS: Count('id'),
-            self.GROUP_ID_ALIAS: Max('id')
+        if not fields:
+            return self._clone()
+
+        clean_base = self._clone().order_by()
+        clean_base.query.distinct = False
+        clean_base.query.distinct_fields = ()
+
+        key_aliases = []
+        safe_annotations = {}
+        outer_key_annotations = {}
+        count_filter = Q()
+        for idx, field_name in enumerate(fields):
+            inner_alias = '__gb_k{}'.format(idx)
+            outer_alias = '__outer_gb_k{}'.format(idx)
+            inner_safe_expr = self._build_safe_group_key_expr(clean_base, field_name, use_unresolved=False)
+            outer_safe_expr = self._build_safe_group_key_expr(clean_base, field_name, use_unresolved=True)
+            key_aliases.append(inner_alias)
+            safe_annotations[inner_alias] = inner_safe_expr
+            outer_key_annotations[outer_alias] = outer_safe_expr
+            count_filter &= Q(**{inner_alias: OuterRef(outer_alias)})
+
+        if '_group_rep_priority' in clean_base.query.annotations:
+            rep_id_expr = Coalesce(
+                Max('pk', filter=Q(_group_rep_priority__gt=0)),
+                Max('pk'),
+            )
+        else:
+            rep_id_expr = Max('pk')
+
+        grouped_qs = clean_base.annotate(**safe_annotations).values(*key_aliases)
+        grouped_qs.custom_group_by = grouped_qs.query._custom_group_by = False
+        rep_ids_qs = grouped_qs.annotate(**{self.GROUP_ID_ALIAS: rep_id_expr}).values(self.GROUP_ID_ALIAS)
+
+        size_qs = (
+            clean_base
+            .annotate(**safe_annotations)
+            .filter(count_filter)
+            .values(*key_aliases)
+        )
+        size_qs.custom_group_by = size_qs.query._custom_group_by = False
+        size_subq = size_qs.annotate(__cnt=Count('pk', distinct=True)).values('__cnt')[:1]
+
+        unresolved_map = getattr(self, '_unresolved_annotations', None) or {}
+        preserved_annotations = {
+            alias: unresolved_map[alias]
+            for alias, expr in self.query.annotations.items()
+            if alias in unresolved_map
+            and not alias.startswith('__')
+            and alias != self.GROUP_SIZE_ALIAS
+            and not getattr(expr, 'contains_aggregate', False)
         }
 
-        pk_alias = self.model._meta.pk.get_attname_column()[1]
+        outer_qs = self.model._default_manager.using(self.db)
+        if preserved_annotations:
+            outer_qs = outer_qs.annotate(**preserved_annotations)
+        if outer_key_annotations:
+            outer_qs = outer_qs.annotate(**outer_key_annotations)
 
-        result = self._clone() # clone query
-
-        # TODO: оптимизировать запрос за счёт удаления лишних JOIN'ов
-        custom_joins = {alias for alias, table in result.query.alias_map.items() if (
-            isinstance(table, CustomJoin) and table.join_field.related_model._meta.db_table != alias)}
-        # delete custom joins from result query, it already contains in inner joins
-        for alias in custom_joins:
-            del result.query.alias_map[alias]
-
-        # delete where case from result query
-        result.query.where.children = []
-
-        # make inner query
-        base_qs = self.annotate(**group_by_annotation).values(*group_by_annotation.keys())
-        base_qs.query.group_by = fields
-
-        try:
-            base_raw_sql, sql_params = base_qs.query.get_compiler(self.db).as_sql()
-        except EmptyResultSet:
-            # TODO: заменить на QuerySet (например, self.none()),
-            # чтобы избежать неоднозначности типов у вызывающих сторон
-            result = []
-        else:
-            idx = getattr(self.query, self._JOIN_INDEX_KEY, 1)
-
-            model = base_qs.model
-            table = base_qs.query.get_initial_alias()
-
-            # Make safe names
-            db_ops = connections[self.db].ops
-            qn = db_ops.quote_name
-            safe_table, sk_alias = [
-                qn(x) for x in (table, self.GROUP_ID_ALIAS)
-            ]
-
-            # Aliases for inner subquery and nested first table
-            s = model._meta.object_name.upper()
-            table_alias = "{}{}".format(s, idx)
-            join_alias = "{}_IJ{}".format(s, idx)
-
-            # Black magic, transform queryset
-            regex = re.compile(r"(.+?\s+FROM\s+){}(\s+)".format(
-                safe_table), re.IGNORECASE)
-
-            raw_sql = regex.sub(r'\1{} AS {}\2'.format( safe_table, table_alias
-            ), base_raw_sql, 1).replace('{}.'.format(safe_table), '{}.'.format(table_alias))
-
-            # Make inner queryset
-            inner_qs = model.objects.raw(raw_sql, sql_params)
-
-            # Make queryset
-            result = result.inner_join(inner_qs, pk_alias, sk_alias, join_alias)
-
-            # Add annotation
-            result.query.extra = {self.GROUP_SIZE_ALIAS: (qn(self.GROUP_SIZE_ALIAS), [])}
-
-            # Add join index for future
-            setattr(result.query, self._JOIN_INDEX_KEY, idx + 1)
-
+        result = outer_qs.filter(pk__in=Subquery(rep_ids_qs)).annotate(**{
+            self.GROUP_SIZE_ALIAS: Coalesce(
+                Subquery(size_subq, output_field=models.IntegerField()),
+                Value(1),
+            ),
+        })
+        if self.query.order_by:
+            result = result.order_by(*self.query.order_by)
         return result
 
     def alike(self, pk, *fields):
         """
-        Возвращает объекты с такими же значениями полей, как у объекта с указанным primary key.
-        
-        Args:
-            pk: Первичный ключ объекта, подобные которому нужно найти.
-            *fields: Поля, по которым проверяется совпадение.
-            
-        Returns:
-            QuerySet: Отфильтрованный QuerySet с объектами, у которых значения указанных полей 
-                     совпадают со значениями у исходного объекта.
+        Возвращает объекты с такими же непустыми значениями полей/аннотаций,
+        как у объекта с указанным ``pk``.
+
+        Если хотя бы одно поле группировки у эталонного объекта равно ``NULL`` или ``''``,
+        объект считается одиночным и возвращается только он сам (``self.filter(pk=pk)``),
+        чтобы не склеивать все записи с пустым ключом.
         """
-        # Клонируем текущий queryset, сохраняя JOIN'ы и аннотации,
-        # но убираем WHERE-условия
-        lookup_qs = self._clone()
-        lookup_qs.query.where = lookup_qs.query.where_class()
-        
-        try:
-            alike = lookup_qs.values(*fields).filter(pk=pk)[0]
-        except IndexError:
+        if pk in (None, ''):
             return self.none()
-        return self.filter(**alike)
+        try:
+            clean_pk = self.model._meta.pk.to_python(pk)
+        except Exception:
+            return self.none()
+        if not fields:
+            return self.filter(pk=clean_pk)
+
+        lookup_qs = self._clone()
+        lookup_qs.query.where = type(lookup_qs.query.where)()
+        lookup_qs = lookup_qs.order_by()
+        lookup_qs.query.distinct = False
+        lookup_qs.query.distinct_fields = ()
+
+        rows = list(lookup_qs.filter(pk=clean_pk).values(*fields)[:1])
+        if not rows:
+            return self.none()
+        alike_vals = rows[0]
+        if any(val is None or val == '' for val in alike_vals.values()):
+            return self.filter(pk=clean_pk)
+        return self.filter(**alike_vals)
 
     @add_cache_key('actv')
     def active(self):

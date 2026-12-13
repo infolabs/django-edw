@@ -32,6 +32,7 @@ class FakeEdwClient(EdwClient):
             return data, len(json.dumps(data).encode())
 
         if path.endswith("/entities/pivot/"):
+            self.last_pivot_params = dict(params)
             if self.stage0_only:
                 raise EdwApiError(404, "Not found")
             data = {
@@ -75,8 +76,58 @@ class FakeEdwClient(EdwClient):
             data = {"count": 14, "results": {"meta": {}, "objects": []}}
             return data, 512
 
+        if path.endswith("/entities/facet-counts/"):
+            self.last_facet_params = dict(params)
+            data = {
+                "data_mart": {"id": 7, "slug": "cases-biobank-registry", "name": "Реестр клинических случаев"},
+                "total_distinct_entities": 38,
+                "nodes": [
+                    {
+                        "id": 100,
+                        "slug": "orphan-diseases",
+                        "path": "orphan-diseases",
+                        "name": "Орфанные группы",
+                        "semantic_rule": "OR",
+                        "count": 38,
+                        "children": [],
+                    }
+                ],
+            }
+            return data, 512
+
         if path.endswith("/entities/"):
             self.last_entities_params = dict(params)
+            if params.get("group_by") and params.get("alike"):
+                data = {
+                    "count": 2,
+                    "results": {
+                        "meta": {"group_by": ["patient_record_id"], "group_by_mode": params["group_by"], "total_entities_count": 2},
+                        "objects": [
+                            {"id": 1, "entity_name": "Case BIO-001"},
+                            {"id": 2, "entity_name": "Case BIO-002"},
+                        ],
+                    },
+                }
+                return data, 1024
+            if params.get("group_by"):
+                data = {
+                    "count": 38,
+                    "results": {
+                        "meta": {
+                            "group_by": ["patient_record_id"],
+                            "group_by_mode": params["group_by"],
+                            "group_by_options": [
+                                {"key": "none", "label": "Все случаи", "is_grouped": False},
+                                {"key": "patient", "label": "По пациенту", "is_grouped": True},
+                            ],
+                            "total_entities_count": 43,
+                        },
+                        "objects": [
+                            {"id": 1, "entity_name": "Case BIO-001", "case_id": "BIO-001", "group_size": 2, "alike": 1}
+                        ],
+                    },
+                }
+                return data, 2048
             data = {"count": 43, "results": {"meta": {"real_terms_ids": [100, 101, 200, 201], "aggregation": {"cases": 43}}, "objects": [{"id": 1, "entity_name": "Case BIO-001", "case_id": "BIO-001"}]}}
             return data, 86000
 
@@ -92,8 +143,9 @@ class FakeEdwClient(EdwClient):
             }
             return data, 1024
 
-        if path == "/edw/api/data-marts/7/entities/1/":
-            data = {"id": 1, "entity_name": "Case BIO-001", "terms_ids": [100]}
+        if path in ("/edw/api/data-marts/7/entities/1/", "/edw/api/data-marts/7/entities/2/"):
+            eid = int(path.rstrip("/").split("/")[-1])
+            data = {"id": eid, "entity_name": f"Case BIO-00{eid}", "terms_ids": [100]}
             return data, 512
 
         raise EdwApiError(404, f"Unhandled fake path {path}")
@@ -370,6 +422,69 @@ class EdwMcpTests(unittest.TestCase):
         })["result"]
         self.assertFalse(del_res["isError"])
         self.assertEqual(fake.write_calls[3], ("DELETE", "/edw/api/data-marts/7/", None))
+
+    def test_group_by_alike_and_expand_group_by_in_edw_mcp(self):
+        fake = FakeEdwClient()
+        srv = create_server(client=fake)
+
+        q_res = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 301,
+            "method": "tools/call",
+            "params": {
+                "name": "edw_query_entities",
+                "arguments": {"data_mart": "cases-biobank-registry", "group_by": "patient"},
+            },
+        })["result"]
+        self.assertFalse(q_res["isError"])
+        self.assertEqual(fake.last_entities_params["group_by"], "patient")
+        self.assertEqual(fake.last_entities_params["ordering"], "-group_size,-created_at")
+        self.assertEqual(q_res["structuredContent"]["group_by_mode"], "patient")
+        self.assertEqual(q_res["structuredContent"]["total_entities_count"], 43)
+        self.assertIn("Сгруппированная выборка", q_res["content"][0]["text"])
+
+        p_res = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 302,
+            "method": "tools/call",
+            "params": {
+                "name": "edw_pivot",
+                "arguments": {"data_mart": "cases-biobank-registry", "rows": "orphan-diseases", "group_by": "patient"},
+            },
+        })["result"]
+        self.assertFalse(p_res["isError"])
+        self.assertEqual(fake.last_pivot_params["group_by"], "patient")
+
+        m_res = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 303,
+            "method": "tools/call",
+            "params": {
+                "name": "edw_datamart_map",
+                "arguments": {"data_mart": "cases-biobank-registry", "group_by": "patient"},
+            },
+        })["result"]
+        self.assertFalse(m_res["isError"])
+        self.assertEqual(fake.last_facet_params["group_by"], "patient")
+
+        tag_res = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 304,
+            "method": "tools/call",
+            "params": {
+                "name": "edw_tag_entities",
+                "arguments": {
+                    "data_mart": "cases-biobank-registry",
+                    "entity_ids": [1],
+                    "expand_group_by": "patient",
+                    "add_terms": ["orphan-diseases/neuro"],
+                },
+            },
+        })["result"]
+        self.assertFalse(tag_res["isError"])
+        patched_paths = [p for m, p, _ in fake.write_calls if m == "PATCH"]
+        self.assertEqual(patched_paths, ["/edw/api/data-marts/7/entities/1/", "/edw/api/data-marts/7/entities/2/"])
+        self.assertEqual(tag_res["structuredContent"]["updated_ids"], [1, 2])
 
 
 if __name__ == "__main__":

@@ -51,7 +51,8 @@ flowchart LR
 |---|---|
 | **Full Boolean Tree Algebra** | Folder rules `OR_RULE`, `XOR_RULE`, `AND_RULE` plus first-class boolean negation **`NOT`** (`SemanticNode('not')` compiled to a single De Morgan `NOT EXISTS` anti-join). Supports `DataMart.exclude_terms`, `?exclude_terms=`, signed `?terms=51,-52`, and `EDW_SEMANTIC_FILTER['cnf_limit']` (`16`) to prevent CNF explosion on `OR`-over-`AND` trees. |
 | **Ontology & DAG Exact-Match (`exact_match`)** | `BaseTerm.SYSTEM_FLAGS.exact_match` disables automatic subtree expansion on designated branches — enabling asymmetric DAG projections (e.g., upward ancestor closure for positive clinical findings alongside downward descendant closure for verified negative assertions). |
-| **Server-Side Analytics Without SQL** | `GET /edw/api/entities/pivot/` and `/edw/api/data-marts/<pk>/entities/pivot/` compute 1D & 2D cross-tabulations (`rows × cols`) with automatic `bucket_semantics` (`mutually_exclusive` for `XOR` vs `overlapping` for `OR`), `unassigned` counts, marginal unique totals, and `total_distinct_entities`. `GET .../entities/facet-counts/` serves bounded multi-level facet count trees. |
+| **Server-Side Analytics Without SQL** | `GET /edw/api/entities/pivot/` and `/edw/api/data-marts/<pk>/entities/pivot/` compute 1D & 2D cross-tabulations (`rows × cols`) with automatic `bucket_semantics` (`mutually_exclusive` for `XOR` vs `overlapping` for `OR`), `unassigned` counts, marginal unique totals, and `total_distinct_entities`. `GET .../entities/facet-counts/` serves bounded multi-level facet count trees. Both endpoints compose natively with `?group_by=<mode>&alike=<id>`. |
+| **Declarative Entity Grouping & Drill-Down (`group_by` / `alike`)** | Pure Django 5.2 ORM `EntityQuerySet.group_by(*fields)` and `alike(pk, *fields)` with null/empty singleton safety (`__singleton__:<pk>`), deterministic priority-representative selection (`_group_rep_priority`), `RESTMeta.group_by_modes` (`?group_by=<mode>&alike=<id>&ordering=-group_size`), `prepare_group_by_queryset` hook, and per-representative `group_size` / `alike` / `get_group_extra()` serialization. |
 | **PostgreSQL-Tuned Performance** | Benchmarked on **1,000,000 entities / 7.7M term links**: single-query `SELECT DISTINCT` facet boundary resolution (`2.7s → ~0.15–0.20s`), `OR`-over-`AND` execution (`4.8s → ~0.43s`), migration helper `entity_terms_term_index` for Index-Only Scans, SQL-fingerprinted facet cache keys (`_get_query_fingerprint`), and zero-`N+1` batch attribute prefetching. |
 | **Zero-Trust REST Policy, Managed CRUD & Bulk Safety** | Central `EDW_REST` configuration (`read_only`, `resource_read_only`, `resource_permission_classes`, `write_backend`, `enable_auth_urls`, `enable_rebuild_urls`, `allowed_entity_models`, `entity_queryset_filter`, `term_queryset_filter`, `data_mart_queryset_filter`, `data_mart_principal_scope`), `EdwBulkSafeMetadata` for DRF Browsable API write forms on bulk collections, writable `DataMart` `exclude_terms` / `relations_spec`, `UNAUTHENTICATED_USER = None` hardening, least-privilege DB role compatibility, and R1–R5 bulk mutation guards (`193` mandatory runtime safety cases). |
 | **Tier-1 AI Layer ("Graft for EDW")** | `mcp/edw_mcp/` provides 6 analytical read tools (`edw_list_datamarts`, `edw_datamart_map`, `edw_search_terms`, `edw_query_entities`, `edw_pivot`, `edw_analytics_workspace`) + 4 managed CRUD tools (`edw_save_datamart`, `edw_delete_datamart`, `edw_manage_term`, `edw_tag_entities`, gated by `EDW_MCP_ALLOW_WRITES`), interactive chart/heatmap UI resource `ui://edw-mcp/analytics.html`, headless bot mode (`EDW_HEADLESS=1`), built-in Graft token-savings telemetry, and `EDW_MCP_EXTENSIONS` plugin loading. |
@@ -89,6 +90,11 @@ GET /edw/api/data-marts/cohort-registry/entities/?terms=51,-221,-223
 
 # Equivalent explicit exclusion parameter (accepts term IDs):
 GET /edw/api/data-marts/cohort-registry/entities/?terms=51&exclude_terms=221,223
+
+# Collapse longitudinal visits or family trios by a declarative group_by mode,
+# then drill down into all members similar to representative entity 42:
+GET /edw/api/data-marts/cohort-registry/entities/?group_by=family&ordering=-group_size
+GET /edw/api/data-marts/cohort-registry/entities/?group_by=family&alike=42
 ```
 
 ### 2. Server-Side 2D Cross-Tabulation (`pivot`) Without SQL
@@ -129,7 +135,7 @@ EDW_KEYCHAIN_SERVICE=edw-mcp \
 python -m edw_mcp.server --extensions mydomain_mcp
 ```
 
-In MCP tools (`edw_datamart_map`, `edw_query_entities`, `edw_pivot`), any term slug, path, or ID can be negated with `!` or `-` (for example `terms=["neurodevelopmental", "!hp-0001250"]` or `exclude_terms=["kin-proband"]`).
+In MCP tools (`edw_datamart_map`, `edw_query_entities`, `edw_pivot`), any term slug, path, or ID can be negated with `!` or `-` (for example `terms=["neurodevelopmental", "!hp-0001250"]` or `exclude_terms=["kin-proband"]`), and cohorts can be deduplicated or drilled into via `group_by` / `alike` (plus `expand_group_by` in `edw_tag_entities` for batch tagging whole families or longitudinal series from one representative ID).
 
 ---
 
