@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E4: контракт целевой матрицы зависимостей G0.1 и адаптеров Django 5.2.
 
@@ -7,7 +6,6 @@ E4: контракт целевой матрицы зависимостей G0.1
 третьих библиотек (django-filter, django-mptt, django-fsm-2, filer)
 работают на этом стеке.
 """
-from __future__ import unicode_literals
 
 import importlib
 
@@ -19,8 +17,9 @@ ADAPTER_MODULES = (
     # django-filter адаптеры: name=..., CSV-виджет, парсинг soft-boolean.
     'edw.rest.filters.common',
     'edw.rest.filters.widgets',
-    # django-filter + djangorestframework-filters backend.
+    # django-filter 26.2 + native DRF DjangoFilterBackend.
     'edw.rest.filters.backends',
+    'edw.rest.serializers.recursive',
     # django-mptt адаптер поля дерева и ChoiceField полного пути.
     'edw.models.fields.tree',
     'edw.admin.mptt.fields',
@@ -81,20 +80,22 @@ def test_dependency_adapter_importable(module_name):
 
 def test_django_filter_name_kwarg_adapter():
     """
-    edw.rest.filters.common возвращает django-filter аргумент ``name``.
-
-    django-filter >= 2 убрал ``name`` (остался ``field_name``); адаптер должен
-    переносить его без изменения поведения старых FilterSet'ов EDW.
+    edw.rest.filters.common поддерживает ``field_name`` и legacy ``name``
+    на собственных фильтрах EDW, не модифицируя глобально ``django_filters.Filter``.
     """
     from django_filters.filters import Filter
 
-    from edw.rest.filters.common import parse_null_boolean
+    from edw.rest.filters.common import MethodFilter, NumberInFilter, parse_null_boolean
 
-    filter_ = Filter(name='created_at', lookup_expr='exact')
+    # Глобальный django_filters.Filter остаётся чистым (без monkey-patch).
+    assert Filter(name='created_at', lookup_expr='exact').field_name is None
+
+    filter_ = NumberInFilter(name='created_at', lookup_expr='in')
     assert filter_.field_name == 'created_at'
-    # Явный field_name приоритетнее ``name`` (совместимость со старым кодом).
-    filter_ = Filter(name='created_at', field_name='updated_at', lookup_expr='exact')
+    filter_ = NumberInFilter(name='created_at', field_name='updated_at', lookup_expr='in')
     assert filter_.field_name == 'updated_at'
+    method_filter = MethodFilter(name='parent_id', action='filter_parent')
+    assert method_filter.field_name == 'parent_id'
     assert parse_null_boolean('T') is True
     assert parse_null_boolean('0') is False
     assert parse_null_boolean('') is None

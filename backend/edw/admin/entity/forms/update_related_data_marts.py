@@ -1,14 +1,9 @@
-#-*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django import forms
 from django.utils.translation import gettext_lazy as _
 from django.contrib import admin
 
-try:
-    from salmonella.widgets import SalmonellaMultiIdWidget
-except ImportError:
-    from dynamic_raw_id.widgets import DynamicRawIDMultiIdWidget as SalmonellaMultiIdWidget
+from dynamic_raw_id.widgets import DynamicRawIDMultiIdWidget
 
 from edw.models.data_mart import DataMartModel
 from edw.models.related import EntityRelatedDataMartModel
@@ -29,14 +24,14 @@ class EntitiesUpdateRelatedDataMartsAdminForm(forms.Form):
         queryset=DataMartModel.objects.all(),
         label=_('Data marts to set'),
         required=False,
-        widget=SalmonellaMultiIdWidget(datamart_rel, admin.site)
+        widget=DynamicRawIDMultiIdWidget(datamart_rel, admin.site)
     )
 
     to_unset_datamarts = forms.ModelMultipleChoiceField(
         queryset=DataMartModel.objects.all(),
         label=_('Data marts to unset'),
         required=False,
-        widget=SalmonellaMultiIdWidget(datamart_rel, admin.site)
+        widget=DynamicRawIDMultiIdWidget(datamart_rel, admin.site)
     )
 
     select_across = forms.BooleanField(
@@ -50,7 +45,7 @@ class EntitiesUpdateRelatedDataMartsAdminForm(forms.Form):
         """
         Словарь проверенных и нормализованных данных формы обновления связанных витрин данных объекта
         """
-        cleaned_data = super(EntitiesUpdateRelatedDataMartsAdminForm, self).clean()
+        cleaned_data = super().clean()
         to_set_datamarts = cleaned_data.get("to_set_datamarts")
         to_unset_datamarts = cleaned_data.get("to_unset_datamarts")
 

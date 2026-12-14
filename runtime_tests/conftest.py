@@ -1,6 +1,4 @@
-# -*- coding: utf-8 -*-
 """E7/E11: shared fixtures of the real-runtime gate."""
-from __future__ import unicode_literals
 
 import pytest
 from django.contrib.auth.models import User

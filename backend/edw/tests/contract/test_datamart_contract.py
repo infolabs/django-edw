@@ -1,9 +1,7 @@
-# -*- coding: utf-8 -*-
 """
 E1: контракт DataMart: дерево, активные термины, entities_model,
 связи витрины (DataMartRelation) и субъекты связей.
 """
-from __future__ import unicode_literals
 
 import pytest
 from django.db import IntegrityError, transaction

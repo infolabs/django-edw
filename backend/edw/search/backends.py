@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Pluggable full-text and typo-tolerant search backends for ``django-edw``.
 
@@ -12,7 +11,6 @@ Replaces the legacy ``django-haystack`` / ``drf-haystack`` integration with:
 - ``BaseSearchBackend``: extension point via ``EDW_SEARCH['backend']`` for custom
   OpenSearch / Elasticsearch / vector adapters in large-scale deployments.
 """
-from __future__ import unicode_literals
 
 from django.db import connections
 from django.db.models import Case, F, FloatField, Func, IntegerField, Q, TextField, Value, When
@@ -99,7 +97,7 @@ def _score_term_row(folded_query, tokens, stems, name, slug, path, fuzzy_thresho
     return 0.0
 
 
-class BaseSearchBackend(object):
+class BaseSearchBackend:
     """Abstract contract for ``django-edw`` full-text search adapters."""
 
     supports_ranking = True

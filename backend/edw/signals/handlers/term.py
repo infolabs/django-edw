@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 from django.core.cache import cache
 from django.db.models import F
 from django.db.models.signals import (

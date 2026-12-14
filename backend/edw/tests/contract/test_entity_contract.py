@@ -1,9 +1,7 @@
-# -*- coding: utf-8 -*-
 """
 E1: контракт Entity, EntityRelation и AdditionalEntityCharacteristicOrMark,
 включая выборки subj / rel / subj_and_rel.
 """
-from __future__ import unicode_literals
 
 import pytest
 from django.db import IntegrityError, transaction

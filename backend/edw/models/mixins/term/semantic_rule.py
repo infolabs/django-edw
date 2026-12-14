@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from functools import reduce
 from operator import or_
@@ -10,7 +8,7 @@ from django.db import models
 # ==============================================================================
 # Semantic expression
 # ==============================================================================
-class SemanticNode(object):
+class SemanticNode:
     """
     RUS: Узел логического выражения семантического фильтра.
 
@@ -122,7 +120,7 @@ def semantic_and(nodes):
 # ==============================================================================
 # SemanticRuleFilterMixin
 # ==============================================================================
-class SemanticRuleFilterMixin(object):
+class SemanticRuleFilterMixin:
     """
     RUS: Миксин фильтр Семантическое правило.
     """

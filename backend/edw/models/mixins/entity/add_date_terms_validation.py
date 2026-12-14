@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 import calendar
 from django.db import transaction
@@ -18,7 +16,7 @@ _default_system_flags_restriction = (TermModel.system_flags.delete_restriction |
                                      TermModel.system_flags.external_tagging_restriction)
 
 
-class BaseAddedDateTermsValidationMixin(object):
+class BaseAddedDateTermsValidationMixin:
     """
     Class: BaseAddedDateTermsValidationMixin
 
@@ -53,7 +51,7 @@ class BaseAddedDateTermsValidationMixin(object):
             do_validate = kwargs["context"]["validate_added_date"] = True
         else:
             do_validate = False
-        return super(BaseAddedDateTermsValidationMixin, self).need_terms_validation_after_save(
+        return super().need_terms_validation_after_save(
             origin, **kwargs) or do_validate
 
 
@@ -141,7 +139,7 @@ class AddedDayTermsValidationMixin(BaseAddedDateTermsValidationMixin):
                             )
                             day.save()
 
-        super(AddedDayTermsValidationMixin, cls).validate_term_model()
+        super().validate_term_model()
 
     def validate_terms(self, origin, **kwargs):
         """
@@ -158,7 +156,7 @@ class AddedDayTermsValidationMixin(BaseAddedDateTermsValidationMixin):
                 self.terms.remove(term)
             term = added_days[self.ADDED_DAY_KEY.format(self.local_created_at.day)]
             self.terms.add(term)
-        super(AddedDayTermsValidationMixin, self).validate_terms(origin, **kwargs)
+        super().validate_terms(origin, **kwargs)
 
     @staticmethod
     def get_added_days():
@@ -231,7 +229,7 @@ class AddedMonthTermsValidationMixin(BaseAddedDateTermsValidationMixin):
                                           system_flags=system_flags)
                         month.save()
 
-        super(AddedMonthTermsValidationMixin, cls).validate_term_model()
+        super().validate_term_model()
 
     def validate_terms(self, origin, **kwargs):
         """
@@ -248,7 +246,7 @@ class AddedMonthTermsValidationMixin(BaseAddedDateTermsValidationMixin):
                 self.terms.remove(term)
             term = added_months[self.ADDED_MONTH_KEY.format(self.local_created_at.month)]
             self.terms.add(term)
-        super(AddedMonthTermsValidationMixin, self).validate_terms(origin, **kwargs)
+        super().validate_terms(origin, **kwargs)
 
     @staticmethod
     def get_added_months():
@@ -319,7 +317,7 @@ class AddedYearTermsValidationMixin(BaseAddedDateTermsValidationMixin):
                         system_flags=system_flags)
                     added_year.save()
 
-        super(AddedYearTermsValidationMixin, cls).validate_term_model()
+        super().validate_term_model()
 
     def validate_terms(self, origin, **kwargs):
         """
@@ -338,7 +336,7 @@ class AddedYearTermsValidationMixin(BaseAddedDateTermsValidationMixin):
                     self.terms.remove(term)
             term = added_years[self.ADDED_YEAR_KEY.format(added_year)]
             self.terms.add(term)
-        super(AddedYearTermsValidationMixin, self).validate_terms(origin, **kwargs)
+        super().validate_terms(origin, **kwargs)
 
     @staticmethod
     def get_added_years(year):
@@ -412,7 +410,7 @@ class AddedWeekdayTermsValidationMixin(BaseAddedDateTermsValidationMixin):
                                           semantic_rule=TermModel.OR_RULE,
                                           system_flags=system_flags)
                         month.save()
-        super(AddedWeekdayTermsValidationMixin, cls).validate_term_model()
+        super().validate_term_model()
 
     def validate_terms(self, origin, **kwargs):
         """
@@ -429,7 +427,7 @@ class AddedWeekdayTermsValidationMixin(BaseAddedDateTermsValidationMixin):
                 self.terms.remove(term)
             term = added_weekdays[self.ADDED_WEEKDAY_KEY.format(self.local_created_at.weekday())]
             self.terms.add(term)
-        super(AddedWeekdayTermsValidationMixin, self).validate_terms(origin, **kwargs)
+        super().validate_terms(origin, **kwargs)
 
     @staticmethod
     def get_added_weekdays():

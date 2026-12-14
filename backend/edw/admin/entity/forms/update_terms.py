@@ -1,5 +1,3 @@
-#-*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django import forms
 from django.utils.translation import gettext_lazy as _
@@ -31,7 +29,7 @@ class EntitiesUpdateTermsAdminForm(forms.Form):
         """
         Словарь проверенных и нормализованных данных формы обновления терминов объектов
         """
-        cleaned_data = super(EntitiesUpdateTermsAdminForm, self).clean()
+        cleaned_data = super().clean()
         to_set = cleaned_data.get("to_set")
         to_unset = cleaned_data.get("to_unset")
 

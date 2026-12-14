@@ -1,5 +1,3 @@
-#-*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django.contrib import admin
 
@@ -50,7 +48,7 @@ class DataMartAdmin(EdwMpttAdmin):
             'all': [
                 '/static/edw/css/admin/datamart.min.css',
                 '/static/edw/css/admin/jqtree.css',
-                '/static/edw/css/admin/salmonella.css',
+                '/static/edw/css/admin/dynamic_raw_id.css',
                 '/static/edw/lib/font-awesome/css/font-awesome.min.css',
                 '/static/edw/css/admin/term.min.css'
             ],
@@ -71,7 +69,6 @@ class DataMartRelationInline(admin.TabularInline):
 
     fields = ['term', 'direction', 'subjects']
 
-    salmonella_fields = ('parent', 'subjects')
     dynamic_raw_id_fields = ('parent', 'subjects')
 
     fk_name = 'data_mart'
@@ -89,7 +86,6 @@ class DataMartPermissionInline(admin.TabularInline):
 
     fields = ['customer', 'can_add', 'can_change', 'can_delete']
 
-    salmonella_fields = ('customer', )
     dynamic_raw_id_fields = ('customer', )
 
     fk_name = 'data_mart'

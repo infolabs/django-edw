@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E11/S1: actual Entity / Dynamic RESTMeta write chain on the synthetic model.
 
@@ -15,7 +14,6 @@ patching (``create``/``update``/``validate``/``validate_<field>`` hooks,
 * object permissions for the whole batch are decided before any hook runs;
 * ``child.instance`` does not leak between the items of one batch.
 """
-from __future__ import unicode_literals
 
 import pytest
 from rest_framework.permissions import BasePermission
@@ -39,7 +37,7 @@ class DenyEntityPermission(BasePermission):
         return getattr(obj, 'name', None) != 'denied'
 
 
-class RestMetaHarness(object):
+class RestMetaHarness:
     """Recording Dynamic RESTMeta hooks plus mutable hook state.
 
     The documented RESTMeta hooks are plain functions that receive the child

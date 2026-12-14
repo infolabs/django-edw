@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django.db.models.expressions import Ref
 from django.db.models.sql.compiler import SQLCompiler

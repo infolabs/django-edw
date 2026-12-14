@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django.apps import apps
 from django.utils.translation import gettext_lazy as _
@@ -101,7 +99,7 @@ class EntityViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
 
     @remove_empty_params_from_request()
     def initialize_request(self, *args, **kwargs):
-        return super(EntityViewSet, self).initialize_request(*args, **kwargs)
+        return super().initialize_request(*args, **kwargs)
 
     def initial(self, request, data_mart_pk=None, *args, **kwargs):
         # E9/R2: the nested data-mart URL segment bounds every action; the
@@ -111,7 +109,7 @@ class EntityViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
         elif data_mart_pk is not None:
             enforce_url_scope(request, 'data_mart_pk', data_mart_pk, _('data mart'))
 
-        super(EntityViewSet, self).initial(request, *args, **kwargs)
+        super().initial(request, *args, **kwargs)
 
         if self.action in ('retrieve', 'list', 'pivot', 'facet_counts', 'similar'):
             # Позваляем устанавливать фильтр активности только для персонала и администраторов
@@ -151,7 +149,7 @@ class EntityViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
         """
         if self.format is not None:
             kwargs[self.settings.FORMAT_SUFFIX_KWARG] = self.format
-        return super(EntityViewSet, self).get_format_suffix(**kwargs)
+        return super().get_format_suffix(**kwargs)
 
     def _apply_programmatic_term_subj_defaults(self, request):
         if self.terms is not None:
@@ -163,7 +161,7 @@ class EntityViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
 
     def list(self, request, *args, **kwargs):
         self._apply_programmatic_term_subj_defaults(request)
-        return super(EntityViewSet, self).list(request, *args, **kwargs)
+        return super().list(request, *args, **kwargs)
 
     @action(detail=False, methods=['get'], url_path='pivot')
     def pivot(self, request, *args, **kwargs):
@@ -183,7 +181,7 @@ class EntityViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
     def get_object(self):
         obj = getattr(self, '_obj', None)
         if obj is None:
-            obj = self._obj = super(EntityViewSet, self).get_object()
+            obj = self._obj = super().get_object()
         return obj
 
     def check_permissions(self, request):
@@ -299,7 +297,7 @@ class EntityViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
         return filtered.exists()
 
     def get_serializer_context(self):
-        context = super(EntityViewSet, self).get_serializer_context()
+        context = super().get_serializer_context()
         if hasattr(self, 'serializer_context'):
             context.update(self.serializer_context)
         if self.extra_serializer_context is not None:
@@ -307,7 +305,7 @@ class EntityViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
         return self.model_class.get_serializer_context(context)
 
     def filter_queryset(self, queryset):
-        queryset = super(EntityViewSet, self).filter_queryset(queryset)
+        queryset = super().filter_queryset(queryset)
         query_params = self.request.GET
 
         data_mart = query_params['_data_mart']
@@ -328,7 +326,7 @@ class EntityViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
 
     def finalize_response(self, request, response, *args, **kwargs):
         request.GET[self.REQUEST_CACHED_SERIALIZED_DATA_KEY] = response.data
-        return super(EntityViewSet, self).finalize_response(request, response, *args, **kwargs)
+        return super().finalize_response(request, response, *args, **kwargs)
 
 
 class EntitySubjectViewSet(EntityViewSet):

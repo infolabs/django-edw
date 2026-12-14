@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 
 from functools import wraps
 
@@ -84,7 +83,7 @@ def _request_query_data(request):
     return data if data is not None else {}
 
 
-class SingleWriteAliasGuardMixin(object):
+class SingleWriteAliasGuardMixin:
     """
     E9/E11-R5: one write database alias for the whole validation/write chain.
 
@@ -186,31 +185,31 @@ class SingleWriteAliasGuardMixin(object):
 
     def create(self, request, *args, **kwargs):
         self.get_bulk_write_alias()
-        return super(SingleWriteAliasGuardMixin, self).create(request, *args, **kwargs)
+        return super().create(request, *args, **kwargs)
 
     def update(self, request, *args, **kwargs):
         self._detail_write_instance('update')
-        return super(SingleWriteAliasGuardMixin, self).update(request, *args, **kwargs)
+        return super().update(request, *args, **kwargs)
 
     def partial_update(self, request, *args, **kwargs):
         self._detail_write_instance('partial update')
-        return super(SingleWriteAliasGuardMixin, self).partial_update(
+        return super().partial_update(
             request, *args, **kwargs)
 
     def destroy(self, request, *args, **kwargs):
         self._detail_write_instance('delete')
-        return super(SingleWriteAliasGuardMixin, self).destroy(request, *args, **kwargs)
+        return super().destroy(request, *args, **kwargs)
 
     def bulk_update(self, request, *args, **kwargs):
         self.get_bulk_write_alias()
-        return super(SingleWriteAliasGuardMixin, self).bulk_update(request, *args, **kwargs)
+        return super().bulk_update(request, *args, **kwargs)
 
     def bulk_destroy(self, request, *args, **kwargs):
         self.get_bulk_write_alias()
-        return super(SingleWriteAliasGuardMixin, self).bulk_destroy(request, *args, **kwargs)
+        return super().bulk_destroy(request, *args, **kwargs)
 
 
-class BulkDestroyPolicyMixin(object):
+class BulkDestroyPolicyMixin:
     """
     E7/E9: explicit, default-deny policy for (bulk and detail) DELETE.
 
@@ -460,7 +459,7 @@ class BulkDestroyPolicyMixin(object):
                     'objects that were not explicitly named.'
                 ),
             })
-        return super(BulkDestroyPolicyMixin, self).perform_destroy(instance)
+        return super().perform_destroy(instance)
 
     def _bulk_destroy_data_mart_grant(self):
         """
@@ -471,7 +470,7 @@ class BulkDestroyPolicyMixin(object):
         return permissions if isinstance(permissions, dict) else None
 
 
-class CustomSerializerViewSetMixin(object):
+class CustomSerializerViewSetMixin:
     """
     Сериалайзер для запросов
     """
@@ -483,7 +482,7 @@ class CustomSerializerViewSetMixin(object):
         try:
             return self.custom_serializer_classes[self.action]
         except (KeyError, AttributeError):
-            return super(CustomSerializerViewSetMixin, self).get_serializer_class()
+            return super().get_serializer_class()
 
 
 class EdwBulkSafeMetadata(SimpleMetadata):
@@ -521,7 +520,7 @@ class EdwBulkSafeMetadata(SimpleMetadata):
         return actions
 
 
-class EdwConfigurableViewSetMixin(object):
+class EdwConfigurableViewSetMixin:
     """
     Project-level ``EDW_REST`` policy hooks for read-only mode (global or per
     resource), authentication, default/resource permissions, pluggable write
@@ -547,7 +546,7 @@ class EdwConfigurableViewSetMixin(object):
         return edw_settings.resolve_write_backend(self.rest_resource_name)
 
     def _allowed_methods(self):
-        methods = super(EdwConfigurableViewSetMixin, self)._allowed_methods()
+        methods = super()._allowed_methods()
         if self._is_edw_read_only:
             return [m for m in methods if m in ('GET', 'HEAD', 'OPTIONS')]
         return methods
@@ -573,62 +572,62 @@ class EdwConfigurableViewSetMixin(object):
                 response = self.handle_exception(exc)
             self.response = self.finalize_response(request, response, *args, **kwargs)
             return self.response
-        return super(EdwConfigurableViewSetMixin, self).dispatch(request, *args, **kwargs)
+        return super().dispatch(request, *args, **kwargs)
 
     def create(self, request, *args, **kwargs):
         backend = self._get_write_backend()
         if backend is not None:
             return backend.handle_write(self, 'create', request, *args, **kwargs)
-        return super(EdwConfigurableViewSetMixin, self).create(request, *args, **kwargs)
+        return super().create(request, *args, **kwargs)
 
     def update(self, request, *args, **kwargs):
         backend = self._get_write_backend()
         if backend is not None:
             action_name = 'partial_update' if kwargs.get('partial') else 'update'
             return backend.handle_write(self, action_name, request, *args, **kwargs)
-        return super(EdwConfigurableViewSetMixin, self).update(request, *args, **kwargs)
+        return super().update(request, *args, **kwargs)
 
     def partial_update(self, request, *args, **kwargs):
         backend = self._get_write_backend()
         if backend is not None:
             return backend.handle_write(self, 'partial_update', request, *args, **kwargs)
-        return super(EdwConfigurableViewSetMixin, self).partial_update(request, *args, **kwargs)
+        return super().partial_update(request, *args, **kwargs)
 
     def destroy(self, request, *args, **kwargs):
         backend = self._get_write_backend()
         if backend is not None:
             return backend.handle_write(self, 'destroy', request, *args, **kwargs)
-        return super(EdwConfigurableViewSetMixin, self).destroy(request, *args, **kwargs)
+        return super().destroy(request, *args, **kwargs)
 
     def bulk_update(self, request, *args, **kwargs):
         backend = self._get_write_backend()
         if backend is not None:
             return backend.handle_write(self, 'bulk_update', request, *args, **kwargs)
-        return super(EdwConfigurableViewSetMixin, self).bulk_update(request, *args, **kwargs)
+        return super().bulk_update(request, *args, **kwargs)
 
     def partial_bulk_update(self, request, *args, **kwargs):
         backend = self._get_write_backend()
         if backend is not None:
             return backend.handle_write(self, 'partial_bulk_update', request, *args, **kwargs)
-        return super(EdwConfigurableViewSetMixin, self).partial_bulk_update(request, *args, **kwargs)
+        return super().partial_bulk_update(request, *args, **kwargs)
 
     def bulk_destroy(self, request, *args, **kwargs):
         backend = self._get_write_backend()
         if backend is not None:
             return backend.handle_write(self, 'bulk_destroy', request, *args, **kwargs)
-        return super(EdwConfigurableViewSetMixin, self).bulk_destroy(request, *args, **kwargs)
+        return super().bulk_destroy(request, *args, **kwargs)
 
     def get_authenticators(self):
         configured = edw_settings.resolve_rest_classes('authentication_classes')
         if configured is not None:
             return [auth() for auth in configured]
-        return super(EdwConfigurableViewSetMixin, self).get_authenticators()
+        return super().get_authenticators()
 
     def get_renderers(self):
         configured = edw_settings.resolve_rest_classes('renderer_classes')
         if configured is not None:
             return [renderer() for renderer in configured]
-        return super(EdwConfigurableViewSetMixin, self).get_renderers()
+        return super().get_renderers()
 
     def get_permissions(self):
         configured = edw_settings.resolve_resource_permission_classes(self.rest_resource_name)
@@ -637,10 +636,10 @@ class EdwConfigurableViewSetMixin(object):
             or tuple(self.permission_classes) == tuple(self._edw_default_permission_classes)
         ):
             return [perm() for perm in configured]
-        return super(EdwConfigurableViewSetMixin, self).get_permissions()
+        return super().get_permissions()
 
     def get_queryset(self):
-        queryset = super(EdwConfigurableViewSetMixin, self).get_queryset()
+        queryset = super().get_queryset()
         if self.rest_queryset_filter_setting:
             queryset = edw_settings.filter_rest_queryset(
                 self.rest_queryset_filter_setting,
@@ -651,7 +650,7 @@ class EdwConfigurableViewSetMixin(object):
         return queryset
 
     def finalize_response(self, request, response, *args, **kwargs):
-        response = super(EdwConfigurableViewSetMixin, self).finalize_response(request, response, *args, **kwargs)
+        response = super().finalize_response(request, response, *args, **kwargs)
         cache_control = edw_settings.get_rest_setting('cache_control')
         if cache_control and 'Cache-Control' not in response:
             response['Cache-Control'] = cache_control

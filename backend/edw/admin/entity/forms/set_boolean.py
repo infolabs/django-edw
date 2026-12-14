@@ -20,7 +20,7 @@ class SetBooleanInEntitiesActionAdminForm(BaseActionAdminForm):
         """
         Конструктор для корректного отображения объектов
         """
-        super(SetBooleanInEntitiesActionAdminForm, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
         # get boolean fields list
         bool_fields = [field for field in self.opts.fields if isinstance(field, fields.BooleanField) and not getattr(

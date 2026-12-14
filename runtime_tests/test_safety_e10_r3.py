@@ -1,6 +1,4 @@
-# -*- coding: utf-8 -*-
 """E11/R3 (ported E10.safetycheck): R3 admission/identity/permission before state-aware work."""
-from __future__ import unicode_literals
 
 import pytest
 

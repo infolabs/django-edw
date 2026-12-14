@@ -1,15 +1,12 @@
-# -*- coding: utf-8 -*-
 """
 E7: settings for the real-runtime gate.
 
 This module deliberately does not import ``edw_contract_compat`` and does not
 put the E1 stub directory on ``sys.path``.  The gate installs the repaired
 django-edw wheel into the prepared venv and runs these tests against the
-installed package and the four real namespaces
-(``bitfield``, ``rest_framework_bulk``, ``rest_framework_filters``,
-``rest_framework_recursive``).
+installed package and the real provider namespaces
+(``bitfield``, ``rest_framework_bulk``, ``django_filters``).
 """
-from __future__ import unicode_literals
 
 import os
 

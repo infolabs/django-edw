@@ -1,13 +1,8 @@
-#-*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django import forms
 from django.contrib import admin
 from django.utils.translation import gettext_lazy as _
-try:
-    from salmonella.widgets import SalmonellaMultiIdWidget
-except ImportError:
-    from dynamic_raw_id.widgets import DynamicRawIDMultiIdWidget as SalmonellaMultiIdWidget
+from dynamic_raw_id.widgets import DynamicRawIDMultiIdWidget
 
 from edw.admin.customer.widgets import CustomerIdWidget
 from edw.admin.mptt.fields import FullPathTreeNodeChoiceField
@@ -47,7 +42,7 @@ class DataMartAdminForm(forms.ModelForm):
         Конструктор для корректного отображения объектов
         """
         instance = kwargs.get('instance', None)
-        super(DataMartAdminForm, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
         if instance is not None:
             entity_model = instance.entities_model
         else:
@@ -69,7 +64,7 @@ class DataMartRelationInlineForm(forms.ModelForm):
     subjects = forms.ModelMultipleChoiceField(
         queryset=EntityModel.objects.all(),
         label=_('Subjects'),
-        widget=SalmonellaMultiIdWidget(subjects_rel, admin.site),
+        widget=DynamicRawIDMultiIdWidget(subjects_rel, admin.site),
         required=False
     )
 

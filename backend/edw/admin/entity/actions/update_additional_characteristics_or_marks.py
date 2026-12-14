@@ -1,5 +1,3 @@
-#-*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from operator import __or__ as OR
 from functools import reduce

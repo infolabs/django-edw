@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals, print_function
 
 
 from rest_framework.routers import APIRootView
@@ -29,22 +27,22 @@ class EdwAPIRootView(APIRootView):
         configured = edw_settings.resolve_rest_classes('authentication_classes')
         if configured is not None:
             return [auth() for auth in configured]
-        return super(EdwAPIRootView, self).get_authenticators()
+        return super().get_authenticators()
 
     def get_permissions(self):
         configured = edw_settings.resolve_rest_classes('default_permission_classes')
         if configured is not None:
             return [perm() for perm in configured]
-        return super(EdwAPIRootView, self).get_permissions()
+        return super().get_permissions()
 
     def get_renderers(self):
         configured = edw_settings.resolve_rest_classes('renderer_classes')
         if configured is not None:
             return [renderer() for renderer in configured]
-        return super(EdwAPIRootView, self).get_renderers()
+        return super().get_renderers()
 
     def finalize_response(self, request, response, *args, **kwargs):
-        response = super(EdwAPIRootView, self).finalize_response(request, response, *args, **kwargs)
+        response = super().finalize_response(request, response, *args, **kwargs)
         cache_control = edw_settings.get_rest_setting('cache_control')
         if cache_control and 'Cache-Control' not in response:
             response['Cache-Control'] = cache_control

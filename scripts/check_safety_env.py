@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 E9/E11-R6: offline, fail-closed helpers for the EDW safety regression gate.
 
@@ -28,7 +27,6 @@ Subcommands::
     probe           tiny side-effect used by the -O guard (must refuse under -O)
     summary         assemble the final run summary, fail on any missing evidence
 """
-from __future__ import unicode_literals
 
 import argparse
 import base64
@@ -55,14 +53,12 @@ PRODUCT_VERSION = '0.2.0'
 REAL_NAMESPACES = (
     'bitfield',
     'rest_framework_bulk',
-    'rest_framework_filters',
-    'rest_framework_recursive',
+    'django_filters',
 )
 PROVIDER_DISTRIBUTIONS = {
     'bitfield': 'django-bitfield',
     'rest_framework_bulk': 'djangorestframework-bulk',
-    'rest_framework_filters': 'djangorestframework-filters',
-    'rest_framework_recursive': 'djangorestframework-recursive',
+    'django_filters': 'django-filter',
 }
 ADMINISTRATIVE_DISTRIBUTIONS = ('pip', 'setuptools', 'wheel')
 
@@ -353,14 +349,23 @@ def wheel_info(args):
             _fail('unexpected wheel name: {!r}'.format(fields.get('Name')))
         if fields.get('Version') != PRODUCT_VERSION:
             _fail('unexpected wheel version: {!r}'.format(fields.get('Version')))
-        required = {'edw/__init__.py', 'email_auth/__init__.py',
-                    'social_extra/__init__.py'}
+        required = {'edw/__init__.py'}
         missing = sorted(required - set(names))
         if missing:
             _fail('wheel does not export packages: {}'.format(missing))
+        forbidden_prefixes = (
+            'backend/',
+            'sandbox/',
+            'email_auth/',
+            'social_extra/',
+            'edw_contract_compat',
+            'edw_contract_settings',
+            'edw/tests/contract/stubs/',
+            'edw/static/edw/lib/jquery/',
+            'edw/static/edw/lib/dropzone/',
+        )
         legacy = [name for name in names
-                  if name.startswith('backend/') or name.startswith('sandbox/')
-                  or '/sandbox/' in name]
+                  if name.startswith(forbidden_prefixes) or '/sandbox/' in name]
         if legacy:
             _fail('legacy code leaked into the wheel: {}'.format(legacy[:5]))
         probe_migrations = [

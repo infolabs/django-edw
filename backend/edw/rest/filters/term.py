@@ -1,32 +1,26 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 
 from rest_framework import serializers
 
-import rest_framework_filters as filters
-try:
-    from rest_framework_filters import MethodFilter
-except ImportError:
-    from .common import MethodFilter
+from django_filters import rest_framework as filters
 
 from edw import settings as edw_settings
 from edw.models.term import BaseTerm, TermModel
 from edw.models.data_mart import DataMartModel
 from edw.views.generics import get_object_or_404
 from edw.rest.filters.decorators import get_from_underscore_or_data
+from .common import MethodFilter
 
 
 class TermFilter(filters.FilterSet):
     """
     TermFilter
     """
-    #active = filters.BooleanFilter()
     parent_id = MethodFilter(label=_("Parent Id"))
-    semantic_rule = filters.ChoiceFilter(name="semantic_rule", choices=BaseTerm.SEMANTIC_RULES + (('', _('Any')), ))
-    specification_mode = filters.ChoiceFilter(name="specification_mode",
+    semantic_rule = filters.ChoiceFilter(field_name="semantic_rule", choices=BaseTerm.SEMANTIC_RULES + (('', _('Any')), ))
+    specification_mode = filters.ChoiceFilter(field_name="specification_mode",
                                               choices=BaseTerm.SPECIFICATION_MODES + (('', _('Any')), ))
     attribute = MethodFilter(label=_("Attribute"))
     data_mart_pk = MethodFilter()

@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from rest_framework import permissions
 
@@ -42,7 +40,7 @@ class IsSuperuserOrReadOnly(IsReadOnly):
         Полный доступ к  любому типа объекта в моделях для аутентифицированных суперпользователей 
         или суперпользователей со стасусом активен.
         """
-        return super(IsSuperuserOrReadOnly, self).has_object_permission(request, view, obj) or bool(
+        return super().has_object_permission(request, view, obj) or bool(
                 request.user and request.user.is_active and request.user.is_superuser)
 
     def has_permission(self, request, view):
@@ -50,7 +48,7 @@ class IsSuperuserOrReadOnly(IsReadOnly):
         Разрешает полный доступ для аутентифицированных суперпользователей
         или суперпользователей со стасусом активен на уровне представления.
         """
-        return super(IsSuperuserOrReadOnly, self).has_permission(request, view) or bool(
+        return super().has_permission(request, view) or bool(
                 request.user and request.user.is_active and request.user.is_superuser)
 
 
@@ -75,12 +73,12 @@ class IsSuperuserOrDataMartHasOwnerOrReadOnly(IsSuperuserOrReadOnly):
     """
     def has_object_permission(self, request, view, obj):
         data_mart_permissions = get_data_mart_permissions(request)
-        return super(IsSuperuserOrDataMartHasOwnerOrReadOnly, self).has_object_permission(request, view, obj) or (
+        return super().has_object_permission(request, view, obj) or (
             data_mart_permissions is not None and data_mart_permissions.get('has_owner', False))
 
     def has_permission(self, request, view):
         data_mart_permissions = get_data_mart_permissions(request)
-        return super(IsSuperuserOrDataMartHasOwnerOrReadOnly, self).has_permission(request, view) or (
+        return super().has_permission(request, view) or (
             data_mart_permissions is not None and data_mart_permissions.get('has_owner', False))
 
 

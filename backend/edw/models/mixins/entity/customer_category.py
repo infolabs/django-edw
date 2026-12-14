@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django.db import transaction
 from django.utils.encoding import force_str
@@ -12,7 +10,7 @@ from edw.models.email_category import get_email_category
 from edw.models.term import TermModel
 
 
-class CustomerCategoryMixin(object):
+class CustomerCategoryMixin:
     """
     RUS: Добавляет в модель категорию пользователя которая определяется по его почтовому адресу,
     возможна ручная установка.
@@ -62,7 +60,7 @@ class CustomerCategoryMixin(object):
                                       TermModel.system_flags.change_slug_restriction |
                                       TermModel.system_flags.has_child_restriction))
                     unknown_customer.save()
-        super(CustomerCategoryMixin, cls).validate_term_model()
+        super().validate_term_model()
 
     @staticmethod
     def customer_category_root_term():
@@ -137,7 +135,7 @@ class CustomerCategoryMixin(object):
                 customer_categories_terms_ids.append(x.id)
         # save customer categories terms ids for validation
         self._clean_customer_categories_terms_ids_set = set(customer_categories_terms_ids)
-        return super(CustomerCategoryMixin, self).clean_terms(new_terms)
+        return super().clean_terms(new_terms)
 
     def need_terms_validation_after_save(self, origin, **kwargs):
         """
@@ -153,7 +151,7 @@ class CustomerCategoryMixin(object):
                     not self.customer_categories_terms_ids_set or
                     c_c_c_terms_ids_set is not None
                 )
-        return super(CustomerCategoryMixin, self).need_terms_validation_after_save(origin, **kwargs) or do_validate
+        return super().need_terms_validation_after_save(origin, **kwargs) or do_validate
 
     def get_customer_category_term(self):
         email_category = get_email_category(self.customer.email)
@@ -183,4 +181,4 @@ class CustomerCategoryMixin(object):
                     to_add_set = {self.get_unknown_customer_term().id}
                 self.terms.add(*to_add_set)
 
-        super(CustomerCategoryMixin, self).validate_terms(origin, **kwargs)
+        super().validate_terms(origin, **kwargs)

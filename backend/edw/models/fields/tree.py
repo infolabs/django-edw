@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
@@ -29,7 +27,7 @@ class TreeForeignKey(fields.TreeForeignKey):
         """
         RUS: Возвращает проверенные данные, которые затем помещаются в словарь cleaned_data формы.
         """
-        value = super(TreeForeignKey, self).clean(value, model_instance)
+        value = super().clean(value, model_instance)
         self._validate_parent(value, model_instance)
         return value
 

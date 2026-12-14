@@ -1,4 +1,3 @@
-from __future__ import unicode_literals
 
 from django import forms
 from django.contrib.auth import get_user_model
@@ -30,7 +29,7 @@ class CustomerCreationForm(UserCreationForm):
 
     def save(self, commit=True):
         self.instance.is_staff = True
-        return super(CustomerCreationForm, self).save(commit=False)
+        return super().save(commit=False)
 
 
 # ==============================================================================
@@ -46,7 +45,7 @@ class CustomerChangeForm(UserChangeForm):
         initial = kwargs.get('initial', {})
         instance = kwargs.get('instance')
         initial['email'] = instance.email or ''
-        super(CustomerChangeForm, self).__init__(initial=initial, *args, **kwargs)
+        super().__init__(initial=initial, *args, **kwargs)
         self.fields['username'].help_text = USERNAME_FIELD_HELP_TEXT
 
     def clean(self):
@@ -69,4 +68,4 @@ class CustomerChangeForm(UserChangeForm):
 
     def save(self, commit=False):
         self.instance.email = self.cleaned_data['email']
-        return super(CustomerChangeForm, self).save(commit)
+        return super().save(commit)

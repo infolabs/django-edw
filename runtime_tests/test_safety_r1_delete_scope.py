@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E9/R1: a collection DELETE is bounded only by predicates that were really
 applied.
@@ -14,7 +13,6 @@ Ports the E8 counter-examples into the product regression gate:
 Before/after state is captured before the response status is asserted, so a
 wide delete is visible even if the status happens to look right.
 """
-from __future__ import unicode_literals
 
 import pytest
 

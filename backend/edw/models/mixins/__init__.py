@@ -1,8 +1,6 @@
-# -*- coding: utf-8 -*-
 """
 Mixin support for django models
 """
-from __future__ import unicode_literals
 
 import sys
 import copy
@@ -12,7 +10,7 @@ from django.db.models.signals import class_prepared
 from django.dispatch import receiver
 
 
-class ModelMixin(object):
+class ModelMixin:
     """
     ENG: Base class for model mixins
     RUS: Базовый класс для модели миксинов.

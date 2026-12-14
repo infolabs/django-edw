@@ -1,8 +1,6 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
+from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpResponseRedirect, Http404
 from django.utils.functional import SimpleLazyObject
-from django.utils import timezone
 from edw.models.customer import CustomerModel
 from edw import settings as edw_settings
 
@@ -12,7 +10,7 @@ def get_customer(request, force=False):
     return request._cached_customer
 
 
-class CustomerMiddleware(object):
+class CustomerMiddleware:
     def __init__(self, get_response=None):
         self.get_response = get_response
 
@@ -23,8 +21,16 @@ class CustomerMiddleware(object):
         return response
 
     def process_request(self, request):
-        assert hasattr(request, 'session'), "The django-edw middleware requires session middleware to be installed. Edit your MIDDLEWARE_CLASSES setting to insert 'django.contrib.sessions.middleware.SessionMiddleware'."
-        assert hasattr(request, 'user'), "The django-edw middleware requires an authentication middleware to be installed. Edit your MIDDLEWARE_CLASSES setting to insert 'django.contrib.auth.middleware.AuthenticationMiddleware'."
+        if not hasattr(request, 'session'):
+            raise ImproperlyConfigured(
+                "The django-edw middleware requires session middleware to be installed. "
+                "Edit your MIDDLEWARE setting to insert 'django.contrib.sessions.middleware.SessionMiddleware'."
+            )
+        if not hasattr(request, 'user'):
+            raise ImproperlyConfigured(
+                "The django-edw middleware requires authentication middleware to be installed. "
+                "Edit your MIDDLEWARE setting to insert 'django.contrib.auth.middleware.AuthenticationMiddleware'."
+            )
         request.customer = SimpleLazyObject(lambda: get_customer(request))
 
     def process_response(self, request, response):

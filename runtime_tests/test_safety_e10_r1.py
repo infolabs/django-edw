@@ -1,6 +1,4 @@
-# -*- coding: utf-8 -*-
 """E11/R1/R2 (ported E10.safetycheck): R1 collection DELETE scope is really applied."""
-from __future__ import unicode_literals
 
 import pytest
 

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E9/R3: typed lookups, scoped target and batch permission happen before the
 state-aware validators, and the admitted identity is the saved identity.
@@ -12,7 +11,6 @@ Ports the E8 counter-examples into the product regression gate:
 * an unknown ``id`` is refused instead of being silently replaced by a create;
 * an untyped lookup is a validation error, not a server error.
 """
-from __future__ import unicode_literals
 
 import pytest
 

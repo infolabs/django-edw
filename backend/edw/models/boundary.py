@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 import json
 
@@ -197,7 +195,7 @@ class BaseBoundary(models.Model, metaclass=deferred.ForeignKeyBuilder):
                                                                                            point[i].__class__.__name__),
                                                     code='invalid'),
                                             })
-        return super(BaseBoundary, self).clean(*args, **kwargs)
+        return super().clean(*args, **kwargs)
 
     @property
     def name(self):

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E1: синтетические материализованные модели для характеризационных тестов.
 
@@ -15,7 +14,6 @@ E1: синтетические материализованные модели �
 абстрактных баз (см. edw/deferred.py), поэтому relation-модели объявлены
 до DataMart и Entity.
 """
-from __future__ import unicode_literals
 
 from django.db import models
 from django.utils.translation import gettext_lazy as _
@@ -152,7 +150,7 @@ class ContractEntityChild(ContractEntity):
 # being treated as an empty one.  Flags default to off: ordinary tests see a
 # normal, fast-deletable related model.
 # ---------------------------------------------------------------------------
-class SafetyProbeFlags(object):
+class SafetyProbeFlags:
     """Test-controlled failure injection for the DELETE effect-set probes."""
 
     refuse_count = False
@@ -163,17 +161,17 @@ class SafetyProbeQuerySet(models.QuerySet):
     def count(self):
         if SafetyProbeFlags.refuse_count:
             raise RuntimeError('safety probe: count refused')
-        return super(SafetyProbeQuerySet, self).count()
+        return super().count()
 
     def exists(self):
         if SafetyProbeFlags.refuse_fetch:
             raise RuntimeError('safety probe: existence check refused')
-        return super(SafetyProbeQuerySet, self).exists()
+        return super().exists()
 
     def _fetch_all(self):
         if SafetyProbeFlags.refuse_fetch:
             raise RuntimeError('safety probe: effect rows could not be read')
-        return super(SafetyProbeQuerySet, self)._fetch_all()
+        return super()._fetch_all()
 
 
 class FastDeleteProbe(models.Model):

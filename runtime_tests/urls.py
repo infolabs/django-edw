@@ -1,6 +1,4 @@
-# -*- coding: utf-8 -*-
 """E7/E11: URLconf of the real-runtime gate (real EDW REST router + probes)."""
-from __future__ import unicode_literals
 
 from django.urls import include, path
 

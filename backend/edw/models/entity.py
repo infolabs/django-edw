@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals, division
 
 import re
 import hashlib
@@ -154,13 +152,13 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
     _JOIN_INDEX_KEY = '_join_idx'
 
     def _clone(self):
-        clone = super(BaseEntityQuerySet, self)._clone()
+        clone = super()._clone()
         if hasattr(self, '_unresolved_annotations'):
             clone._unresolved_annotations = dict(self._unresolved_annotations)
         return clone
 
     def annotate(self, *args, **kwargs):
-        clone = super(BaseEntityQuerySet, self).annotate(*args, **kwargs)
+        clone = super().annotate(*args, **kwargs)
         prev = dict(getattr(self, '_unresolved_annotations', None) or {})
         if kwargs:
             prev.update(kwargs)
@@ -1191,7 +1189,7 @@ class PolymorphicEntityMetaclass(deferred.PolymorphicForeignKeyBuilder, RESTMode
 # ==============================================================================
 # EntityCharacteristicOrMarkInfo & EntityCharacteristicOrMarkGetter cache system
 # ==============================================================================
-class EntityCharacteristicOrMarkInfo(object):
+class EntityCharacteristicOrMarkInfo:
     """
     Класс для хранения и обработки информации о характеристиках или метках сущности.
     
@@ -1287,7 +1285,7 @@ class EntityCharacteristicOrMarkInfo(object):
         return result
 
 
-class EntityCharacteristicOrMarkGetter(object):
+class EntityCharacteristicOrMarkGetter:
     """
     Класс для ленивого получения и кэширования характеристик или меток сущности.
     
@@ -1941,7 +1939,7 @@ class BaseEntity(PolymorphicModel, metaclass=PolymorphicEntityMetaclass):
             for key in list(kwargs.keys()):
                 if key.find('validate') != -1:
                     validation_context[key] = kwargs.pop(key)
-            result = super(BaseEntity, self).save(*args, **kwargs)
+            result = super().save(*args, **kwargs)
             if force_validate_terms or self.need_terms_validation_after_save(origin, context=validation_context):
                 if hasattr(self, '_valid_pk_set'):
                     del self._valid_pk_set
@@ -1953,7 +1951,7 @@ class BaseEntity(PolymorphicModel, metaclass=PolymorphicEntityMetaclass):
                 del self._during_terms_validation
             entity_post_save.send(sender=self.__class__, instance=self, origin=origin)
         else:
-            result = super(BaseEntity, self).save(*args, **kwargs)
+            result = super().save(*args, **kwargs)
         return result
 
     def patch_terms_many_related_manager(self):
@@ -2700,7 +2698,7 @@ def prefetch_entities_summary(entities, context=None):
         model_class.prefetch_summary_extra(items, context)
 
 
-class ApiReferenceMixin(object):
+class ApiReferenceMixin:
     """
     ENG: Add this mixin to Entity classes to add a ``get_absolute_url()`` method.
     RUS: Добавляет миксин ApiReferenceMixin к классам сущности для метода ``get_absolute_url()``.

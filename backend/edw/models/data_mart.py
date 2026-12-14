@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from bitfield import BitField
 from django.core.cache import cache
@@ -50,7 +48,7 @@ class BaseDataMartQuerySet(QuerySetCachedResultMixin, PolymorphicQuerySet):
         """
         RUS: Принудительное удаление объекта.
         """
-        return super(BaseDataMartQuerySet, self).delete()
+        return super().delete()
 
     def delete(self):
         """
@@ -316,7 +314,7 @@ class BaseDataMart(MPTTModelSignalSenderMixin, MPTTModel, PolymorphicModel, meta
         if self.parent_id is not None and self.parent.system_flags.has_child_restriction:
             if origin is None or origin.parent_id != self.parent_id:
                 raise ValidationError(self.messages['has_child_restriction'])
-        return super(BaseDataMart, self).clean(*args, **kwargs)
+        return super().clean(*args, **kwargs)
 
     def need_terms_validation(self, origin, **kwargs):
         """
@@ -353,12 +351,12 @@ class BaseDataMart(MPTTModelSignalSenderMixin, MPTTModel, PolymorphicModel, meta
             self._make_path(ancestors + [self])
             try:
                 with transaction.atomic(using=using):
-                    result = super(BaseDataMart, self).save(*args, **kwargs)
+                    result = super().save(*args, **kwargs)
             except IntegrityError as e:
                 if model_class._default_manager.using(using).exclude(pk=self.pk).filter(path=self.path).exists():
                     self.slug = get_unique_slug(self.slug, self.id)
                     self._make_path(ancestors + [self])
-                    result = super(BaseDataMart, self).save(*args, **kwargs)
+                    result = super().save(*args, **kwargs)
                 else:
                     raise e
             if not origin or origin.active != self.active:
@@ -376,7 +374,7 @@ class BaseDataMart(MPTTModelSignalSenderMixin, MPTTModel, PolymorphicModel, meta
                 self.validate_terms(origin, context=validation_context)
                 del self._during_terms_validation
         else:
-            result = super(BaseDataMart, self).save(*args, **kwargs)
+            result = super().save(*args, **kwargs)
         return result
 
     def delete(self):
@@ -384,13 +382,13 @@ class BaseDataMart(MPTTModelSignalSenderMixin, MPTTModel, PolymorphicModel, meta
         RUS: Удаляет объекты, если не проставлен системный флаг с ограничением на удаление.
         """
         if not self.system_flags.delete_restriction:
-            super(BaseDataMart, self).delete()
+            super().delete()
 
     def hard_delete(self):
         """
         RUS: Принудительное удаление объекта из витрины данных.
         """
-        super(BaseDataMart, self).delete()
+        super().delete()
 
     def move_to(self, target, position='first-child'):
         """
@@ -414,7 +412,7 @@ class BaseDataMart(MPTTModelSignalSenderMixin, MPTTModel, PolymorphicModel, meta
                     raise InvalidMove(self.messages['has_child_restriction'])
                 if not target.active and self.active:
                     raise InvalidMove(self.messages['parent_not_active'])
-        super(BaseDataMart, self).move_to(target, position)
+        super().move_to(target, position)
 
     def get_children_cache_key(self):
         """
@@ -429,7 +427,7 @@ class BaseDataMart(MPTTModelSignalSenderMixin, MPTTModel, PolymorphicModel, meta
         """
         RUS: Возвращает объект запроса, содержащий дочерние элементы, хранящиеся в кэше.
         """
-        return super(BaseDataMart, self).get_children()
+        return super().get_children()
 
     @staticmethod
     def get_children_buffer():
@@ -622,7 +620,7 @@ class BaseDataMart(MPTTModelSignalSenderMixin, MPTTModel, PolymorphicModel, meta
 DataMartModel = deferred.MaterializedModel(BaseDataMart)
 
 
-class ApiReferenceMixin(object):
+class ApiReferenceMixin:
     """
     ENG: Add this mixin to DataMart classes to add a ``get_absolute_url()`` method.
     RUS: Добавляет данный миксин в витрину данных для добавления метода get_absolute_url().

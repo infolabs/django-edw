@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E9/R5: settings for the bulk write-alias regression gate.
 
@@ -6,7 +5,6 @@ Same real-runtime matrix as ``edw_runtime_settings`` plus a *real* second
 database alias and real router classes.  No router function is monkeypatched:
 the tests flip ``route_all`` on the router object itself.
 """
-from __future__ import unicode_literals
 
 import os
 

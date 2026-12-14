@@ -1,5 +1,3 @@
-#-*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django import get_version
 from django.core.exceptions import FieldDoesNotExist
@@ -30,7 +28,7 @@ class CustomerInlineAdmin(admin.StackedInline):
     def has_add_permission(self, request, obj=None):
         if not IS_DJANGO3:
             return False
-        super_ret = super(CustomerInlineAdmin, self).has_add_permission(request, obj)
+        super_ret = super().has_add_permission(request, obj)
         return False if obj is None else super_ret
 
 
@@ -50,7 +48,6 @@ class CustomerListFilter(admin.SimpleListFilter):
             return queryset
 
 
-# todo: админка должна быть в email_auth. тут было сделано от безысходности.
 class CustomerAdmin(UserAdmin):
     """
         This ModelAdmin class must be registered inside the implementation of this edw.
@@ -80,7 +77,7 @@ class CustomerAdmin(UserAdmin):
             yield inline.get_formset(request, obj), inline
 
     def get_fieldsets(self, request, obj=None):
-        fieldsets = super(CustomerAdmin, self).get_fieldsets(request, obj=obj)
+        fieldsets = super().get_fieldsets(request, obj=obj)
         if obj:
             fieldsets[0][1]['fields'] = ('username', 'recognized', 'password',)
             fieldsets[3][1]['fields'] = ('date_joined', 'last_login', 'last_access',)
@@ -95,7 +92,7 @@ class CustomerAdmin(UserAdmin):
                 setattr(field, 'primary_key', True)
         except FieldDoesNotExist:
             return False
-        return super(CustomerAdmin, self).to_field_allowed(request, to_field)
+        return super().to_field_allowed(request, to_field)
 
     def get_username(self, user):
         if hasattr(user, 'customer'):
@@ -137,19 +134,18 @@ class CustomerAdmin(UserAdmin):
     def save_model(self, request, obj, form, change):
         try:
             with transaction.atomic():
-                super(CustomerAdmin, self).save_model(request, obj, form, change)
+                super().save_model(request, obj, form, change)
         except IntegrityError as e:
             if obj.email is None:
                 obj.email = ""
-                super(CustomerAdmin, self).save_model(request, obj, form, change)
+                super().save_model(request, obj, form, change)
             else:
                 raise e
 
 
 class CustomerProxy(get_user_model()):
     """
-    With this neat proxy model, we are able to place the Customer Model Admin into
-    the section “MyEDW” instead of section email_auth.
+    Proxy model that places the Customer ModelAdmin into the host EDW app section.
     """
     class Meta:
         proxy = True

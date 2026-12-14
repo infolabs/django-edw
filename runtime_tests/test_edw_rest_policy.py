@@ -1,9 +1,7 @@
-# -*- coding: utf-8 -*-
 """
 Regression tests for configurable EDW REST policy hooks, multi-table
 Entity.get_related_terms_ids() and excluded-field ordering protection.
 """
-from __future__ import unicode_literals
 
 import pytest
 from django.test import override_settings
@@ -233,7 +231,7 @@ def test_granular_resource_read_only_write_backend_and_datamart_write_specs(api_
     # 2. Pluggable write_backend intercepts mutations cleanly
     recorded = []
 
-    class _ProbeWriteBackend(object):
+    class _ProbeWriteBackend:
         def handle_write(self, view, action, request, *args, **kwargs):
             recorded.append((view.rest_resource_name, action, dict(request.data)))
             return Response({'intercepted': True, 'action': action}, status=200)

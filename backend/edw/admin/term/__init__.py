@@ -1,5 +1,3 @@
-#-*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from functools import update_wrapper
 
@@ -79,7 +77,7 @@ class TermAdmin(EdwMpttAdmin):
         # prepend new urls to existing urls
         return [
             re_path(r'^select_json/$', wrap(self.term_select_json_view), name="edw_term_select_json")
-        ] + super(TermAdmin, self).get_urls()
+        ] + super().get_urls()
 
     @remove_empty_params_from_request()
     def term_select_json_view(self, request):

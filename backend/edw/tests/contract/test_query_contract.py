@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E3: регрессии SQL-слоя EDW.
 
@@ -6,7 +5,6 @@ E3: регрессии SQL-слоя EDW.
 * custom GROUP BY (patches/sql/compiler.py);
 * направление и ключ кэша выборок subj / rel / subj_and_rel.
 """
-from __future__ import unicode_literals
 
 import pytest
 

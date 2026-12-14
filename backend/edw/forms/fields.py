@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 
 from copy import deepcopy
 
@@ -16,7 +15,7 @@ class ListCSVWidget(CSVWidget):
     def value_from_datadict(self, data, files, name):
         value = data.get(name)
         # don't split if value already list
-        return value if isinstance(value, (list, tuple)) else super(ListCSVWidget, self).value_from_datadict(
+        return value if isinstance(value, (list, tuple)) else super().value_from_datadict(
             data, files, name)
 
 
@@ -51,7 +50,7 @@ class BaseListField(BaseCSVField):
 
         self.require_all_fields = kwargs.pop('require_all_fields', self.min_len == self.max_len)
 
-        super(BaseListField, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
         if self.is_uniform_validation:
             # uniform validation
@@ -70,7 +69,7 @@ class BaseListField(BaseCSVField):
         self.fields = fields
 
     def __deepcopy__(self, memo):
-        result = super(BaseListField, self).__deepcopy__(memo)
+        result = super().__deepcopy__(memo)
         if self.is_uniform_validation:
             result.fields = self.fields.__deepcopy__(memo)
         else:

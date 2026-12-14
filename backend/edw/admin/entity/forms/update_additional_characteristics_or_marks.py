@@ -1,5 +1,3 @@
-#-*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django import forms
 from django.utils.translation import gettext_lazy as _
@@ -54,7 +52,7 @@ class EntitiesUpdateAdditionalCharacteristicsOrMarksAdminForm(forms.Form):
         """
         Словарь проверенных и нормализованных данных формы дополнительных характеристик или меток объекта
         """
-        cleaned_data = super(EntitiesUpdateAdditionalCharacteristicsOrMarksAdminForm, self).clean()
+        cleaned_data = super().clean()
         to_set_term = cleaned_data.get("to_set_term")
         to_unset_term = cleaned_data.get("to_unset_term")
         value = cleaned_data.get("value")

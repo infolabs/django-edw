@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Text normalization, safe PostgreSQL ``tsquery`` construction, lightweight
 morphological stem folding, and character 3-gram similarity utilities for
@@ -7,7 +6,6 @@ morphological stem folding, and character 3-gram similarity utilities for
 Zero external dependencies; compatible with PostgreSQL 16 built-in ``pg_catalog``
 FTS and SQLite fallback execution.
 """
-from __future__ import unicode_literals
 
 import re
 import unicodedata

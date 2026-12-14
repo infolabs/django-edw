@@ -1,6 +1,4 @@
-# -*- coding: utf-8 -*-
 """E11/R4 (ported E10.safetycheck): DELETE effect set (bulk and detail)."""
-from __future__ import unicode_literals
 
 import pytest
 

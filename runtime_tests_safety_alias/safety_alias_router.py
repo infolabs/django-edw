@@ -1,9 +1,7 @@
-# -*- coding: utf-8 -*-
 """E9/R5: real two-database routers (no monkeypatched router function)."""
-from __future__ import unicode_literals
 
 
-class _BaseRouter(object):
+class _BaseRouter:
     route_all = False
     model_name = 'term'
 

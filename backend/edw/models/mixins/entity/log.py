@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django.utils.encoding import force_str
 from django.contrib.admin.models import LogEntry, ADDITION, CHANGE, DELETION
@@ -7,7 +5,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.utils.translation import gettext_lazy as _
 
 
-class CommonLoggingMixin(object):
+class CommonLoggingMixin:
     """
     RUS: Добавляет логгирование
     """

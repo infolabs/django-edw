@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django.conf import settings
 from rest_framework import viewsets
@@ -33,19 +31,19 @@ class EntityFileViewSet(viewsets.ModelViewSet):
 
     @remove_empty_params_from_request()
     def initialize_request(self, *args, **kwargs):
-        return super(EntityFileViewSet, self).initialize_request(*args, **kwargs)
+        return super().initialize_request(*args, **kwargs)
 
     def list(self, request, entity_pk=None, *args, **kwargs):
         if entity_pk is not None:
             request.GET.setdefault('entity', entity_pk)
-        return super(EntityFileViewSet, self).list(request, *args, **kwargs)
+        return super().list(request, *args, **kwargs)
 
     def create(self, request, entity_pk=None, *args, **kwargs):
         if entity_pk is not None and request.data.get('entity', None) is None:
             request.data['entity'] = entity_pk
-        return super(EntityFileViewSet, self).create(request, *args, **kwargs)
+        return super().create(request, *args, **kwargs)
 
     def update(self, request, entity_pk=None, *args, **kwargs):
         if entity_pk is not None and request.data.get('entity', None) is None:
             request.data['entity'] = entity_pk
-        return super(EntityFileViewSet, self).update(request, *args, **kwargs)
+        return super().update(request, *args, **kwargs)

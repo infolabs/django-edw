@@ -8,7 +8,7 @@
 2. CPython **3.12.3** с `venv` и штатным `ensurepip`. Проверенная машина — Linux aarch64. Другие платформы, включая x86_64 neural, требуют собственных совместимых колёс и отдельной проверки; aarch64 wheels нельзя переносить на x86_64.
 3. Локальный **wheelhouse** с проверенными зависимостями и tools. Исторические списки точных версий/хешей: `docs/neural-analysis/locks/runtime.lock` и `tools.lock`. Старый runtime.lock содержит hash **старого** EDW wheel, поэтому его нельзя применять для установки пересобранного текущего EDW. Gate сам сформирует новый runtime.lock с hash текущего wheel.
 4. В wheelhouse обязательно должен быть `djangorestframework_bulk-0.3.0a1-py3-none-any.whl` с SHA256 `31a26a30dbd525ca3f3620e4deaf379112548b709076de0c0e162a9d026819d6`. Исходник: https://github.com/infolabs/django-rest-framework-bulk/tree/e39983cb549ddc5245e726ab26261e318964258a . Обычный bulk `0.2.1` не заменяет этот provider.
-5. Предподготовленный frontend bundle с SHA256 `388d7438f290fb82ea4900b3e3eb79b4a90463ab700eeada23275f1fdc17a907`, согласно `scripts/safety-inputs.json`. Это внешний build input; он не находится в Git. Этот документ не утверждает, что любая новая frontend-сборка даст те же байты.
+5. Предподготовленный frontend bundle с SHA256 `eef229246c094cd23ff8507b8ee807e8893aa3f0d24add05d9d5d583a7114b6d`, согласно `scripts/safety-inputs.json`. Это внешний build input; он не находится в Git. Этот документ не утверждает, что любая новая frontend-сборка даст те же байты.
 6. Новый каталог результатов **вне checkout и вне рабочих окружений/БД**. Gate оставляет артефакты для проверки и не очищает переданный корневой каталог.
 
 Без wheelhouse или bundle остановитесь. Их публичная доступность не гарантирована этой веткой. `pip install .` с произвольным индексом, установка extras или использование исторического check.sh не являются эквивалентной заменой.
@@ -117,7 +117,7 @@ python3.12 -I -B scripts/check_clean_source.py
 - устанавливает отдельные **core-env** (обязательные пакеты) и **gate-env** (пакеты + tools);
 - выполняет `pip check`, проверяет происхождение импорта из нового site-packages и RECORD;
 - применяет миграции в синтетической SQLite и проверяет bulk/API smoke;
-- запускает 168 product cases и 3 write-alias cases с exact inventory, JUnit и post-suite evidence;
+- запускает 194 product cases и 3 write-alias cases с exact inventory, JUnit и post-suite evidence;
 - проверяет migration drift и сохраняет `summary.json`, `locks/`, `dist/`, `junit/`, install/payload reports.
 
 Пути итогового run и нового wheel hash выводятся как `SAFETY EVIDENCE=...` и `SAFETY WHEEL_SHA256=...`. Новые lock-файлы и hashes относятся к этому запуску, не заменяют исторический E12-пакет. Изменение README меняет metadata wheel, даже когда runtime Python-код прежний.

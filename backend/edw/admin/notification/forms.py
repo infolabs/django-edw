@@ -1,6 +1,4 @@
-# -*- coding: utf-8 -*-
 
-from __future__ import unicode_literals
 
 from django import forms
 from django.utils.translation import gettext_lazy as _
@@ -14,7 +12,7 @@ class MultiSelectFormField(forms.MultipleChoiceField):
     widget = forms.CheckboxSelectMultiple
 
     def __init__(self, *args, **kwargs):
-        super(MultiSelectFormField, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
 
 class NotificationForm(forms.ModelForm):
@@ -26,7 +24,7 @@ class NotificationForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
 
-        super(NotificationForm, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
         choices = self._meta.model.get_notification_recipients_roles_choices()
         self.fields['notify_to_roles'].choices = choices
         self.fields['transition'].choices = self._meta.model.get_transition_choices()

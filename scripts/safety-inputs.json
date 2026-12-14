@@ -19,9 +19,7 @@
     "djangorestframework": "3.18.3",
     "django-bitfield": "2.4.0",
     "djangorestframework-bulk": "0.3.0a1",
-    "djangorestframework-filters": "1.0.0.dev2",
-    "django-filter": "26.2",
-    "djangorestframework-recursive": "0.1.2"
+    "django-filter": "26.2"
   },
   "tools_roots": [
     "pytest",

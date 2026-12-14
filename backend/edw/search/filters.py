@@ -1,9 +1,7 @@
-# -*- coding: utf-8 -*-
 """
 DRF filter backends connecting ``TermViewSet`` and ``EntityViewSet`` to
 ``edw.search.backends.get_search_backend()``.
 """
-from __future__ import unicode_literals
 
 from rest_framework.filters import BaseFilterBackend, SearchFilter
 

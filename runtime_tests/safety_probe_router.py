@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E11/R5: real database routers for the write-alias regression gate.
 
@@ -7,10 +6,9 @@ No router function is monkeypatched: the tests flip the class attribute
 return ``None`` for every hook, so the rest of the runtime suite runs on the
 single ``default`` alias exactly as before.
 """
-from __future__ import unicode_literals
 
 
-class _BaseRouter(object):
+class _BaseRouter:
     route_all = False
     enabled = False
     model_name = 'term'

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E11/R6: post-suite evidence recorded in the *test interpreter*.
 
@@ -19,7 +18,6 @@ same interpreter that executed the tests, after the whole suite) and records:
 The runner refuses the run when the file is missing, malformed, or contradicts
 the environment (see ``check_safety_env.py post-suite``).
 """
-from __future__ import unicode_literals
 
 import base64
 import csv
@@ -35,15 +33,13 @@ import sys
 REAL_NAMESPACES = (
     'bitfield',
     'rest_framework_bulk',
-    'rest_framework_filters',
-    'rest_framework_recursive',
+    'django_filters',
 )
 
 PROVIDER_DISTRIBUTIONS = {
     'bitfield': 'django-bitfield',
     'rest_framework_bulk': 'djangorestframework-bulk',
-    'rest_framework_filters': 'djangorestframework-filters',
-    'rest_framework_recursive': 'djangorestframework-recursive',
+    'django_filters': 'django-filter',
 }
 
 STUB_MODULE_PREFIX = 'edw.tests.contract.stubs'

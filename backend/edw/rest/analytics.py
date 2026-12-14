@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Server-side analytical actions for ``EntityViewSet``:
 - ``GET /edw/api/entities/pivot/`` & ``/edw/api/data-marts/<pk>/entities/pivot/``
@@ -8,7 +7,6 @@ Operates strictly over ``view.filter_queryset(view.get_queryset())`` and
 ``term_queryset_filter`` so all ``EDW_REST`` policy hooks, ``DataMart`` bounds,
 and ``exact_match`` term flags are enforced identically to ``list``.
 """
-from __future__ import unicode_literals
 
 from collections import defaultdict
 

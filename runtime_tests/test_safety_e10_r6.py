@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E11/R6 (ported E10.safetycheck + residual controls): the evidence runner is
 fail-closed.
@@ -8,7 +7,6 @@ install anything; the gate itself runs the heavy path.  Each control is a real
 subprocess invocation, so ``-O``/missing-precondition/write-failure paths are
 exercised exactly as an operator would hit them.
 """
-from __future__ import unicode_literals
 
 import json
 import os

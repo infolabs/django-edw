@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django.db import transaction
 from django.utils.encoding import force_str
@@ -18,7 +16,7 @@ _default_system_flags_restriction = (TermModel.system_flags.delete_restriction |
                                      TermModel.system_flags.external_tagging_restriction)
 
 
-class FSMMixin(object):
+class FSMMixin:
     """
     RUS: Добавляет Состояние в модель, автоматически обновляет Состояние при изменении статуса.
     """
@@ -82,7 +80,7 @@ class FSMMixin(object):
         """
         RUS: Добавляет Состояние родителя и объекта в модель TermModel при их отсутствии и сохраняет их.
         """
-        super(FSMMixin, cls).validate_term_model()
+        super().validate_term_model()
 
         if not cls._meta.abstract and cls._meta.get_field('status').model == cls:
             system_flags = _default_system_flags_restriction
@@ -123,7 +121,7 @@ class FSMMixin(object):
             do_validate = kwargs["context"]["validate_entity_state"] = True
         else:
             do_validate = False
-        return super(FSMMixin, self).need_terms_validation_after_save(
+        return super().need_terms_validation_after_save(
             origin, **kwargs) or do_validate
 
     def validate_terms(self, origin, **kwargs):
@@ -138,7 +136,7 @@ class FSMMixin(object):
             # add new state term
             new_state = states[self.status]
             self.terms.add(new_state)
-        super(FSMMixin, self).validate_terms(origin, **kwargs)
+        super().validate_terms(origin, **kwargs)
 
     def do_transition(self, transition_name):
         raise NotImplementedError(

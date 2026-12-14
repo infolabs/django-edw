@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from rest_framework import fields
 
@@ -47,7 +45,7 @@ class IntegerFieldNull2Zero(fields.IntegerField):
         """
          Возвращает целочисленный тип данных, преобразованный в сериализуемый
         """
-        return 0 if value is None else super(IntegerFieldNull2Zero, self).to_representation(value)
+        return 0 if value is None else super().to_representation(value)
 
 
 class FloatFieldNull2Zero(fields.FloatField):
@@ -59,7 +57,7 @@ class FloatFieldNull2Zero(fields.FloatField):
         """
         Возвращает числа с плавающей точкой, преобразованные в сериализуемые
         """
-        return 0.0 if value is None else super(FloatFieldNull2Zero, self).to_representation(value)
+        return 0.0 if value is None else super().to_representation(value)
 
 
 class IntegerFieldZero2Null(fields.IntegerField):
@@ -71,7 +69,7 @@ class IntegerFieldZero2Null(fields.IntegerField):
         """
          Возвращает целое число если значение не равно 0, иначе Null
         """
-        return None if value == 0 else super(IntegerFieldZero2Null, self).to_representation(value)
+        return None if value == 0 else super().to_representation(value)
 
 
 class FloatFieldZero2Null(fields.FloatField):
@@ -83,4 +81,4 @@ class FloatFieldZero2Null(fields.FloatField):
         """
          Возвращает целое число если значение не равно 0, иначе Null
         """
-        return None if value == 0.0 else super(FloatFieldZero2Null, self).to_representation(value)
+        return None if value == 0.0 else super().to_representation(value)

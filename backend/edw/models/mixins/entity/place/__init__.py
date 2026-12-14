@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django.db import transaction
 from django.db.models import Q
@@ -20,7 +18,7 @@ from edw.utils.geo import get_location_from_geocoder, get_postcode, GeocoderExce
 from geopy.exc import GeopyError
 
 
-class PlaceMixin(object):
+class PlaceMixin:
     """
     RUS: Определяет поля модели. Добавляет в модели Регион и Другие регионы.
     """
@@ -68,7 +66,7 @@ class PlaceMixin(object):
                                       TermModel.system_flags.change_slug_restriction |
                                       TermModel.system_flags.has_child_restriction))
                     terra_incognita.save()
-        super(PlaceMixin, cls).validate_term_model()
+        super().validate_term_model()
 
     @staticmethod
     def get_region_term():
@@ -133,7 +131,7 @@ class PlaceMixin(object):
             do_validate = kwargs["context"]["validate_place"] = True
         else:
             do_validate = False
-        return super(PlaceMixin, self).need_terms_validation_after_save(origin, **kwargs) or do_validate
+        return super().need_terms_validation_after_save(origin, **kwargs) or do_validate
 
     def get_location(self):
         """
@@ -200,7 +198,7 @@ class PlaceMixin(object):
                                   zone_term_ids_to_remove=to_remove,
                                   zone_term_ids_to_add=to_add)
 
-        super(PlaceMixin, self).validate_terms(origin, **kwargs)
+        super().validate_terms(origin, **kwargs)
 
     @classmethod
     def _get_search_query(cls, query, geoposition):
@@ -227,7 +225,7 @@ class PlaceMixin(object):
         """
         Формируем поисковый запрос из объета Request
         """
-        query = super(PlaceMixin, cls).get_search_query(request)
+        query = super().get_search_query(request)
         g = request.GET.get('g', None)
         if g is not None:
             try:

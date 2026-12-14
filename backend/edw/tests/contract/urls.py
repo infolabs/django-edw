@@ -1,6 +1,4 @@
-# -*- coding: utf-8 -*-
 """E1: минимальный URLconf для проверки reverse в REST-контракте."""
-from __future__ import unicode_literals
 
 from django.http import HttpResponse
 from django.urls import include, path

@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from classytags.core import Options
 from classytags.arguments import MultiKeywordArgument, Argument
@@ -90,7 +88,7 @@ class GetEntities(BaseRetrieveDataTag):
             return self.to_json(data)
 
     def get_serializer_context(self):
-        context = super(GetEntities, self).get_serializer_context()
+        context = super().get_serializer_context()
         context.update(self.queryset_context)
 
         data_mart = context['data_mart']
@@ -99,7 +97,7 @@ class GetEntities(BaseRetrieveDataTag):
         return model_class.get_serializer_context(context)
 
     def filter_queryset(self, queryset):
-        queryset = super(GetEntities, self).filter_queryset(queryset)
+        queryset = super().filter_queryset(queryset)
         query_params = self.request.GET
 
         data_mart = query_params['_data_mart']

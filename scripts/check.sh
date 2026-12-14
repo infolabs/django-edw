@@ -6,8 +6,8 @@
 #
 # 1. сверяет pyproject.toml с целевой матрицей G0.1 из edw-inventory.json;
 # 2. собирает wheel из pyproject.toml (PEP 517, --no-isolation, без сети)
-#    и проверяет, что wheel и editable-сборка экспортируют пакеты edw,
-#    email_auth, social_extra, а не backend.edw, и не тянут sandbox;
+#    и проверяет, что wheel и editable-сборка экспортируют пакет edw,
+#    а не backend.edw, и не тянут sandbox;
 # 3. прогоняет миграции: makemigrations --check --dry-run (drift),
 #    накат на пустую sqlite и накат через --fake-initial на синтетический
 #    снимок прежней схемы (таблицы без миграций);
@@ -54,7 +54,7 @@ echo "== EDW contracts check =="
 "${PYTHON}" -c "import django, rest_framework, pytest; print('python: {}'.format(__import__('sys').version.split()[0])); print('django: {}'.format(django.get_version())); print('drf: {}'.format(rest_framework.VERSION)); print('pytest: {}'.format(pytest.__version__))"
 
 echo "== 1/8 матрица зависимостей G0.1 =="
-if ! PYTHONPATH="${BACKEND}" DJANGO_SETTINGS_MODULE="edw_contract_settings" \
+if ! PYTHONPATH="${BACKEND}" DJANGO_SETTINGS_MODULE="edw.tests.contract.settings" \
         "${PYTHON}" -c 'from edw.tests.contract import matrix; raise SystemExit(matrix.main())'; then
     echo "CHECK FAIL: pyproject.toml расходится с матрицей G0.1" >&2
     exit 1
@@ -76,7 +76,7 @@ import zipfile
 wheel = sys.argv[1]
 names = zipfile.ZipFile(wheel).namelist()
 
-required = {'edw/__init__.py', 'email_auth/__init__.py', 'social_extra/__init__.py'}
+required = {'edw/__init__.py'}
 missing = sorted(required - set(names))
 assert not missing, 'wheel не экспортирует пакеты: {}'.format(missing)
 
@@ -96,7 +96,7 @@ static = sum(1 for name in names if name.startswith('edw/static/'))
 locale = sum(1 for name in names if name.startswith('edw/locale/'))
 assert templates and static and locale, 'wheel потерял package data'
 
-print('  пакеты: edw, email_auth, social_extra')
+print('  пакеты: edw')
 print('  package data: templates={}, static={}, locale={}'.format(templates, static, locale))
 PY
 
@@ -151,7 +151,7 @@ mkdir -p "${MIGRATION_DB}"
 run_migration() {
     local mode="$1" db="$2" log="$3"
     rm -f "${db}"
-    if ! EDW_CONTRACT_DB="${db}" PYTHONPATH="${BACKEND}" DJANGO_SETTINGS_MODULE="edw_contract_settings" \
+    if ! EDW_CONTRACT_DB="${db}" PYTHONPATH="${BACKEND}" DJANGO_SETTINGS_MODULE="edw.tests.contract.settings" \
             "${PYTHON}" "${REPO_ROOT}/scripts/check_migrations.py" "${mode}" >"${log}" 2>&1; then
         cat "${log}" >&2
         echo "CHECK FAIL: миграции (${mode})" >&2
@@ -169,7 +169,7 @@ run_migration apply "${MIGRATION_DB}/empty.sqlite3" "${MIGRATION_DB}/apply.log"
 run_migration legacy "${MIGRATION_DB}/legacy.sqlite3" "${MIGRATION_DB}/legacy.log"
 # Накат миграций на этот же снимок: --fake-initial не должен пересоздавать таблицы.
 if ! EDW_CONTRACT_DB="${MIGRATION_DB}/legacy.sqlite3" PYTHONPATH="${BACKEND}" \
-        DJANGO_SETTINGS_MODULE="edw_contract_settings" \
+        DJANGO_SETTINGS_MODULE="edw.tests.contract.settings" \
         "${PYTHON}" "${REPO_ROOT}/scripts/check_migrations.py" fake \
         >"${MIGRATION_DB}/fake.log" 2>&1; then
     cat "${MIGRATION_DB}/fake.log" >&2
@@ -296,30 +296,13 @@ then
     frontend_fail "package.json не соответствует цели React 18.3"
 fi
 
-# 6.3 webpack.config.js: пути от __dirname, TerserPlugin, без dev-server client.
-if ! "${NODE_BIN}" --check "${FRONTEND_DIR}/webpack.config.js" >"${WORK}/webpack-syntax.log" 2>&1; then
-    cat "${WORK}/webpack-syntax.log" >&2
-    frontend_fail "webpack.config.js не разбирается"
-fi
-if ! grep -q 'TerserPlugin' "${FRONTEND_DIR}/webpack.config.js"; then
-    frontend_fail "webpack.config.js не подключает TerserPlugin"
-fi
-if ! grep -q 'path.resolve(__dirname' "${FRONTEND_DIR}/webpack.config.js"; then
-    frontend_fail "webpack.config.js не считает пути от __dirname"
-fi
-if ! grep -q "static', 'edw', 'js'" "${FRONTEND_DIR}/webpack.config.js"; then
-    frontend_fail "webpack.config.js не собирает бандл в backend/edw/static/edw/js"
-fi
-if grep -q '/app/' "${FRONTEND_DIR}/webpack.config.js"; then
-    frontend_fail "webpack.config.js содержит зашитые пути деплоя (/app/...)"
-fi
-if grep -q 'webpack-dev-server' "${FRONTEND_DIR}/webpack.config.js"; then
-    frontend_fail "webpack.config.js подключает клиент dev-server"
-fi
-if grep -qE '\bloaders[[:space:]]*:' "${FRONTEND_DIR}/webpack.config.js"; then
-    frontend_fail "webpack.config.js использует устаревший ключ loaders:"
-fi
-echo "  webpack.config.js: path.resolve(__dirname), TerserPlugin, без dev-server client и loaders:"
+# 6.3 legacy webpack.config.js и server.js удалены; единственный сборщик — esbuild.
+for retired_fe in webpack.config.js server.js .babelrc .eslintrc.js; do
+    if [[ -e "${FRONTEND_DIR}/${retired_fe}" ]]; then
+        frontend_fail "в frontend/ остался удалённый legacy-файл ${retired_fe}"
+    fi
+done
+echo "  frontend: legacy webpack.config.js / server.js удалены"
 
 # 6.4 smoke-тесты рендера: дерево терминов, фасеты, витрина DataMart.
 set +o errexit
@@ -413,7 +396,7 @@ echo "== 7/8 статический барьер удалённых API Django 5
 REMOVED_API_RE='(^|[^.A-Za-z0-9_])timezone[[:space:]]*\.[[:space:]]*utc|timezone[[:space:]]+import[[:space:]]+utc|make_random_password'
 
 removed_api_scan=()
-for package in edw email_auth social_extra; do
+for package in edw; do
     if [[ -d "${BACKEND}/${package}" ]]; then
         removed_api_scan+=("${BACKEND}/${package}")
     fi
@@ -430,33 +413,22 @@ if ! grep -q 'datetime_timezone\.utc' "${BACKEND}/edw/utils/dateutils.py"; then
     echo "CHECK FAIL: dateutils не переведён на datetime.timezone.utc" >&2
     exit 1
 fi
-if ! grep -q 'get_random_string' "${BACKEND}/edw/forms/auth.py"; then
-    echo "CHECK FAIL: forms/auth.py не переведён на django.utils.crypto.get_random_string" >&2
-    exit 1
-fi
 echo "  продуктовый код: 0 вызовов timezone.utc и make_random_password, замены на месте"
 
 echo "== 8/8 контракты E1/E3/E5.fix, права API E4 (edw из собранного wheel) =="
 "${PYTHON}" - <<'PY'
 import os
 
-import edw_contract_compat
-
-edw_contract_compat.install()
-
 import edw
-import email_auth
-import social_extra
 
 site = os.path.realpath(os.environ['EDW_CHECK_SITE']) + os.sep
-for module in (edw, email_auth, social_extra):
-    path = os.path.realpath(module.__file__)
-    assert path.startswith(site), '{} импортирован не из wheel: {}'.format(module.__name__, path)
+path = os.path.realpath(edw.__file__)
+assert path.startswith(site), 'edw импортирован не из wheel: {}'.format(path)
 
 print('import edw: {}'.format(os.path.dirname(edw.__file__)))
 PY
 
-export DJANGO_SETTINGS_MODULE="edw_contract_settings"
+export DJANGO_SETTINGS_MODULE="edw.tests.contract.settings"
 
 set +o errexit
 "${PYTHON}" -m pytest \

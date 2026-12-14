@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Hybrid semantic similarity and routing engine for ``django-edw``:
 - ``BaseEntityQuerySet.semantic_similar(...)``
@@ -9,7 +8,6 @@ Information-Content (IC) weighted MPTT/DAG similarity (Tversky-IC + Lin MICA +
 independent ``AND``-axis coverage + ``XOR`` / polarity conflict penalties) over a
 two-phase PostgreSQL ``Index Only Scan`` pipeline on ``(term_id, entity_id)``.
 """
-from __future__ import unicode_literals
 
 from collections import defaultdict
 import math
@@ -145,7 +143,7 @@ def _resolve_relation_term_refs(db_alias='default'):
     return tuple(out)
 
 
-class TermICTable(object):
+class TermICTable:
     """
     In-memory snapshot of active ``TermModel`` topology and propagated corpus
     Information Content ``IC(t)`` for one database alias.

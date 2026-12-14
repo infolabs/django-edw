@@ -1,9 +1,7 @@
-# -*- coding: utf-8 -*-
 """
 E7: routers come from the real InfLabs bulk package, expose list/detail and
 collection-level bulk actions, and keep the nested prefix/lookup contract.
 """
-from __future__ import unicode_literals
 
 from rest_framework_bulk.routes import BulkRouterMixin
 

@@ -1,13 +1,8 @@
-#-*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from bitfield import BitField
 from bitfield.forms import BitFieldCheckboxSelectMultiple
 
-try:
-    from salmonella.admin import SalmonellaMixin
-except ImportError:
-    from dynamic_raw_id.admin import DynamicRawIDMixin as SalmonellaMixin
+from dynamic_raw_id.admin import DynamicRawIDMixin
 
 from django_mptt_admin.admin import DjangoMpttAdmin
 from django_mptt_admin.util import get_tree_from_queryset
@@ -16,16 +11,13 @@ from django.forms import Media
 from django.contrib import messages
 from django.conf import settings
 
-from django import VERSION as DJANGO_VERSION
-
 from edw.admin.mptt.utils import get_mptt_admin_node_template, mptt_admin_node_info_update_with_template
 
 
-class EdwMpttAdmin(SalmonellaMixin, DjangoMpttAdmin):
+class EdwMpttAdmin(DynamicRawIDMixin, DjangoMpttAdmin):
 
     readonly_fields = ['path']
 
-    salmonella_fields = ('parent',)
     dynamic_raw_id_fields = ('parent',)
 
     autoescape = False
@@ -39,7 +31,7 @@ class EdwMpttAdmin(SalmonellaMixin, DjangoMpttAdmin):
     prepopulated_fields = {"slug": ("name",)}
 
     def get_list_filter(self, request):
-        return super(EdwMpttAdmin, self).get_list_filter(request) if request.path.endswith('/grid/') else ()
+        return super().get_list_filter(request) if request.path.endswith('/grid/') else ()
 
     def delete_model(self, request, obj):
         """
@@ -53,13 +45,10 @@ class EdwMpttAdmin(SalmonellaMixin, DjangoMpttAdmin):
             obj.delete()
 
     def get_tree_media(self):
-        js = []
-        if  DJANGO_VERSION[0] < 3:
-            js.append('/static/django_mptt_admin/jquery_namespace.js')
-        else:
-            js.append('/static/admin/js/vendor/jquery/jquery.js')
-
-        js.append('/static/django_mptt_admin/django_mptt_admin.js')
+        js = [
+            '/static/admin/js/vendor/jquery/jquery.js',
+            '/static/django_mptt_admin/django_mptt_admin.js',
+        ]
 
         css = {
             'all': [

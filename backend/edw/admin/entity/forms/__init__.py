@@ -1,14 +1,9 @@
-#-*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django import forms
 from django.utils.translation import gettext_lazy as _
 from django.contrib import admin
 
-try:
-    from salmonella.widgets import SalmonellaIdWidget
-except ImportError:
-    from dynamic_raw_id.widgets import DynamicRawIDWidget as SalmonellaIdWidget
+from dynamic_raw_id.widgets import DynamicRawIDWidget
 
 from edw.models.term import BaseTerm, TermModel
 from edw.models.entity import EntityModel
@@ -77,7 +72,7 @@ class EntityRelationInlineForm(forms.ModelForm):
                                        joiner=' / ', label=_('Relation'))
 
     to_entity = forms.ModelChoiceField(queryset=EntityModel.objects.all(), label=_('Target'),
-                                       widget=SalmonellaIdWidget(to_entity_rel, admin.site))
+                                       widget=DynamicRawIDWidget(to_entity_rel, admin.site))
 
 
 # ==============================================================================
@@ -88,4 +83,4 @@ class EntityRelatedDataMartInlineForm(forms.ModelForm):
     Форма связанной витрины данных
     """
     data_mart = forms.ModelChoiceField(queryset=DataMartModel.objects.all(), label=_('Data mart'),
-                                       widget=SalmonellaIdWidget(datamart_rel, admin.site))
+                                       widget=DynamicRawIDWidget(datamart_rel, admin.site))

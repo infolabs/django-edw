@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E7/E9/E11: scoped, whole-batch admission for bulk POST/upsert on the real
 InfLabs bulk API.
@@ -43,7 +42,6 @@ The plan built in stage 1 is the only authority for ``create()``; admission is
 never re-run from validated data.  ``child.instance``/``initial_data`` are
 restored after every item so the items cannot leak state into each other.
 """
-from __future__ import unicode_literals
 
 from collections.abc import Mapping
 from copy import copy
@@ -123,7 +121,7 @@ def apply_nested_scope(serializer, attrs, validated=False):
     return data
 
 
-class BatchAdmissionPlanItem(object):
+class BatchAdmissionPlanItem:
     """
     One admitted batch item: typed identity, scoped target and wire data.
 
@@ -148,7 +146,7 @@ class BatchAdmissionPlanItem(object):
         )
 
 
-class ScopedBulkAdmissionMixin(object):
+class ScopedBulkAdmissionMixin:
     """
     Whole-batch, view-scoped POST/upsert admission for EDW bulk serializers.
 
@@ -192,9 +190,9 @@ class ScopedBulkAdmissionMixin(object):
         """
         self._reset_batch_state()
         if not isinstance(data, list):
-            return super(ScopedBulkAdmissionMixin, self).to_internal_value(data)
+            return super().to_internal_value(data)
         self._admit_complete_batch(data)
-        return super(ScopedBulkAdmissionMixin, self).to_internal_value(data)
+        return super().to_internal_value(data)
 
     # ------------------------------------------------------------------ #
     # Stage 1: whole-batch admission (no child field hooks, no writes)
@@ -504,7 +502,7 @@ class ScopedBulkAdmissionMixin(object):
         """
         plans = getattr(self, '_batch_plan', None)
         if plans is None:
-            return super(ScopedBulkAdmissionMixin, self).run_child_validation(data)
+            return super().run_child_validation(data)
 
         index = self._batch_next_index
         self._batch_next_index = index + 1

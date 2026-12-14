@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E9/R4: collection and detail DELETE authorize the complete effect set.
 
@@ -12,7 +11,6 @@ Ports the E8 counter-examples into the product regression gate:
 * a plain leaf detail DELETE still works, and per-object delete callbacks keep
   their atomic rollback semantics.
 """
-from __future__ import unicode_literals
 
 from unittest import mock
 

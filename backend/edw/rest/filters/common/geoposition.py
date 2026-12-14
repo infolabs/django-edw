@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 
 from django import forms
 
@@ -17,7 +16,7 @@ class GeopositionField(BaseListField):
             forms.FloatField(min_value=-180, max_value=180),
             forms.IntegerField(min_value=1, max_value=GEOHASH_PRECISION, required=False)
         )
-        super(GeopositionField, self).__init__(fields, min_len=2, *args, **kwargs)
+        super().__init__(fields, min_len=2, *args, **kwargs)
 
     def compress(self, data_list):
         if data_list:
@@ -35,5 +34,5 @@ class GeopositionFilter(Filter):
 
     def __init__(self, *args, **kwargs):
         kwargs.setdefault('lookup_expr', 'geosearch')
-        super(GeopositionFilter, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 

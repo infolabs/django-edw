@@ -1,19 +1,17 @@
-#!/usr/bin/env python
-# -*- coding: utf-8 -*-
+#!/usr/bin/env python3
 """
 E4: smoke-проверка адаптеров зависимостей на целевой матрице G0.1.
 
 Проверяется то, что можно проверить офлайн и без admin-приложения:
 * django-filer 3.6 + DRF 3.18: сериализаторное поле файла и владелец;
-* django-filter 26.x: адаптер аргумента ``name`` и CSV-виджет EDW;
+* django-filter 26.x: собственные фильтры EDW и CSV-виджет без monkey-patch;
 * django-fsm-2: модуль django_fsm и сигнал post_transition;
 * django-mptt / django-polymorphic / django-select2 импортируются.
 
-Адаптеры, которым нужны не поставленные в офлайн-venv библиотеки
-(rest_framework_filters, bitfield, rest_auth, haystack, celery и др.),
+Необязательные пакеты, отсутствующие в минимальном окружении
+(bitfield, rest_framework_bulk, dynamic_raw_id, celery и др.),
 помечаются ADAPTER SKIP: это зафиксировано в отчёте, а не скрыто.
 """
-from __future__ import unicode_literals
 
 import importlib
 
@@ -48,12 +46,12 @@ def configure():
     django.setup()
 
 
-class UserStub(object):
+class UserStub:
     def __init__(self, is_authenticated):
         self.is_authenticated = is_authenticated
 
 
-class RequestStub(object):
+class RequestStub:
     def __init__(self, user):
         self.user = user
 
@@ -88,15 +86,15 @@ def check_filer_serializer():
 
 
 def check_django_filter():
-    from django_filters.filters import Filter
-
-    from edw.rest.filters.common import parse_null_boolean
+    from edw.rest.filters.common import MethodFilter, NumberInFilter, parse_null_boolean
     from edw.rest.filters.widgets import CSVWidget
 
-    filter_ = Filter(name='created_at', lookup_expr='exact')
+    filter_ = NumberInFilter(name='created_at', lookup_expr='in')
     assert filter_.field_name == 'created_at'
-    filter_ = Filter(name='created_at', field_name='updated_at', lookup_expr='exact')
+    filter_ = NumberInFilter(name='created_at', field_name='updated_at', lookup_expr='in')
     assert filter_.field_name == 'updated_at'
+    method_filter = MethodFilter(name='parent_id', action='filter_parent')
+    assert method_filter.field_name == 'parent_id'
 
     widget = CSVWidget()
     assert widget.value_from_datadict({'value': '1,2'}, {}, 'value') == ['1', '2']
@@ -105,7 +103,7 @@ def check_django_filter():
     assert parse_null_boolean('t') is True
     assert parse_null_boolean('0') is False
     assert parse_null_boolean('') is None
-    print('ADAPTER OK: django-filter 26.x -> Filter(name=...), CSVWidget, parse_null_boolean')
+    print('ADAPTER OK: django-filter 26.x -> NumberInFilter/MethodFilter, CSVWidget, parse_null_boolean')
 
 
 def check_fsm():
@@ -128,19 +126,13 @@ def check_core_imports():
 
 
 def report_skipped():
-    """Адаптеры библиотек, отсутствующих в офлайн-venv: их подменяют заглушки E1."""
+    """Необязательные пакеты, отсутствующие в минимальном окружении."""
     missing = (
-        'rest_framework_filters',
         'rest_framework_bulk',
-        'rest_framework_recursive',
-        'rest_auth',
         'bitfield',
-        'salmonella',
         'dynamic_raw_id',
         'django_mptt_admin',
-        'haystack',
         'celery',
-        'social_core',
     )
     skipped = []
     for module_name in missing:

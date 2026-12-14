@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 import operator
 from functools import reduce
@@ -66,7 +64,7 @@ class TermTreeInfo(dict):
     """
     def __init__(self, root=None, *args, **kwargs):
         self.root = root
-        super(TermTreeInfo, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
     def get_hash(self):
         """
@@ -245,7 +243,7 @@ class TermInfo(list):
         """
         RUS: Конструктор класса объекта.
         """
-        super(TermInfo, self).__init__(children)
+        super().__init__(children)
         self.attrs = attrs or {}
         self.term, self.is_leaf = term, is_leaf
 

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E7: consumer-contract checks for the real InfLabs bulk API.
 
@@ -12,7 +11,6 @@ These are behavioural/structural assertions on EDW itself:
 * bulk admission resolves a single ``db_for_write`` alias, not the read router;
 * the base collection-DELETE policy is default-deny.
 """
-from __future__ import unicode_literals
 
 import inspect
 from unittest import mock

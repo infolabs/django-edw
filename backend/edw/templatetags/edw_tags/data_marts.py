@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from rest_framework import filters
 from classytags.core import Options
@@ -53,7 +51,7 @@ class GetDataMart(BaseRetrieveDataTag):
         except ValueError:
             self.lookup_url_kwarg, self.lookup_field = 'pk', 'slug'
 
-        obj = super(GetDataMart, self).get_object()
+        obj = super().get_object()
 
         self.lookup_url_kwarg, self.lookup_field = origin_lookup_url_kwarg, origin_lookup_field
         return obj

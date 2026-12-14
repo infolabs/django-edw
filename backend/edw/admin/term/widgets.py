@@ -1,5 +1,3 @@
-#-*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django import forms
 from django.template.loader import render_to_string
@@ -18,7 +16,7 @@ class TermTreeWidget(forms.SelectMultiple):
         self.node_template = node_template
         self.fix_it = fix_it
         self.active_only = active_only
-        super(TermTreeWidget, self).__init__(attrs)
+        super().__init__(attrs)
 
     def render(self, name, value, attrs=None, choices=(), renderer=None):
         """

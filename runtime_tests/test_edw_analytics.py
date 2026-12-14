@@ -1,9 +1,7 @@
-# -*- coding: utf-8 -*-
 """
 Runtime contract tests for server-side analytical actions (``pivot``,
 ``facet-counts``), ``exact_match`` term flag, and ``data_mart_principal_scope``.
 """
-from __future__ import unicode_literals
 
 import pytest
 from django.test import override_settings

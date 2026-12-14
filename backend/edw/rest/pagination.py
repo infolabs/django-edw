@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from collections import OrderedDict
 
@@ -20,7 +18,7 @@ def _get_count(queryset):
         return len(queryset)
 
 
-class SetQueryset2NoneIfEmptyPaginationMixin(object):
+class SetQueryset2NoneIfEmptyPaginationMixin:
     """
     В случаи когда количесто элементов равно нулю, возвращаем пустой список без запроса к БД
     """
@@ -92,5 +90,5 @@ class EntityPagination(EDWLimitOffsetPagination):
         Возвращает максимальное количество элементов запроса
         """
         limit = get_data_mart_cookie_setting(request, "limit")
-        limit = int(limit) if limit else super(EntityPagination, self).get_limit(request)
+        limit = int(limit) if limit else super().get_limit(request)
         return min(limit, self.max_limit)

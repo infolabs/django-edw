@@ -1,5 +1,4 @@
-#!/usr/bin/env python
-# -*- coding: utf-8 -*-
+#!/usr/bin/env python3
 """
 E4: проверки миграций django-edw на синтетическом контуре.
 
@@ -22,7 +21,6 @@ E4: проверки миграций django-edw на синтетическом
 
 pip/npm install, сеть и внешние БД не используются: только sqlite.
 """
-from __future__ import unicode_literals
 
 import json
 import os
@@ -35,11 +33,6 @@ APP_LABEL = 'edw_contracts'
 def setup_django():
     import django
 
-    # Совместимость импорта ядра и заглушки отсутствующих офлайн-пакетов
-    # (bitfield и др.) нужны и при загрузке миграций.
-    from edw_contract_compat import install
-
-    install()
     django.setup()
 
 

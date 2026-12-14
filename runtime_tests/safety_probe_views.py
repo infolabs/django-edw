@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E11/R3/R5: test-only probe views and serializers.
 
@@ -7,7 +6,6 @@ hook ran and they expose deliberately vulnerable router shapes, without
 patching a product hook.  They are used to prove ordering (admission before
 validators) and the single-write-alias policy.
 """
-from __future__ import unicode_literals
 
 from rest_framework.permissions import BasePermission
 
@@ -25,11 +23,11 @@ HOOK_EVENTS = []
 class RecordingTermSerializer(TermDetailSerializer):
     def run_validation(self, data=None):
         MARKERS.append('run_validation')
-        return super(RecordingTermSerializer, self).run_validation(data)
+        return super().run_validation(data)
 
     def validate(self, attrs):
         MARKERS.append('validate')
-        return super(RecordingTermSerializer, self).validate(attrs)
+        return super().validate(attrs)
 
 
 class RecordingTermViewSet(TermViewSet):
@@ -61,7 +59,7 @@ class MutatingTermSerializer(TermDetailSerializer):
     mutate_to_slug = None
 
     def validate(self, attrs):
-        attrs = super(MutatingTermSerializer, self).validate(attrs)
+        attrs = super().validate(attrs)
         if self.mutate_to_slug is not None:
             attrs['slug'] = self.mutate_to_slug
             attrs.pop('id', None)
@@ -73,7 +71,7 @@ class MutatingTermViewSet(TermViewSet):
     custom_serializer_classes['create'] = MutatingTermSerializer
 
     def get_serializer(self, *args, **kwargs):
-        serializer = super(MutatingTermViewSet, self).get_serializer(*args, **kwargs)
+        serializer = super().get_serializer(*args, **kwargs)
         value = self.request.query_params.get('_e10_mutate_to')
         serializer.mutate_to_slug = value
         child = getattr(serializer, 'child', None)

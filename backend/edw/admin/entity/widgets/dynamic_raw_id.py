@@ -1,19 +1,16 @@
 from django.contrib.admin.views.main import TO_FIELD_VAR
-try:
-    from salmonella.widgets import SalmonellaIdWidget
-except ImportError:
-    from dynamic_raw_id.widgets import DynamicRawIDWidget as SalmonellaIdWidget
+from dynamic_raw_id.widgets import DynamicRawIDWidget
 
 
 #==============================================================================
 # ModelRel
 #==============================================================================
-class Field(object):
+class Field:
     def __init__(self, name):
         self.name =  name
 
 
-class ModelRel(object):
+class ModelRel:
     def __init__(self, model, to_field):
         self.to_field = to_field
 
@@ -29,10 +26,10 @@ class ModelRel(object):
 #==============================================================================
 # ModelIdWidget
 #==============================================================================
-class ModelIdWidget(SalmonellaIdWidget):
+class ModelIdWidget(DynamicRawIDWidget):
     def __init__(self, admin_site, rel, attrs=None, using=None):
         self.to_field = rel.to_field
-        super(ModelIdWidget, self).__init__(rel, admin_site, attrs, using)
+        super().__init__(rel, admin_site, attrs, using)
 
     def url_parameters(self):
         params = self.base_url_parameters()

@@ -1,6 +1,4 @@
-# -*- coding: utf-8 -*-
 """E11/R1/R2 (ported E10.safetycheck): R2 nested URL scope bounds every write method."""
-from __future__ import unicode_literals
 
 import pytest
 from rest_framework.test import APIClient

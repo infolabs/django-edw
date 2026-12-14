@@ -44,7 +44,7 @@ class CleanSourceTests(unittest.TestCase):
             with self.subTest(path=name):
                 target = self.root / name
                 target.parent.mkdir(parents=True, exist_ok=True)
-                if name.endswith('.txt'):
+                if Path(name).suffix:
                     target.write_text('old guide')
                 else:
                     target.mkdir()

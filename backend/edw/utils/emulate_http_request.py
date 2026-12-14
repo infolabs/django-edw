@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from urllib.parse import urlparse
 
@@ -9,24 +7,24 @@ from django.http.request import HttpRequest
 
 
 class EmulateHttpRequest(HttpRequest):
-    default_user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/83.0.4103.61 Safari/537.36"
+    """
+    Use this class to emulate a HttpRequest object, when templates must be rendered
+    asynchronously, for instance when an email must be generated out of an Notification object.
+    """
+    default_user_agent = "Django-EDW/0.2 (+https://github.com/infolabs/django-edw)"
     default_language = "ru"
-    default_remote_ip = "95.71.9.164"
+    default_remote_ip = "127.0.0.1"
     default_method = "GET"
 
     def current_site(self, is_secure):
         site = get_current_site(None)
         if is_secure:
-            return "https://{0}".format(site)
+            return f"https://{site}"
+        return f"http://{site}"
 
-        return "http://{0}".format(site)
-
-    """
-    Use this class to emulate a HttpRequest object, when templates must be rendered
-    asynchronously, for instance when an email must be generated out of an Notification object.
-    """
     def __init__(self, customer, stored_request, is_secure=True):
-        super(EmulateHttpRequest, self).__init__()
+        super().__init__()
+        stored_request = stored_request or {}
         absolute_base_uri = stored_request.get('absolute_base_uri', None)
         if absolute_base_uri is None:
             absolute_base_uri = self.current_site(is_secure)
@@ -44,7 +42,8 @@ class EmulateHttpRequest(HttpRequest):
         self.LANGUAGE_CODE = self.COOKIES['django_language'] = stored_request.get('language', self.default_language)
         self.customer = customer
         if customer is not None:
-            self.user = customer.is_anonymous() and AnonymousUser or customer.user
+            is_anon = customer.is_anonymous() if callable(getattr(customer, 'is_anonymous', None)) else bool(getattr(customer, 'is_anonymous', True))
+            self.user = AnonymousUser() if is_anon else customer.user
         else:
             self.user = AnonymousUser()
 

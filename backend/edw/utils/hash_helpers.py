@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 import hashlib
 import os
@@ -12,7 +10,7 @@ from django.template.defaultfilters import slugify
 # create_hash
 #==============================================================================
 def create_hash(key):
-    _hash = hashlib.md5()
+    _hash = hashlib.md5(usedforsecurity=False)
     key = key.encode('utf-8')
     _hash.update(key)
     return _hash.hexdigest()

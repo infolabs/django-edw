@@ -1,15 +1,8 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from collections import OrderedDict
 
-import rest_framework_filters as filters
-try:
-    from rest_framework_filters import MethodFilter
-except ImportError:
-    from .common import MethodFilter
+from django_filters import rest_framework as filters
 
-from django import VERSION
 from django.apps import apps
 from django.db.models.expressions import BaseExpression
 from django.db.models import F
@@ -42,7 +35,7 @@ from edw.utils.hash_helpers import get_data_mart_cookie_setting
 from edw.views.generics import get_object_or_404
 
 from .widgets import parse_query
-from .common import NumberInFilter
+from .common import MethodFilter, NumberInFilter
 
 
 class BaseEntityFilter(filters.FilterSet):
@@ -60,7 +53,7 @@ class BaseEntityFilter(filters.FilterSet):
             data = data.copy()
         self._data_mart = data.get('_data_mart', None)
         self.patch_data(data, **kwargs)
-        super(BaseEntityFilter, self).__init__(data, **kwargs)
+        super().__init__(data, **kwargs)
 
     def patch_data(self, data, **kwargs):
         tree = TermModel.cached_decompress([], fix_it=True)
@@ -176,42 +169,42 @@ class EntityFilter(BaseEntityFilter):
     """
     EntityFilter
     """
-    id__in = NumberInFilter(name='id', label=_("IDs"))
+    id__in = NumberInFilter(field_name='id', label=_("IDs"))
     entity_model = MethodFilter(label=_("Entity model"))
     active = MethodFilter(label=_("Active"))
     subj = MethodFilter(widget=CSVWidget(), label=_("Subjects"))
     rel = MethodFilter(widget=CSVWidget(), label=_("Relations"))
     # Пример: created_at=2019-10-10T00:00:00Z
-    created_at = filters.IsoDateTimeFilter(name='created_at', lookup_expr='exact', label=_format_label(
+    created_at = filters.IsoDateTimeFilter(field_name='created_at', lookup_expr='exact', label=_format_label(
         _FIELDS_LABELS['created_at'], _COMPARISONS_LABELS['exact']))
     # Пример: created_at__date_range=today
     # 'today' - сегодня, 'week' - последние 7 дней, 'month' - это месяц, 'year' - этот год, 'yesterday' - вчера
-    created_at__date_range = filters.DateRangeFilter(name='created_at', label=_format_label(
+    created_at__date_range = filters.DateRangeFilter(field_name='created_at', label=_format_label(
         _FIELDS_LABELS['created_at'], _COMPARISONS_LABELS['date_range']))
     # Пример: created_at__before_date_range=last_week
-    created_at__before_date_range = BeforeDateRangeFilter(name='created_at', label=_format_label(
+    created_at__before_date_range = BeforeDateRangeFilter(field_name='created_at', label=_format_label(
         _FIELDS_LABELS['created_at'], _COMPARISONS_LABELS['before_date_range']))
-    created_at__lt = filters.IsoDateTimeFilter(name='created_at', lookup_expr='lt', label=_format_label(
+    created_at__lt = filters.IsoDateTimeFilter(field_name='created_at', lookup_expr='lt', label=_format_label(
         _FIELDS_LABELS['created_at'], _COMPARISONS_LABELS['lt']))
-    created_at__lte = filters.IsoDateTimeFilter(name='created_at', lookup_expr='lte', label=_format_label(
+    created_at__lte = filters.IsoDateTimeFilter(field_name='created_at', lookup_expr='lte', label=_format_label(
         _FIELDS_LABELS['created_at'], _COMPARISONS_LABELS['lte']))
-    created_at__gt = filters.IsoDateTimeFilter(name='created_at', lookup_expr='gt', label=_format_label(
+    created_at__gt = filters.IsoDateTimeFilter(field_name='created_at', lookup_expr='gt', label=_format_label(
         _FIELDS_LABELS['created_at'], _COMPARISONS_LABELS['gt']))
-    created_at__gte = filters.IsoDateTimeFilter(name='created_at', lookup_expr='gte', label=_format_label(
+    created_at__gte = filters.IsoDateTimeFilter(field_name='created_at', lookup_expr='gte', label=_format_label(
         _FIELDS_LABELS['created_at'], _COMPARISONS_LABELS['gte']))
-    updated_at = filters.IsoDateTimeFilter(name='updated_at', lookup_expr='exact', label=_format_label(
+    updated_at = filters.IsoDateTimeFilter(field_name='updated_at', lookup_expr='exact', label=_format_label(
         _FIELDS_LABELS['updated_at'], _COMPARISONS_LABELS['exact']))
-    updated_at__date_range = filters.DateRangeFilter(name='updated_at', label=_format_label(
+    updated_at__date_range = filters.DateRangeFilter(field_name='updated_at', label=_format_label(
         _FIELDS_LABELS['updated_at'], _COMPARISONS_LABELS['date_range']))
-    updated_at__before_date_range = BeforeDateRangeFilter(name='updated_at', label=_format_label(
+    updated_at__before_date_range = BeforeDateRangeFilter(field_name='updated_at', label=_format_label(
         _FIELDS_LABELS['updated_at'], _COMPARISONS_LABELS['before_date_range']))
-    updated_at__lt = filters.IsoDateTimeFilter(name='updated_at', lookup_expr='lt', label=_format_label(
+    updated_at__lt = filters.IsoDateTimeFilter(field_name='updated_at', lookup_expr='lt', label=_format_label(
         _FIELDS_LABELS['updated_at'], _COMPARISONS_LABELS['lt']))
-    updated_at__lte = filters.IsoDateTimeFilter(name='updated_at', lookup_expr='lte', label=_format_label(
+    updated_at__lte = filters.IsoDateTimeFilter(field_name='updated_at', lookup_expr='lte', label=_format_label(
         _FIELDS_LABELS['updated_at'], _COMPARISONS_LABELS['lte']))
-    updated_at__gt = filters.IsoDateTimeFilter(name='updated_at', lookup_expr='gt', label=_format_label(
+    updated_at__gt = filters.IsoDateTimeFilter(field_name='updated_at', lookup_expr='gt', label=_format_label(
         _FIELDS_LABELS['updated_at'], _COMPARISONS_LABELS['gt']))
-    updated_at__gte = filters.IsoDateTimeFilter(name='updated_at', lookup_expr='gte', label=_format_label(
+    updated_at__gte = filters.IsoDateTimeFilter(field_name='updated_at', lookup_expr='gte', label=_format_label(
         _FIELDS_LABELS['updated_at'], _COMPARISONS_LABELS['gte']))
 
     class Meta:
@@ -223,7 +216,7 @@ class EntityFilter(BaseEntityFilter):
             '_initial_queryset': kwargs['queryset'],
             '_subj_ids': []
         })
-        super(EntityFilter, self).patch_data(data, **kwargs)
+        super().patch_data(data, **kwargs)
 
     @cached_property
     @get_from_underscore_or_data('active', None)
@@ -808,12 +801,12 @@ class EntityOrderingFilter(OrderingFilter):
                 ordering = data_mart.ordering.split(',')
         if ordering is not None:
             setattr(view, 'ordering', ordering)
-        result = super(EntityOrderingFilter, self).get_ordering(request, queryset, view)
+        result = super().get_ordering(request, queryset, view)
         request.GET['_ordering'] = result
         return result
 
     def get_valid_fields(self, queryset, view, *arg, **kwargs):
-        result = super(EntityOrderingFilter, self).get_valid_fields(queryset, view, *arg, **kwargs)
+        result = super().get_valid_fields(queryset, view, *arg, **kwargs)
         extra_ordering = self._extra_ordering
         if extra_ordering is not None:
             fields = dict(result)
@@ -844,32 +837,19 @@ class EntityOrderingFilter(OrderingFilter):
                 result.append(('group_size', _('Group size')))
         return result
 
-
-def filter_queryset_v1(self, request, queryset, view):
-    if view.action in ("bulk_update", "partial_bulk_update"):
-        return queryset
-    return super(EntityOrderingFilter, self).filter_queryset(request, queryset, view)
-
-
-def filter_queryset_v2(self, request, queryset, view):
-    if view.action in ("bulk_update", "partial_bulk_update"):
-        return queryset
-    queryset = super(EntityOrderingFilter, self).filter_queryset(request, queryset, view)
-    ordering = self.get_ordering(request, queryset, view)
-    if not ordering:
-        return queryset
-    f_ordering = []
-    for o in ordering:
-        if not o:
-            continue
-        if o[0] == '-':
-            f_ordering.append(F(o[1:]).desc(nulls_last=True))
-        else:
-            f_ordering.append(F(o).asc(nulls_last=True))
-    return queryset.order_by(*f_ordering)
-
-
-if VERSION[0] < 2:
-    EntityOrderingFilter.filter_queryset = filter_queryset_v1
-else:
-    EntityOrderingFilter.filter_queryset = filter_queryset_v2
+    def filter_queryset(self, request, queryset, view):
+        if view.action in ("bulk_update", "partial_bulk_update"):
+            return queryset
+        queryset = super().filter_queryset(request, queryset, view)
+        ordering = self.get_ordering(request, queryset, view)
+        if not ordering:
+            return queryset
+        f_ordering = []
+        for o in ordering:
+            if not o:
+                continue
+            if o[0] == '-':
+                f_ordering.append(F(o[1:]).desc(nulls_last=True))
+            else:
+                f_ordering.append(F(o).asc(nulls_last=True))
+        return queryset.order_by(*f_ordering)

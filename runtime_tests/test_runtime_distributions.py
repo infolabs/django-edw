@@ -1,10 +1,8 @@
-# -*- coding: utf-8 -*-
 """
 E7: the real runtime must resolve the accepted matrix and the four namespaces
 from installed distributions, never from the E1 contract stubs and never
 through ``edw_contract_compat``.
 """
-from __future__ import unicode_literals
 
 import importlib
 import importlib.util
@@ -21,15 +19,12 @@ MATRIX_VERSIONS = {
     'django-bitfield': '2.4.0',
     'djangorestframework-bulk': '0.3.0a1',
     'django-filter': '26.2',
-    'djangorestframework-filters': '1.0.0.dev2',
-    'djangorestframework-recursive': '0.1.2',
 }
 
 REAL_NAMESPACES = {
     'bitfield': 'django-bitfield',
     'rest_framework_bulk': 'djangorestframework-bulk',
-    'rest_framework_filters': 'djangorestframework-filters',
-    'rest_framework_recursive': 'djangorestframework-recursive',
+    'django_filters': 'django-filter',
 }
 
 
@@ -96,3 +91,7 @@ def test_edw_is_imported_from_the_installed_wheel():
         'edw is not imported from the installed wheel: {}'.format(edw_path)
     )
     assert metadata.version('django-edw') == '0.2.0'
+    for retired in ('email_auth', 'social_extra', 'edw_contract_compat', 'edw_contract_settings'):
+        assert importlib.util.find_spec(retired) is None, (
+            'retired legacy namespace {} is still importable'.format(retired)
+        )

@@ -11,8 +11,7 @@ NODE_PATH=/home/agent/workspace/venvs/edw-frontend/node_modules node scripts/bui
 * результат — `backend/edw/static/edw/js/bundle.js` (минифицированный IIFE, CSS
   вставляется в документ при инициализации, как раньше делал webpack style-loader);
 * сборка детерминирована: тот же вход даёт побайтно тот же выход;
-* `npm run build` — тот же скрипт, `npm run build:webpack` — сборка через
-  `webpack.config.js`, если в окружении есть webpack и полный набор devDependencies.
+* `npm run build` запускает тот же скрипт `scripts/build.mjs`.
 
 ## Офлайн-тесты
 
@@ -46,6 +45,5 @@ frontend-окружением. Старый scripts/check.sh не являетс
 штатно. В офлайн-сборке карта деградирует до пустого контейнера той же высоты,
 остальная витрина работает.
 
-`marked` в офлайн-дереве — версия 12 (ESM, именованный экспорт), в
-`package.json` объявлена ^0.3.5 (CJS). `src/utils/marked.js` выбирает доступную
-форму экспорта, поэтому исходники работают с обеими версиями.
+`marked` в офлайн-дереве — версия 12 (ESM, именованный экспорт). `src/utils/marked.js`
+выбирает доступную форму экспорта (ESM или CJS), поэтому исходники совместимы с обеими.

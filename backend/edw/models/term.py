@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 import inspect
 
@@ -80,7 +78,7 @@ class BaseTermQuerySet(QuerySetCachedResultMixin, TreeQuerySet):
         """
         RUS: Запрос на принудительное удаление терминов.
         """
-        return super(BaseTermQuerySet, self).delete()
+        return super().delete()
 
     def delete(self):
         """
@@ -161,7 +159,7 @@ class BaseTermQuerySet(QuerySetCachedResultMixin, TreeQuerySet):
         """
         RUS: Возвращает связанные объекты запроса к терминам с применением кэша.
         """
-        return super(BaseTermQuerySet, self).select_related(*fields)
+        return super().select_related(*fields)
 
     def attribute_is_relation(self):
         """
@@ -418,7 +416,7 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
         if self.parent_id is not None and self.parent.system_flags.has_child_restriction:
             if origin is None or origin.parent_id != self.parent_id:
                 raise ValidationError(self.messages['has_child_restriction'])
-        return super(BaseTerm, self).clean(*args, **kwargs)
+        return super().clean(*args, **kwargs)
 
     def _make_path(self, items):
         make_path(self, items)
@@ -449,13 +447,13 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
             self._make_path(ancestors + [self, ])
             try:
                 with transaction.atomic(using=using):
-                    result = super(BaseTerm, self).save(*args, **kwargs)
+                    result = super().save(*args, **kwargs)
             except IntegrityError as e:
                 if model_class._default_manager.using(using).exclude(pk=self.pk).filter(path=self.path).exists():
                     if do_correct_term_unique_error:
                         self.slug = get_unique_slug(self.slug, self.id)
                         self._make_path(ancestors + [self, ])
-                        result = super(BaseTerm, self).save(*args, **kwargs)
+                        result = super().save(*args, **kwargs)
                     else:
                         raise TermUniqueError(e)
                 else:
@@ -467,7 +465,7 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
                     update_id_list = list(self.get_descendants(include_self=False).values_list('id', flat=True))
                 model_class._default_manager.using(using).filter(id__in=update_id_list).update(active=self.active)
         else:
-            result = super(BaseTerm, self).save(*args, **kwargs)
+            result = super().save(*args, **kwargs)
         return result
 
     def delete(self):
@@ -475,13 +473,13 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
         RUS: Удаляет объект, если нет системного флага с ограничением на удаление.
         """
         if not self.system_flags.delete_restriction:
-            super(BaseTerm, self).delete()
+            super().delete()
 
     def hard_delete(self):
         """
         RUS: Принудительно удаляет объект.
         """
-        super(BaseTerm, self).delete()
+        super().delete()
 
     def move_to(self, target, position='first-child'):
         """
@@ -504,7 +502,7 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
                     raise InvalidMove(self.messages['has_child_restriction'])
                 if not target.active and self.active:
                     raise InvalidMove(self.messages['parent_not_active'])
-        super(BaseTerm, self).move_to(target, position)
+        super().move_to(target, position)
 
     def get_children_cache_key(self):
         """
@@ -519,7 +517,7 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
         """
         RUS: Применяет ключ кэша детей терминов.
         """
-        return super(BaseTerm, self).get_children()
+        return super().get_children()
 
     def get_ancestors_cache_key(self, ascending=False, include_self=False):
         """
@@ -536,7 +534,7 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
         """
         RUS: Применяет ключ кэша предков терминов.
         """
-        return super(BaseTerm, self).get_ancestors(ascending, include_self)
+        return super().get_ancestors(ascending, include_self)
     
     @staticmethod
     def decompress(value=None, fix_it=False):

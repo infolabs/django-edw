@@ -1,9 +1,7 @@
-# -*- coding: utf-8 -*-
 """
 E1: контракт REST-слоя: RESTMeta моделей, сериализаторы Entity / DataMart /
 Term (наборы полей и эталонные представления), парсинг rel-ключей фильтра.
 """
-from __future__ import unicode_literals
 
 import pytest
 from rest_framework.test import APIRequestFactory
@@ -78,7 +76,7 @@ def test_datamart_common_serializer(api_request):
         'data_mart_model', 'data_mart_url', 'is_leaf', 'short_description',
         'created_at', 'updated_at', 'ordering', 'view_component', 'limit',
         'view_class', 'system_flags', 'lft', 'rght', 'tree_id', 'level',
-        'polymorphic_ctype', 'parent', '_relations', 'terms',
+        'polymorphic_ctype', 'parent', '_relations', 'terms', 'exclude_terms',
     }
     assert data['name'] == 'DM'
     assert data['slug'] == 'dm'

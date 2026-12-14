@@ -31,7 +31,7 @@ class MergeEntitiesActionAdminForm(BaseActionAdminForm):
         """
         Конструктор для корректного отображения объектов
         """
-        super(MergeEntitiesActionAdminForm, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
         # get char fields list
         char_fields = [field for field in self.opts.fields if isinstance(field, fields.CharField) and not getattr(

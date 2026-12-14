@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Form components for working with trees.
 """
@@ -18,7 +17,7 @@ from edw.models.mptt_info import TermInfo
 __all__ = ('FullPathTreeNodeChoiceField',)
 
 
-class FullPathTreeNodeChoiceFieldMixin(object):
+class FullPathTreeNodeChoiceFieldMixin:
 
     CHOICES_CACHE_TIMEOUT = 60
 
@@ -32,12 +31,12 @@ class FullPathTreeNodeChoiceFieldMixin(object):
             mptt_opts = queryset.model._mptt_meta
             queryset = queryset.order_by(mptt_opts.tree_id_attr, mptt_opts.left_attr)
 
-        super(FullPathTreeNodeChoiceFieldMixin, self).__init__(queryset, *args, **kwargs)
+        super().__init__(queryset, *args, **kwargs)
 
     def _get_choices(self):
         # If self._choices is set, then somebody must have manually set
         # the property self.choices. In this case, just return self._choices.
-        hash = hashlib.md5()
+        hash = hashlib.md5(usedforsecurity=False)
 
         try:
             ids = list(self.queryset.values_list('id', flat=True))

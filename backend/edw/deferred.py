@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
  source: https://github.com/awesto/django-shop/blob/7778a4b9cca268ec6ac0df1cbac92fff0d9e886b/shop/deferred.py
 """
@@ -12,7 +11,7 @@ from polymorphic.models import PolymorphicModelBase
 from edw import settings as edw_settings
 
 
-class DeferredRelatedField(object):
+class DeferredRelatedField:
     def __init__(self, to, **kwargs):
         try:
             self.abstract_model = to._meta.object_name
@@ -46,7 +45,7 @@ class ManyToManyField(DeferredRelatedField):
     MaterializedField = models.ManyToManyField
 
     def __init__(self, to, **kwargs):
-        super(ManyToManyField, self).__init__(to, **kwargs)
+        super().__init__(to, **kwargs)
 
         through = kwargs.get('through')
 
@@ -85,7 +84,7 @@ class ForeignKeyBuilder(ModelBase):
         if not hasattr(attrs['Meta'], 'app_label') and not getattr(attrs['Meta'], 'abstract', False):
             attrs['Meta'].app_label = Meta.app_label
 
-        Model = super(ForeignKeyBuilder, cls).__new__(cls, name, bases, attrs)
+        Model = super().__new__(cls, name, bases, attrs)
 
         if Model._meta.abstract:
             return Model
@@ -213,7 +212,7 @@ class MaterializedModel(LazyObject):
     """
     def __init__(self, base_model):
         self.__dict__['_base_model'] = base_model
-        super(MaterializedModel, self).__init__()
+        super().__init__()
 
     def _setup(self):
         self._wrapped = getattr(self._base_model, '_materialized_model')

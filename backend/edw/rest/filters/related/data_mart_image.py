@@ -1,8 +1,6 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 
-import rest_framework_filters as filters
+from django_filters import rest_framework as filters
 
 from edw.models.related.data_mart_image import BaseDataMartImage
 

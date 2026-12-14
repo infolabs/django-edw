@@ -1,5 +1,3 @@
-#-*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 import urllib
 import re
@@ -11,10 +9,7 @@ from django.utils.http import urlencode
 
 from polymorphic.admin import PolymorphicParentModelAdmin, PolymorphicChildModelAdmin
 
-try:
-    from salmonella.filters import SalmonellaFilter
-except ImportError:
-    from dynamic_raw_id.filters import DynamicRawIDFilter as SalmonellaFilter
+from dynamic_raw_id.filters import DynamicRawIDFilter
 
 from edw.models.entity import EntityModel
 
@@ -114,7 +109,7 @@ else:
 # ===========================================================================================
 # EntityRelationFilter
 # ===========================================================================================
-class EntityRelationFilter(SalmonellaFilter):
+class EntityRelationFilter(DynamicRawIDFilter):
     """
     Фильтр связанных объектов
     """
@@ -122,7 +117,7 @@ class EntityRelationFilter(SalmonellaFilter):
         """
         Конструктор класса
         """
-        super(EntityRelationFilter, self).__init__(
+        super().__init__(
             field, request, params, model, model_admin, field_path)
         self.title = _("Entity Relation")
 
@@ -146,7 +141,7 @@ class TermsTreeFilter(admin.ListFilter):
         """
         Конструктор класса
         """
-        super(TermsTreeFilter, self).__init__(
+        super().__init__(
             request, params, model, model_admin)
 
         if self.parameter_name is None:
@@ -302,7 +297,7 @@ class EntityChildModelAdmin(PolymorphicChildModelAdmin):
         css = {
             'all': (
                 '/static/css/admin/entity.css',
-                '/static/edw/css/admin/salmonella.css',
+                '/static/edw/css/admin/dynamic_raw_id.css',
                 '/static/edw/css/admin/jqtree.css',
                 '/static/edw/lib/font-awesome/css/font-awesome.min.css',
                 '/static/edw/css/admin/term.min.css',
@@ -319,7 +314,7 @@ class EntityChildModelAdmin(PolymorphicChildModelAdmin):
         """
         Возвращает фильтр задач администратора дочерней модели
         """
-        actions = super(EntityChildModelAdmin, self).get_actions(request)
+        actions = super().get_actions(request)
         return filter_actions(request, actions)
 
     def save_formset(self, request, form, formset, change):
@@ -348,7 +343,7 @@ class EntityChildModelAdmin(PolymorphicChildModelAdmin):
                 post_add_relations.send(sender=EntityRelationModel, instances=[instance, ],
                                         rel_id=instance.term_id, direction="f")
         else:
-            super(EntityChildModelAdmin, self).save_formset(request, form, formset, change)
+            super().save_formset(request, form, formset, change)
 
 
 # ===========================================================================================
@@ -366,10 +361,10 @@ class EntityChildActiveOnlyModelAdmin(EntityChildModelAdmin):
             req = request.GET.copy()
             req['active__exact'] = 1
             request.GET = req
-        return super(EntityChildActiveOnlyModelAdmin, self).changelist_view(request, extra_context=extra_context)
+        return super().changelist_view(request, extra_context=extra_context)
 
     def get_preserved_filters(self, request):
-        preserved_filters = super(EntityChildActiveOnlyModelAdmin, self).get_preserved_filters(request)
+        preserved_filters = super().get_preserved_filters(request)
 
         filter_params = ''
         if '_changelist_filters' in preserved_filters:
@@ -469,7 +464,7 @@ class EntityParentModelAdmin(PolymorphicParentModelAdmin):
         css = {
             'all': (
                 '/static/edw/css/admin/jqtree.css',
-                '/static/edw/css/admin/salmonella.css',
+                '/static/edw/css/admin/dynamic_raw_id.css',
                 '/static/edw/lib/font-awesome/css/font-awesome.min.css',
                 '/static/edw/css/admin/term.min.css',
             )
@@ -485,5 +480,5 @@ class EntityParentModelAdmin(PolymorphicParentModelAdmin):
         """
         Возвращает фильтр задач администратора базовой модели
         """
-        actions = super(EntityParentModelAdmin, self).get_actions(request)
+        actions = super().get_actions(request)
         return filter_actions(request, actions)

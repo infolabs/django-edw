@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django.db.models import Count
 from django.db.models.fields.related import ForeignObject
@@ -14,7 +12,7 @@ from edw.models.sql.datastructures import CustomJoin
 # ==============================================================================
 # CustomGroupByQuerySetMixin
 # ==============================================================================
-class CustomGroupByQuerySetMixin(object):
+class CustomGroupByQuerySetMixin:
     """
     Для корректной работы необходимо подключить edw/patches/sql/compiler.py
     """
@@ -25,7 +23,7 @@ class CustomGroupByQuerySetMixin(object):
         RUS: Конструктор класса объекта запроса.
         """
         self.custom_group_by = True
-        super(CustomGroupByQuerySetMixin, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
         self.query._custom_group_by = self.custom_group_by
 
     def _clone(self):
@@ -33,7 +31,7 @@ class CustomGroupByQuerySetMixin(object):
         """
         RUS: Создает копию, переопределяя значения переменных.
         """
-        new = super(CustomGroupByQuerySetMixin, self)._clone()
+        new = super()._clone()
         new.custom_group_by = new.query._custom_group_by = self.custom_group_by
         return new
 
@@ -41,18 +39,18 @@ class CustomGroupByQuerySetMixin(object):
 # ==============================================================================
 # CustomCountQuerySetMixin
 # ==============================================================================
-class CustomCountQuerySetMixin(object):
+class CustomCountQuerySetMixin:
     """
     В оригинале работает `return self.query.get_count(using=self.db)` довольно медленно,
     попробуем немного оптимизировать...
     """
     def __init__(self, *args, **kwargs):
         self.custom_count_key = 'id'
-        super(CustomCountQuerySetMixin, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
     def _clone(self):
         # Django's _clone only copies its own variables, so we need to copy ours here
-        new = super(CustomCountQuerySetMixin, self)._clone()
+        new = super()._clone()
         new.custom_count_key = self.custom_count_key
         return new
 
@@ -145,7 +143,7 @@ def left_join_to(queryset, subquery, table_field, subquery_field, alias):
 # ==============================================================================
 # JoinQuerySetMixin
 # ==============================================================================
-class JoinQuerySetMixin(object):
+class JoinQuerySetMixin:
     """
     Добавляем функционал JOIN
     """

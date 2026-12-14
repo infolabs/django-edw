@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from operator import __or__ as OR
 from functools import reduce
@@ -35,7 +33,7 @@ class BaseActionAdminForm(forms.Form):
         Конструктор для корректного отображения объектов
         """
         self.opts = kwargs.pop('opts', None)
-        super(BaseActionAdminForm, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
 
 def objects_action(modeladmin, request, queryset, action, action_task, title, chunk_size,

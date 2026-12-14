@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from functools import wraps
 
@@ -76,7 +74,7 @@ def add_cache_key(cache_key,
     return add_cache_key_decorator
 
 
-class QuerySetCachedResultMixin(object):
+class QuerySetCachedResultMixin:
     """
     ENG: Try find result in cache, otherwise calculate it.
     RUS: Пытается найти результат кэширования или вычислить его.
@@ -142,4 +140,4 @@ class _ReadyForCache(QuerySetCachedResultMixin, list):
             cache_key = getattr(data, cache_key_attr, empty)
             if cache_key != empty:
                 setattr(self, cache_key_attr, cache_key)
-        super(_ReadyForCache, self).__init__(data)
+        super().__init__(data)

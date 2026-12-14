@@ -14,7 +14,7 @@
 #   1. preflight: exact matrix versions, four real namespaces, pip check;
 #   2. copy the source tree outside the clone and build the wheel there;
 #   3. install the wheel offline into the prepared environment (no index);
-#   4. compare every installed edw/email_auth/social_extra file and the wheel
+#   4. compare every installed edw file and the wheel
 #      RECORD against the built wheel;
 #   5. run the real-runtime tests (installed wheel, synthetic sqlite only);
 #   6. check makemigrations --check --dry-run for unexpected drift.
@@ -79,14 +79,11 @@ MATRIX = {
     'django-bitfield': '2.4.0',
     'djangorestframework-bulk': '0.3.0a1',
     'django-filter': '26.2',
-    'djangorestframework-filters': '1.0.0.dev2',
-    'djangorestframework-recursive': '0.1.2',
 }
 NAMESPACES = {
     'bitfield': 'django-bitfield',
     'rest_framework_bulk': 'djangorestframework-bulk',
-    'rest_framework_filters': 'djangorestframework-filters',
-    'rest_framework_recursive': 'djangorestframework-recursive',
+    'django_filters': 'django-filter',
 }
 
 for distribution, expected in MATRIX.items():
@@ -150,7 +147,7 @@ import zipfile
 
 wheel_path = pathlib.Path(sys.argv[1])
 site_packages = pathlib.Path(sys.argv[2])
-top_levels = {'edw', 'email_auth', 'social_extra'}
+top_levels = {'edw'}
 mismatches = []
 compared = 0
 

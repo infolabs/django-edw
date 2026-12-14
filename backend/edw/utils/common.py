@@ -1,12 +1,10 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 import json
 
 from django.conf import settings
 import edw.settings as edw_settings
 
-class obj(object):
+class obj:
     def __init__(self, dict_):
         self.__dict__.update(dict_)
 
@@ -15,7 +13,7 @@ def dict2obj(d):
     return json.loads(json.dumps(d), object_hook=obj)
 
 
-class classproperty(object):
+class classproperty:
     """Like @property, but for classes, not just instances.
     Example usage:
         >>> from cms.utils.helpers import classproperty

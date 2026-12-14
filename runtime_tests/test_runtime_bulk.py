@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E7: bulk POST/PUT/PATCH/DELETE against the real InfLabs bulk API.
 
@@ -13,7 +12,6 @@ The runtime test covers:
 * the same explicit DELETE policy for the data-mart endpoint and the entity
   endpoint (unit-level for the entity policy).
 """
-from __future__ import unicode_literals
 
 from unittest import mock
 

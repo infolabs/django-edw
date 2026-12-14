@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E7: filter backends actually change the queryset.
 
@@ -10,7 +9,6 @@ Covered contract:
 * the explicit legacy ``filter_class`` path still works and rejects a
   non-filterset attribute.
 """
-from __future__ import unicode_literals
 
 import pytest
 from rest_framework.request import Request
@@ -68,15 +66,15 @@ def test_negated_and_empty_values(api_client, terms):
     assert count == 3
 
 
-class _FiltersetProbeView(object):
+class _FiltersetProbeView:
     filterset_class = TermFilter
 
 
-class _LegacyProbeView(object):
+class _LegacyProbeView:
     filter_class = TermFilter
 
 
-class _BrokenLegacyProbeView(object):
+class _BrokenLegacyProbeView:
     filter_class = object
 
 

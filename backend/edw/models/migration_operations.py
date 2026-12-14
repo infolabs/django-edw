@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 RUS: Операции миграций EDW для материализованных моделей проекта.
 
@@ -11,7 +10,6 @@ RUS: Операции миграций EDW для материализованн
         dependencies = [('myapp', '0001_initial')]
         operations = [entity_terms_term_index('myapp', 'Entity')]
 """
-from __future__ import unicode_literals
 
 import hashlib
 
@@ -27,7 +25,7 @@ def _entity_terms_index_names(apps, app_label, model_name):
     entity_column = through._meta.get_field(field.m2m_field_name()).column
     name = '{}_term_entity_idx'.format(table)
     if len(name) > 63:  # предел длины идентификатора PostgreSQL
-        name = '{}_{}_te_idx'.format(table[:46], hashlib.md5(table.encode('utf-8')).hexdigest()[:8])
+        name = '{}_{}_te_idx'.format(table[:46], hashlib.md5(table.encode('utf-8'), usedforsecurity=False).hexdigest()[:8])
     return table, term_column, entity_column, name
 
 
@@ -63,7 +61,7 @@ def _term_fts_index_names(apps, app_label, model_name):
     path_col = model._meta.get_field('path').column
     idx_name = '{}_edw_fts_gin_idx'.format(table)
     if len(idx_name) > 63:
-        idx_name = '{}_{}_fts_idx'.format(table[:45], hashlib.md5(table.encode('utf-8')).hexdigest()[:8])
+        idx_name = '{}_{}_fts_idx'.format(table[:45], hashlib.md5(table.encode('utf-8'), usedforsecurity=False).hexdigest()[:8])
     return table, slug_col, name_col, path_col, idx_name
 
 

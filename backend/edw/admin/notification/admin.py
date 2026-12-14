@@ -1,17 +1,9 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 import json
 from bitfield import BitField
 from bitfield.forms import BitFieldCheckboxSelectMultiple
-try:
-    from salmonella.admin import SalmonellaMixin
-except ImportError:
-    from dynamic_raw_id.admin import DynamicRawIDMixin as SalmonellaMixin
-try:
-    from salmonella.widgets import SalmonellaMultiIdWidget
-except ImportError:
-    from dynamic_raw_id.widgets import DynamicRawIDMultiIdWidget as SalmonellaMultiIdWidget
+from dynamic_raw_id.admin import DynamicRawIDMixin
+from dynamic_raw_id.widgets import DynamicRawIDMultiIdWidget
 
 from django.contrib import admin
 from django.utils.safestring import mark_safe
@@ -27,7 +19,7 @@ class NotificationAttachmentAdmin(admin.TabularInline):
     extra = 0
 
 
-class NotificationAdmin(SalmonellaMixin, admin.ModelAdmin):
+class NotificationAdmin(DynamicRawIDMixin, admin.ModelAdmin):
 
     form = NotificationForm
     readonly_fields = ('avaliable_roles',)
@@ -84,10 +76,10 @@ class NotificationAdmin(SalmonellaMixin, admin.ModelAdmin):
 
         kwargs.update(widgets={
             'transition': SelectMultiple(_('Transition'), False, choices=self.model.get_transition_choices()),
-            'copy_to': SalmonellaMultiIdWidget(rel, admin.site)
+            'copy_to': DynamicRawIDMultiIdWidget(rel, admin.site)
         }, field_classes={'avaliable_roles': 'hidden'})
 
-        return super(NotificationAdmin, self).get_form(request, obj, **kwargs)
+        return super().get_form(request, obj, **kwargs)
 
     def num_attachments(self, obj):
         """

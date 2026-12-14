@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 
 from django.core.cache import cache
@@ -27,7 +25,7 @@ class empty:
 #==============================================================================
 # Circular buffer
 #==============================================================================
-class RingBuffer(object):
+class RingBuffer:
     """RingBuffer class represents a circular buffer that stores a fixed number of elements.
         The buffer is implemented using a cache storage.
 

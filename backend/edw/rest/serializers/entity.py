@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from collections import OrderedDict
 from django.apps import apps
@@ -70,7 +68,7 @@ class RelationSerializer(serializers.Serializer):
 #==============================================================================
 # EntityDynamicMetaMixin
 #==============================================================================
-class EntityDynamicMetaMixin(object):
+class EntityDynamicMetaMixin:
     _meta_cache = {}
 
     @staticmethod
@@ -94,7 +92,7 @@ class EntityDynamicMetaMixin(object):
         setattr(it, 'Meta', meta_class)
 
     def __new__(cls, *args, **kwargs):
-        it = super(EntityDynamicMetaMixin, cls).__new__(cls, *args, **kwargs)
+        it = super().__new__(cls, *args, **kwargs)
         if args and isinstance(args[0], models.Model):
             cls._update_meta(it, args[0].__class__)
         else:
@@ -184,13 +182,13 @@ class EntityBulkListSerializer(EntityDynamicMetaMixin,
             else:
                 prefetch_entities_attributes(data)
             prefetch_entities_summary(data, child.context)
-        return super(EntityBulkListSerializer, self).to_representation(data)
+        return super().to_representation(data)
 
 
 #==============================================================================
 # EntityValidator
 #==============================================================================
-class EntityValidator(object):
+class EntityValidator:
     """
     Entity Validator
 
@@ -567,7 +565,7 @@ class EntitySummarySerializerBase(EntityCommonSerializer, metaclass=SerializerRe
         kwargs.setdefault('label', 'summary')
         # init local cache for calculating attributes
         self.attributes_ancestors_local_cache = {}
-        super(EntitySummarySerializerBase, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
     def to_representation(self, data):
         """
@@ -588,7 +586,7 @@ class EntitySummarySerializerBase(EntityCommonSerializer, metaclass=SerializerRe
         else:
             group_size = 0
         self._group_size = group_size
-        return super(EntitySummarySerializerBase, self).to_representation(data)
+        return super().to_representation(data)
 
     @cached_property
     def group_by(self):
@@ -724,7 +722,7 @@ class EntityDetailSerializerBase(EntityDynamicMetaMixin,
 
     def __init__(self, *args, **kwargs):
         kwargs.setdefault('label', 'detail')
-        super(EntityDetailSerializerBase, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
     @staticmethod
     def parse_relations(relations):
@@ -916,7 +914,7 @@ class EntityDetailSerializerBase(EntityDynamicMetaMixin,
 
     def update(self, instance, validated_data):
         self._update_entity(instance, False, validated_data)
-        return super(EntityDetailSerializerBase, self).update(instance, validated_data)
+        return super().update(instance, validated_data)
 
     @cached_property
     def is_root(self):
@@ -984,7 +982,7 @@ class EntityDetailSerializerBase(EntityDynamicMetaMixin,
         self._group_size = group_size
 
         self.context['_entity_pk'] = data.id
-        return super(EntityDetailSerializerBase, self).to_representation(data)
+        return super().to_representation(data)
 
 
 class EntitySummarySerializer(EntitySummarySerializerBase):
@@ -1152,4 +1150,4 @@ class EntityTotalSummarySerializer(serializers.Serializer):
 
     def __new__(cls, *args, **kwargs):
         kwargs['many'] = False
-        return super(EntityTotalSummarySerializer, cls).__new__(cls, *args, **kwargs)
+        return super().__new__(cls, *args, **kwargs)

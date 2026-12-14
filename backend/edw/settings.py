@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 from django.conf import settings
 from django.utils.module_loading import import_string
 from rest_framework.settings import api_settings
@@ -31,7 +29,8 @@ def use_additional_characteristics_or_marks():
 REST_DEFAULTS = {
     'read_only': False,
     'resource_read_only': None,
-    'enable_auth_urls': True,
+    # Retained as a backward-compatible no-op; legacy storefront auth routes were retired in 0.2.0.
+    'enable_auth_urls': False,
     'enable_rebuild_urls': True,
     'authentication_classes': None,
     'default_permission_classes': None,
@@ -170,14 +169,6 @@ REST_PAGINATION = {
 REST_PAGINATION.update(getattr(settings, 'EDW_REST_PAGINATION', {}))
 
 
-REGISTRATION_PROCESS = {
-    'registration_salt': 'registration',
-    'do_activation': False,
-    'account_activation_days': 5
-}
-REGISTRATION_PROCESS.update(getattr(settings, 'EDW_REGISTRATION_PROCESS', {}))
-
-
 SEMANTIC_FILTER_DEFAULTS = {
     # Пока число конъюнктов КНФ не превышает лимит, фильтр строится как цепочка EXISTS
     # (PostgreSQL сводит их в semi join). Больше лимита (ИЛИ над И раскрывается
@@ -271,4 +262,8 @@ EXCLUDE_EMAIL_NOTIFICATION = []
 SENDER_EXTRA_FORMAT = getattr(settings, 'EDW_SENDER_EXTRA_FORMAT', True)
 NAME_MAX_LENGTH = getattr(settings, 'EDW_NAME_MAX_LENGTH', 30)
 UNAUTHORIZED_REDIRECT = getattr(settings, 'EDW_UNAUTHORIZED_REDIRECT', True)
-UNAUTHORIZED_LOGIN_URL = getattr(settings, 'EDW_UNAUTHORIZED_LOGIN_URL', '/edw/auth/login/')
+UNAUTHORIZED_LOGIN_URL = getattr(
+    settings,
+    'EDW_UNAUTHORIZED_LOGIN_URL',
+    getattr(settings, 'LOGIN_URL', '/accounts/login/'),
+)

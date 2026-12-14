@@ -1,10 +1,9 @@
-# -*- coding: utf-8 -*-
 from time import gmtime, mktime
 from datetime import timedelta, datetime
 from django.utils import timezone
 
 
-class RebuildTreeMixin(object):
+class RebuildTreeMixin:
 
     def rebuild2(self):
         """
@@ -30,7 +29,7 @@ class RebuildTreeMixin(object):
             item_qs.update(**lookups)
         e = None
         try:
-            super(RebuildTreeMixin, self).rebuild()
+            super().rebuild()
         except Exception as e:
             pass
         for item in qs:

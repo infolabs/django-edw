@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django.db import models
 from django.utils.translation import gettext_lazy as _
@@ -36,13 +34,14 @@ class BaseAdditionalEntityCharacteristicOrMark(models.Model, metaclass=deferred.
         """
         return "{}: {}".format(self.term.name, self.value)
 
-    def save(self, force_insert=False, force_update=False, *args, **kwargs):
+    def save(self, *args, **kwargs):
         """
         RUS: Сохраняет объект в базе данных.
         """
+        force_update = args[1] if len(args) >= 2 else kwargs.get('force_update', False)
         if not force_update:
             self.view_class = ' '.join([x.lower() for x in self.view_class.split()]) if self.view_class else None
-        return super(BaseAdditionalEntityCharacteristicOrMark, self).save(force_insert, force_update, *args, **kwargs)
+        return super().save(*args, **kwargs)
 
 
 AdditionalEntityCharacteristicOrMarkModel = deferred.MaterializedModel(BaseAdditionalEntityCharacteristicOrMark)

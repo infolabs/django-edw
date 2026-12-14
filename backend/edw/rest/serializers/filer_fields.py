@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 import calendar
 
@@ -17,7 +15,7 @@ class BaseFilerFileField(fields.FileField):
 
     def __init__(self, *args, **kwargs):
         self._upload_folder_name = kwargs.pop('upload_folder_name', None)
-        super(BaseFilerFileField, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
     def get_folder(self, data):
         return Folder.objects.get_or_create(
@@ -46,7 +44,7 @@ class BaseFilerImageField(BaseFilerFileField):
     file_model = Image
 
 
-class FileSorterByDateMixin(object):
+class FileSorterByDateMixin:
 
     def get_or_create_folder(self, parent, name):
         folder = Folder.objects.filter(parent=parent, name=name)

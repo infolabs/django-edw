@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E9/R5: one write alias for the whole bulk chain, or an early fail-closed
 refusal before validators and before the first write.
@@ -13,7 +12,6 @@ Real routers and a real second database alias are used; nothing here patches
   refused with ``ImproperlyConfigured`` *before* validation and before any row
   is written.  Reads remain available.  Distributed atomicity is not claimed.
 """
-from __future__ import unicode_literals
 
 import pytest
 from django.core.exceptions import ImproperlyConfigured

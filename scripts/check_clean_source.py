@@ -16,6 +16,15 @@ REMOVED = (
     'backend/requirements/django19',
     'backend/sandbox',
     'backend/docs/sample.txt',
+    'backend/email_auth',
+    'backend/social_extra',
+    'backend/edw_contract_compat.py',
+    'backend/edw_contract_settings.py',
+    'backend/edw/tests/contract/stubs',
+    'backend/edw/static/edw/lib/jquery',
+    'backend/edw/static/edw/lib/dropzone',
+    'frontend/webpack.config.js',
+    'frontend/server.js',
 )
 HISTORICAL_FILES = {
     'edw-inventory.json', 'edw-runtime-report.json', 'edw-safety-report.json',

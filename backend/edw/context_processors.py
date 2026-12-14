@@ -1,8 +1,7 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django import __version__
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from edw.models.customer import CustomerModel
 
 
@@ -10,8 +9,11 @@ def customer(request):
     """
     Add the customer to the RequestContext
     """
-    msg = "The request object does not contain a customer. Edit your MIDDLEWARE_CLASSES setting to insert 'edw.middlerware.CustomerMiddleware'."
-    assert hasattr(request, 'customer'), msg
+    if not hasattr(request, 'customer'):
+        raise ImproperlyConfigured(
+            "The request object does not contain a customer. "
+            "Edit your MIDDLEWARE setting to insert 'edw.middleware.CustomerMiddleware'."
+        )
 
     context = {
         'customer': request.customer,

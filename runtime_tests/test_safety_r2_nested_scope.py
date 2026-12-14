@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E9/R2: the nested URL parent is mandatory for every write method.
 
@@ -10,7 +9,6 @@ Ports the E8 counter-examples into the product regression gate:
 * a nested children collection DELETE is bounded by the URL parent;
 * a nested data-mart collection scopes POST and DELETE to that data mart.
 """
-from __future__ import unicode_literals
 
 import pytest
 

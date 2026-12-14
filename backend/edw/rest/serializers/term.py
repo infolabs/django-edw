@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django.core.cache import cache
 from django.core.exceptions import (
@@ -14,7 +12,7 @@ from django.utils.translation import gettext_lazy as _
 
 from rest_framework import serializers
 from rest_framework.fields import empty
-from rest_framework_recursive.fields import RecursiveField
+from edw.rest.serializers.recursive import RecursiveField
 
 from edw import settings as edw_settings
 from edw.utils.common import unicode_to_repr
@@ -52,7 +50,7 @@ class DataMartBulkListSerializer(ScopedBulkAdmissionMixin,
 #==============================================================================
 # TermValidator
 #==============================================================================
-class TermValidator(object):
+class TermValidator:
     """
     Term Validator
 
@@ -158,7 +156,7 @@ class TermSerializer(BasePermissionsSerializerMixin,
         URL parent is written as ``parent_id``.  ``parent__slug`` is folded into
         ``parent_id`` here, before the state-aware validator sees the data.
         """
-        attrs = super(TermSerializer, self).validate(attrs)
+        attrs = super().validate(attrs)
         return apply_nested_scope(self, attrs, validated=True)
 
     def create(self, validated_data):
@@ -171,7 +169,7 @@ class TermSerializer(BasePermissionsSerializerMixin,
 
     def update(self, instance, validated_data):
         validated_data = self.__prepare_validated_data(validated_data)
-        return super(TermSerializer, self).update(instance, validated_data)
+        return super().update(instance, validated_data)
 
     def get_is_leaf(self, instance):
         return instance.is_leaf_node()
@@ -209,7 +207,7 @@ class TermSummarySerializer(TermSerializer):
                   'view_class', 'attributes', 'is_leaf', 'short_description')
 
 
-class _TermsFilterMixin(object):
+class _TermsFilterMixin:
     '''
     If `active_only` parameter set `True`, then add filtering by `active` = `True`
     '''
@@ -319,7 +317,7 @@ class _TermsFilterMixin(object):
                     term._selected_term_info = None
         else:
             terms = []
-        return super(_TermsFilterMixin, self).to_representation(terms)
+        return super().to_representation(terms)
 
 
 class TermTreeListField(_TermsFilterMixin, serializers.ListField):

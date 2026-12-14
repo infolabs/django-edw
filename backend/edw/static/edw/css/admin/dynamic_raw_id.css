@@ -1,0 +1,17 @@
+.dynamic_raw_id_filter input,
+.dynamic_raw_id-filter input {
+    width: 78% !important;
+}
+
+.dynamic_raw_id_filter .dynamic_raw_id-related-lookup,
+.dynamic_raw_id_filter .dynamic_raw_id-clear-field,
+.dynamic_raw_id-filter .dynamic_raw_id-related-lookup,
+.dynamic_raw_id-filter .dynamic_raw_id-clear-field {
+    display: inline-block !important;
+}
+
+#changelist-filter input[type="submit"] {
+    width: 100%;
+    padding: 6px;
+    margin-top: -5px;
+}

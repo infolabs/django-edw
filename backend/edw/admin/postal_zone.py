@@ -1,11 +1,6 @@
-#-*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django.contrib import admin
-try:
-    from salmonella.admin import SalmonellaMixin
-except ImportError:
-    from dynamic_raw_id.admin import DynamicRawIDMixin as SalmonellaMixin
+from dynamic_raw_id.admin import DynamicRawIDMixin
 
 from edw.models.postal_zone import PostZoneModel
 
@@ -13,7 +8,7 @@ from edw.models.postal_zone import PostZoneModel
 # ===========================================================================================
 # PostalZoneAdmin
 # ===========================================================================================
-class PostalZoneAdmin(SalmonellaMixin, admin.ModelAdmin):
+class PostalZoneAdmin(DynamicRawIDMixin, admin.ModelAdmin):
     model = PostZoneModel
 
     list_display = ['name', 'active']
@@ -22,7 +17,6 @@ class PostalZoneAdmin(SalmonellaMixin, admin.ModelAdmin):
 
     search_fields = ('term__name', 'postal_codes')
 
-    salmonella_fields = ('term',)
     dynamic_raw_id_fields = ('term',)
 
 

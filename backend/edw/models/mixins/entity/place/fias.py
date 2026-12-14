@@ -1,9 +1,8 @@
-# -*- coding: utf-8 -*-
 
 import re
+from json import JSONDecodeError
 import requests
 from jsonfield.fields import JSONField
-from simplejson import JSONDecodeError
 from rest_framework.fields import empty
 
 from django.utils.translation import gettext_lazy as _
@@ -30,15 +29,15 @@ class FIASMixin(ModelMixin):
     """
     FIAS_VALIDATE_DATA = empty
     FIAS_ADDRESS_REPLACERS = [
-        ('г\.', 'город '),
-        ('пр\.', 'проспект '),
-        ('просп\.\,', 'проспект,'),
-        ('обл\.\,', 'область,'),
-        ('обл\.', 'область '),
-        ('ул\.', 'улица '),
-        ('пер\. ', 'переулок '),
-        ('м\-н.', 'микрорайон '),
-        ('м\-н', 'микрорайон'),
+        (r'г\.', 'город '),
+        (r'пр\.', 'проспект '),
+        (r'просп\.\,', 'проспект,'),
+        (r'обл\.\,', 'область,'),
+        (r'обл\.', 'область '),
+        (r'ул\.', 'улица '),
+        (r'пер\. ', 'переулок '),
+        (r'м\-н.', 'микрорайон '),
+        (r'м\-н', 'микрорайон'),
     ]
 
     HEADERS = {

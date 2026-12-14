@@ -1,8 +1,18 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
-from pytils.translit import slugify
+from django.utils.text import slugify as _django_slugify
 from celery import shared_task
+
+_CYRILLIC_TRANSLIT = str.maketrans({
+    'а': 'a', 'б': 'b', 'в': 'v', 'г': 'g', 'д': 'd', 'е': 'e', 'ё': 'yo',
+    'ж': 'zh', 'з': 'z', 'и': 'i', 'й': 'j', 'к': 'k', 'л': 'l', 'м': 'm',
+    'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r', 'с': 's', 'т': 't', 'у': 'u',
+    'ф': 'f', 'х': 'kh', 'ц': 'ts', 'ч': 'ch', 'ш': 'sh', 'щ': 'shch',
+    'ъ': '', 'ы': 'y', 'ь': '', 'э': 'e', 'ю': 'yu', 'я': 'ya',
+})
+
+
+def slugify(value):
+    return _django_slugify(str(value or '').lower().translate(_CYRILLIC_TRANSLIT))
 
 from edw.models.entity import EntityModel
 from edw.models.term import TermModel

@@ -19,7 +19,7 @@ class SetForeignKeyInEntitiesActionAdminForm(BaseActionAdminForm):
         """
         Конструктор для корректного отображения объектов
         """
-        super(SetForeignKeyInEntitiesActionAdminForm, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
         for field in [x for x in self.opts.fields if (isinstance(x, ForeignKey) and x.editable and
                                                       x.get_internal_type() == 'ForeignKey')]:

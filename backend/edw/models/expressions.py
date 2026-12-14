@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django.db.models import BigIntegerField
 from django.db.models.expressions import Func, F, Expression
@@ -17,7 +15,7 @@ class ToSeconds(Func):
     def __init__(self, expression, **extra):
         extra.setdefault('output_field', BigIntegerField())
         self.__expression = expression
-        super(ToSeconds, self).__init__(expression, **extra)
+        super().__init__(expression, **extra)
 
     def as_sqlite(self, compiler, connection):
         """
@@ -27,7 +25,7 @@ class ToSeconds(Func):
         """
         self.function = 'julianday'
         self.template = "coalesce(%(function)s(%(expressions)s),julianday('now'))*24*60*60"
-        return super(ToSeconds, self).as_sql(compiler, connection)
+        return super().as_sql(compiler, connection)
 
     def as_mysql(self, compiler, connection):
         """
@@ -37,12 +35,12 @@ class ToSeconds(Func):
         """
         self.function = 'TO_SECONDS'
         self.template = '%(function)s(%(expressions)s)'
-        return super(ToSeconds, self).as_sql(compiler, connection)
+        return super().as_sql(compiler, connection)
 
     def as_postgresql(self, compiler, connection):
         self.function = 'epoch'
         self.template = 'EXTRACT(%(function)s FROM %(expressions)s)'
-        return super(ToSeconds, self).as_sql(compiler, connection)
+        return super().as_sql(compiler, connection)
 
 
 class Sin(Func):
@@ -238,7 +236,7 @@ except ImportError:
             """
             self.queryset = queryset
             self.extra = extra
-            super(Subquery, self).__init__(output_field)
+            super().__init__(output_field)
 
         def _resolve_output_field(self):
             """
@@ -246,13 +244,13 @@ except ImportError:
             """
             if len(self.queryset.query.select) == 1:
                 return self.queryset.query.select[0].field
-            return super(Subquery, self)._resolve_output_field()
+            return super()._resolve_output_field()
 
         def copy(self):
             """
             RUS: Возвращает копию запроса.
             """
-            clone = super(Subquery, self).copy()
+            clone = super().copy()
             clone.queryset = clone.queryset.all()
             return clone
 

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E4: контракт прав API django-edw на стеке DRF 3.18 / Django 5.2.
 
@@ -10,7 +9,6 @@ E4: контракт прав API django-edw на стеке DRF 3.18 / Django 5
 * при наличии строк DataMartPermission клиент без собственной строки не получает
   прав (deny-by-default), has_owner=True — это сигнал ограничения, а не разрешения.
 """
-from __future__ import unicode_literals
 
 import pytest
 from django.contrib.auth.models import AnonymousUser, User
@@ -55,7 +53,7 @@ def make_user(**kwargs):
     return User(username='user-{}'.format(abs(hash(repr(sorted(kwargs.items()))))), **kwargs)
 
 
-class Owned(object):
+class Owned:
     """Минимальный объект с атрибутом owner для object-level проверок."""
 
     def __init__(self, owner):

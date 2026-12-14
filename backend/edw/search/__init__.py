@@ -1,8 +1,6 @@
-# -*- coding: utf-8 -*-
 """
 Pluggable full-text & typo-tolerant search package for ``django-edw``.
 """
-from __future__ import unicode_literals
 
 from edw.search.backends import (
     BaseSearchBackend,

@@ -1,13 +1,8 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django.contrib import messages
 from django.http import HttpResponseRedirect
 from django.utils.translation import gettext_lazy as _
-try:
-    from django.core.urlresolvers import reverse
-except ImportError:
-    from django.urls import reverse
+from django.urls import reverse
 
 from rest_framework import filters
 from rest_framework.response import Response
@@ -147,7 +142,7 @@ class TermViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
 
     @remove_empty_params_from_request()
     def initialize_request(self, *args, **kwargs):
-        return super(TermViewSet, self).initialize_request(*args, **kwargs)
+        return super().initialize_request(*args, **kwargs)
 
     def initial(self, request, *args, **kwargs):
         # E9/R2: nested /terms/<term_pk>/children/ and
@@ -162,7 +157,7 @@ class TermViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
         if data_mart_pk is not None:
             enforce_url_scope(request, 'data_mart_pk', data_mart_pk, _('data mart'))
             self.bulk_scope_data_mart_raw = str(data_mart_pk)
-        return super(TermViewSet, self).initial(request, *args, **kwargs)
+        return super().initial(request, *args, **kwargs)
 
     def get_bulk_scope_parent_pk(self):
         """Resolved pk of the mandatory nested URL parent (None if absent)."""
@@ -199,7 +194,7 @@ class TermViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
         except ValueError:
             self.lookup_url_kwarg, self.lookup_field = 'pk', 'slug'
 
-        obj = super(TermViewSet, self).get_object()
+        obj = super().get_object()
 
         self.lookup_url_kwarg, self.lookup_field = origin_lookup_url_kwarg, origin_lookup_field
         return obj
@@ -256,7 +251,7 @@ class TermViewSet(EdwConfigurableViewSetMixin, BulkDestroyPolicyMixin,
             request.GET.setdefault('parent_id', term_pk)
         if data_mart_pk is not None:
             request.GET.setdefault('data_mart_pk', data_mart_pk)
-        return super(TermViewSet, self).list(request, *args, **kwargs)
+        return super().list(request, *args, **kwargs)
 
 
 class RebuildTermTreeView(APIView):

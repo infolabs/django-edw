@@ -1,8 +1,6 @@
-# -*- coding: utf-8 -*-
 """
 RUS: Системные проверки EDW (`manage.py check`).
 """
-from __future__ import unicode_literals
 
 from django.conf import settings
 from django.core.checks import Tags, Warning, register

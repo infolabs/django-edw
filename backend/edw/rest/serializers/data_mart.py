@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from collections import OrderedDict
 
@@ -21,7 +19,7 @@ from django.utils.translation import get_language_from_request
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 from rest_framework.fields import empty
-from rest_framework_recursive.fields import RecursiveField
+from edw.rest.serializers.recursive import RecursiveField
 
 from edw.utils.common import unicode_to_repr
 from edw import settings as edw_settings
@@ -45,7 +43,7 @@ from rest_framework_bulk.serializers import BulkListSerializer, BulkSerializerMi
 #==============================================================================
 # DataMartDynamicMetaMixin
 #==============================================================================
-class DataMartDynamicMetaMixin(object):
+class DataMartDynamicMetaMixin:
     _meta_cache = {}
 
     @staticmethod
@@ -73,7 +71,7 @@ class DataMartDynamicMetaMixin(object):
         setattr(it, 'Meta', meta_class)
 
     def __new__(cls, *args, **kwargs):
-        it = super(DataMartDynamicMetaMixin, cls).__new__(cls, *args, **kwargs)
+        it = super().__new__(cls, *args, **kwargs)
         if args and isinstance(args[0], models.Model):
             cls._update_meta(it, args[0].__class__)
         else:
@@ -107,7 +105,7 @@ class DataMartBulkListSerializer(DataMartDynamicMetaMixin,
 #==============================================================================
 # DataMartValidator
 #==============================================================================
-class DataMartValidator(object):
+class DataMartValidator:
     """
     DataMart Validator
 
@@ -180,7 +178,7 @@ class DataMartLimitField(serializers.IntegerField):
         kwargs.setdefault('min_value', 1)
         kwargs.setdefault('required', False)
         kwargs.setdefault('allow_null', True)
-        super(DataMartLimitField, self).__init__(**kwargs)
+        super().__init__(**kwargs)
 
     def get_attribute(self, instance):
         val = getattr(instance, 'limit', None)
@@ -363,7 +361,7 @@ class DataMartCommonSerializer(CheckPermissionsSerializerMixin,
         The body may not re-point a create/update outside the URL scope; the
         URL parent is written as ``parent_id``.
         """
-        attrs = super(DataMartCommonSerializer, self).validate(attrs)
+        attrs = super().validate(attrs)
         return apply_nested_scope(self, attrs, validated=True)
 
     def create(self, validated_data):
@@ -381,7 +379,7 @@ class DataMartCommonSerializer(CheckPermissionsSerializerMixin,
     def update(self, instance, validated_data):
         validated_data = self.__prepare_validated_data(validated_data)
         final_terms, final_excl, final_rels = self._extract_m2m_and_relations(validated_data)
-        instance = super(DataMartCommonSerializer, self).update(instance, validated_data)
+        instance = super().update(instance, validated_data)
         self._apply_m2m_and_relations(instance, final_terms, final_excl, final_rels)
         return instance
 
@@ -480,7 +478,7 @@ class DataMartDetailSerializerBase(DataMartDynamicMetaMixin,
 
     def __init__(self, *args, **kwargs):
         kwargs.setdefault('label', 'detail')
-        super(DataMartDetailSerializerBase, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
     def get_ordering_modes(self, instance):
         ordering_modes = OrderedDict(
@@ -553,7 +551,7 @@ class DataMartSummarySerializerBase(DataMartCommonSerializer, metaclass=Serializ
 
     def __init__(self, *args, **kwargs):
         kwargs.setdefault('label', 'summary')
-        super(DataMartSummarySerializerBase, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
     def get_extra(self, instance):
         return instance.get_summary_extra(self.context)
@@ -578,13 +576,13 @@ class DataMartTreeSerializerBase(DataMartCommonSerializer):
 
     def __init__(self, *args, **kwargs):
         kwargs.setdefault('label', 'tree')
-        super(DataMartTreeSerializerBase, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
     def get_extra(self, instance):
         return instance.get_tree_extra(self.context)
 
 
-class _DataMartFilterMixin(object):
+class _DataMartFilterMixin:
     """
     If `active_only` parameter set `True`, then add filtering by `active` = `True`
     """
@@ -670,7 +668,7 @@ class _DataMartFilterMixin(object):
             data_marts = self.prepare_data(self.active_only_filter(data))
             for data_mart in data_marts:
                 data_mart._depth = next_depth
-        return super(_DataMartFilterMixin, self).to_representation(data_marts)
+        return super().to_representation(data_marts)
 
 
 class DataMartTreeListField(_DataMartFilterMixin, serializers.ListField):
@@ -711,4 +709,4 @@ class DataMartTreeSerializer(DataMartTreeSerializerBase):
         Prepare some data for children serialization
         """
         self._depth = data._depth
-        return super(DataMartTreeSerializer, self).to_representation(data)
+        return super().to_representation(data)

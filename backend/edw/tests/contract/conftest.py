@@ -1,6 +1,4 @@
-# -*- coding: utf-8 -*-
 """E1: общие фикстуры характеризационных тестов django-edw."""
-from __future__ import unicode_literals
 
 from django.core.cache import cache
 from edw.models.data_mart import DataMartModel

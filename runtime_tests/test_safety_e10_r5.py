@@ -1,6 +1,4 @@
-# -*- coding: utf-8 -*-
 """E11/R5 (ported E10.safetycheck + residual controls): one write alias."""
-from __future__ import unicode_literals
 
 import pytest
 from django.core.exceptions import ImproperlyConfigured

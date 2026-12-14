@@ -1,9 +1,7 @@
-# -*- coding: utf-8 -*-
 """
 E1: контракт TermModel: дерево MPTT, пути, декомпрессия значений и
 семантические правила OR / XOR / AND.
 """
-from __future__ import unicode_literals
 
 import pytest
 from django.db.models import Q
@@ -81,12 +79,13 @@ def test_term_attribute_bit_flags():
     assert (characteristic, mark, relation) == (1, 2, 4)
 
     term = Term.objects.create(name='Attr', slug='attr', attributes=characteristic | mark)
-    assert term.attributes.is_characteristic is True
-    assert term.attributes.is_mark is True
-    assert term.attributes.is_relation is False
-    # Фильтрация по битовому полю в текущем ядре — точное совпадение маски
+    assert bool(term.attributes.is_characteristic) is True
+    assert bool(term.attributes.is_mark) is True
+    assert bool(term.attributes.is_relation) is False
+    # Фильтрация по битовому полю django-bitfield — побитовая проверка установленных флагов
     assert Term.objects.filter(attributes=relation).count() == 0
-    assert Term.objects.filter(attributes=characteristic).count() == 0
+    assert Term.objects.filter(attributes=characteristic).count() == 1
+    assert Term.objects.filter(attributes=~characteristic).count() == 0
     assert Term.objects.filter(attributes=characteristic | mark).count() == 1
 
 

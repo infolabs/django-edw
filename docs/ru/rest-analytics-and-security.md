@@ -128,7 +128,7 @@ class Patient(Entity):
 | `resource_read_only` | `{}` | Поресурсное переопределение режима чтения (`{"data_mart": False, "term": False, "entity": False}`), имеющее приоритет над глобальным `read_only` по `view.rest_resource_name`. |
 | `resource_permission_classes` | `{}` | Поресурсные списки классов разрешений DRF (`{"data_mart": [...], "term": [...], "entity": [...]}`). |
 | `write_backend` | `None` | Точечный путь к классу или объекту с методом `handle_write(view, action, request, *args, **kwargs) -> Response \| None`. Перехватывает `create`, `update`, `partial_update`, `destroy`, `bulk_update`, `partial_bulk_update`, `bulk_destroy` после проверки DRF-прав (например, делегируя запись в PostgreSQL `SECURITY DEFINER` RPC при полном отсутствии прямых `INSERT`/`UPDATE`/`DELETE` у веб-роли БД). |
-| `enable_auth_urls` | `True` | Включает/отключает маршруты `/edw/api/auth/`. Устанавливайте `False`, если аутентификацией управляет внешний портал. |
+| `enable_auth_urls` | `False` | Сохранённый для обратной совместимости `no-op` ключ (устаревшие маршруты витринной авторизации удалены в `0.2.0`; аутентификацией управляет основной Django-портал). |
 | `enable_rebuild_urls` | `True` | Включает/отключает сервисные URL перестроения MPTT-деревьев. Рекомендуется `False` в защищённых контурах. |
 | `authentication_classes` | `None` | Список классов аутентификации DRF (или строковых путей импорта) специально для маршрутов EDW. |
 | `default_permission_classes` | `None` | Список классов разрешений DRF по умолчанию для всех представлений EDW. |

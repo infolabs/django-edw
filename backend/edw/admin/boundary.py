@@ -1,19 +1,14 @@
-#-*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from django.contrib import admin
 from edw.models.boundary import BoundaryModel
 
-try:
-    from salmonella.admin import SalmonellaMixin
-except ImportError:
-    from dynamic_raw_id.admin import DynamicRawIDMixin as SalmonellaMixin
+from dynamic_raw_id.admin import DynamicRawIDMixin
 
 
 # ===========================================================================================
 # BoundaryAdmin
 # ===========================================================================================
-class BoundaryAdmin(SalmonellaMixin, admin.ModelAdmin):
+class BoundaryAdmin(DynamicRawIDMixin, admin.ModelAdmin):
     model = BoundaryModel
 
     list_display = ['name', 'active']
@@ -22,7 +17,6 @@ class BoundaryAdmin(SalmonellaMixin, admin.ModelAdmin):
 
     search_fields = ('term__name', 'raw_polygons')
 
-    salmonella_fields = ('term',)
     dynamic_raw_id_fields = ('term',)
 
 

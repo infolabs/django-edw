@@ -1,35 +1,25 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 
 
 from django.utils.translation import gettext_lazy as _
 
-import rest_framework_filters as filters
-try:
-    from rest_framework_filters import MethodFilter
-except ImportError:
-    from .common import MethodFilter
+from django_filters import rest_framework as filters
 
-from rest_framework import serializers
-
-#from edw.models.data_mart import BaseDataMart
 from edw.models.data_mart import DataMartModel
 
-from .common import NumberInFilter
+from .common import MethodFilter, NumberInFilter
 
 
 class DataMartFilter(filters.FilterSet):
     """
     DataMartFilter
     """
-    #active = filters.BooleanFilter()
     parent_id = MethodFilter(label=_("Parent Id"))
-    id__in = NumberInFilter(name='id', label=_("IDs"))
+    id__in = NumberInFilter(field_name='id', label=_("IDs"))
     slug = filters.CharFilter(lookup_expr='iexact', label=_("Slug"))
-    slug__icontains = filters.CharFilter(name='slug', lookup_expr='icontains', label=_("Slug (icontains)"))
+    slug__icontains = filters.CharFilter(field_name='slug', lookup_expr='icontains', label=_("Slug (icontains)"))
     path = filters.CharFilter(lookup_expr='iexact', label=_("Path"))
-    path__icontains = filters.CharFilter(name='path', lookup_expr='icontains', label=_("Path (icontains)"))
+    path__icontains = filters.CharFilter(field_name='path', lookup_expr='icontains', label=_("Path (icontains)"))
 
     class Meta:
         #model = BaseDataMart

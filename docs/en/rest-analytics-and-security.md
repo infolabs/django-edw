@@ -128,7 +128,7 @@ Host projects harden and scope the entire REST surface via `settings.EDW_REST` (
 | `resource_read_only` | `{}` | Optional per-resource override map (`{"data_mart": False, "term": False, "entity": False}`) taking precedence over `read_only` via `view.rest_resource_name`. |
 | `resource_permission_classes` | `{}` | Optional per-resource DRF permission class overrides (`{"data_mart": [...], "term": [...], "entity": [...]}`). |
 | `write_backend` | `None` | Optional dotted class/instance implementing `handle_write(view, action, request, *args, **kwargs) -> Response \| None`. Intercepts `create`, `update`, `partial_update`, `destroy`, `bulk_update`, `partial_bulk_update`, and `bulk_destroy` after permission checks (e.g., routing writes through PostgreSQL `SECURITY DEFINER` RPCs while the web DB role retains zero table-level `INSERT`/`UPDATE`/`DELETE` grants). |
-| `enable_auth_urls` | `True` | Toggles `/edw/api/auth/` session/login endpoints. Set `False` when authentication is managed by the host portal. |
+| `enable_auth_urls` | `False` | Retained backward-compatible no-op setting (legacy storefront auth routes were retired in `0.2.0`; authentication is managed by the host Django portal). |
 | `enable_rebuild_urls` | `True` | Toggles administrative MPTT tree rebuild endpoints. Set `False` in hardened production/read-only profiles. |
 | `authentication_classes` | `None` | Custom list of DRF authentication classes (or dotted import paths) overriding `REST_FRAMEWORK` defaults for EDW routes. |
 | `default_permission_classes` | `None` | Custom list of DRF permission classes applied across EDW viewsets. |

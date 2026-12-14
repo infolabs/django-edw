@@ -1,5 +1,3 @@
-#-*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 
 from django import forms
@@ -29,7 +27,7 @@ class EntitiesUpdateStateAdminForm(forms.Form):
         Конструктор для корректного отображения объектов
         """
         entities_model = kwargs.pop('entities_model', None)
-        super(EntitiesUpdateStateAdminForm, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
         if entities_model is None:
             entities_model = DataMartModel.get_base_entity_model()
         transition_states = getattr(entities_model, 'TRANSITION_TARGETS', {})
@@ -52,7 +50,7 @@ class EntitiesUpdateStateAdminForm(forms.Form):
         """
         Словарь проверенных и нормализованных данных формы обновления состояния (статуса) объектов
         """
-        cleaned_data = super(EntitiesUpdateStateAdminForm, self).clean()
+        cleaned_data = super().clean()
         state = cleaned_data.get("state")
 
         if not state:

@@ -1,6 +1,4 @@
-# -*- coding: utf-8 -*-
 """E9/R5: fixtures for the write-alias regression gate."""
-from __future__ import unicode_literals
 
 import pytest
 from django.contrib.auth.models import User

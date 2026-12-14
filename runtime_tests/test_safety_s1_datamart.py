@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E11/S1: DataMart whole-batch admission and its actual RESTMeta write chain.
 
@@ -9,7 +8,6 @@ identity, scoped target and whole-batch permissions before any state-aware
 hook, an immutable admitted identity, and the real Dynamic RESTMeta
 ``create``/``update``/``validate`` hooks.
 """
-from __future__ import unicode_literals
 
 import pytest
 
@@ -21,7 +19,7 @@ DATA_MARTS_URL = '/edw/api/data-marts/'
 PERMISSION_MARTS_URL = '/probe/data-marts/'
 
 
-class RestMetaHarness(object):
+class RestMetaHarness:
     def __init__(self):
         self.events = []
         self.state = {'mutate_to': None}

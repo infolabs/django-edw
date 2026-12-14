@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E4: целевая матрица зависимостей G0.1 и проверка pyproject.toml.
 
@@ -23,7 +22,6 @@ django-mptt 0.21, django-polymorphic 4.12, django-select2 8.5,
 django-filer 3.7, django-fsm-2 4.3. Модуль не импортирует Django: его
 можно вызывать до ``django.setup()`` из scripts/check.sh.
 """
-from __future__ import unicode_literals
 
 import os
 from pathlib import Path

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Regression tests for the semantic-filter performance and correctness fixes
 (PostgreSQL-only EDW):
@@ -13,7 +12,6 @@ Regression tests for the semantic-filter performance and correctness fixes
 * facets can be switched off, the shared-cache system check, the facet index
   migration and the CustomJoin identity.
 """
-from __future__ import unicode_literals
 
 import pytest
 from django.db import connection

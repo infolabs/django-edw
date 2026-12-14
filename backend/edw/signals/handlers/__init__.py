@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 from django.db.utils import ProgrammingError, ImproperlyConfigured
 
 try:

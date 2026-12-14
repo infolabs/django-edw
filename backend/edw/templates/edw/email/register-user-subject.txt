@@ -1,3 +1,0 @@
-{% load i18n %}{% autoescape off %}
-{{ user.get_full_name }}{% blocktrans %}, you have requested auto-generated password on website «{{ site_name }}»{% endblocktrans %}
-{% endautoescape %}

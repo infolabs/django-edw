@@ -58,6 +58,7 @@
         "runtime_tests.test_runtime_filters::test_permissions_are_not_a_filter_bypass",
         "runtime_tests.test_runtime_filters::test_regular_parameter_filters_the_view",
         "runtime_tests.test_runtime_models::test_bitfield_is_the_real_package",
+        "runtime_tests.test_runtime_models::test_multiselect_field_django52_flatchoices",
         "runtime_tests.test_runtime_models::test_recursive_field_is_the_real_package",
         "runtime_tests.test_runtime_models::test_single_root_entity",
         "runtime_tests.test_runtime_routing::test_bulk_router_mixin_is_the_real_provider_class",

@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from rest_framework import viewsets, filters
 
@@ -21,5 +19,5 @@ class CustomerViewSet(viewsets.ReadOnlyModelViewSet):
 
     @remove_empty_params_from_request()
     def initialize_request(self, *args, **kwargs):
-        return super(CustomerViewSet, self).initialize_request(*args, **kwargs)
+        return super().initialize_request(*args, **kwargs)
 

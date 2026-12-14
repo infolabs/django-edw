@@ -1,14 +1,9 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from collections import OrderedDict
 import types
 import random
 
-try:
-    from rest_framework_filters import MethodFilter
-except ImportError:
-    from edw.rest.filters.common import MethodFilter
+from edw.rest.filters.common import MethodFilter
 from django.apps import apps
 from django.core.exceptions import (
     ObjectDoesNotExist,
@@ -24,77 +19,43 @@ from rest_framework import serializers
 from edw import settings as edw_settings
 
 
-class RESTOptions(object):
+class RESTOptions:
     """
     ENG: Options class for REST models. Use this as an inner class called ``RESTMeta``::
 
         class MyModel(Model):
             class RESTMeta:
-                exclude = ['name']
+                exclude = ['internal_note']
 
                 include = {
-                    'test_id': ('rest_framework.serializers.IntegerField', {
-                        'write_only': True
-                        'model': 'Full model name' | Class  # optional parameter for EntityDetailSerializer class,
-                                can be Class or full import class string (nash_region.models.person.private_person.ResponsiblePerson)
+                    'external_id': ('rest_framework.serializers.IntegerField', {
+                        'write_only': True,
+                        'model': 'myapp.models.RelatedRecord',
                     }),
                 }
 
                 filters = {
                     'published_at': filters.IsoDateTimeFilter(
-                        name='published_at', lookup_expr='exact'),
-                    'close_at': ('rest_framework_filters.IsoDateTimeFilter', {
-                        'name': 'close_at',
+                        field_name='published_at', lookup_expr='exact'),
+                    'close_at': ('django_filters.IsoDateTimeFilter', {
+                        'field_name': 'close_at',
                         'lookup_expr': 'exact',
-                        # 'action': lambda qs, value: qs
-                        }),
-                        'is_id__in__18_19': ('rest_framework_filters.MethodFilter', {
-                        })
+                    }),
+                    'is_featured': ('edw.rest.filters.common.MethodFilter', {}),
                 }
 
-                def filter_is_id__in__18_19(self, name, qs, value):
-                    return qs.filter(id__in=[18, 19])
+                def filter_is_featured(self, name, qs, value):
+                    return qs.filter(active=True)
 
                 def filter_queryset(self, request, queryset, view):
-                    # if view.action == 'list':
-                    #    pass
                     return queryset
 
                 validators = []
 
-                def create(self, validated_data):
-                    test_id = validated_data.pop('test_id', None)
-                    # print ("Get test_id", test_id)
-                    instance = super(self.__class__, self).create(validated_data)
-                    # print("Created instance", instance)
-                    return instance
-
-                def update(self, instance, validated_data):
-                    test_id = validated_data.pop('test_id', None)
-                    # print ("Get test_id", test_id)
-                    instance = super(self.__class__, self).update(instance, validated_data)
-                    # print("Updated instance", self.partial, instance)
-                    return instance
-
-                def validate_key(self, value):
-                    # print ("+ Validate key +", value)
-                    if 'x' not in value.lower():
-                        raise serializers.ValidationError("Key must have `x`")
-                    return value
-
-                def validate(self, data):
-                    try:
-                        ControllerActivity.objects.get(key=data['key'])
-                    except ControllerActivity.DoesNotExist:
-                        raise serializers.ValidationError(_('Invalid controller key'))
-                    return data
-
-                group_by = ['particularproblem__name', 'is_solved']
-
-                def get_group_by(self):
-                    if self.data_mart is not None and self.queryset.count() <= self.data_mart.limit:
-                        return []
-                    return self.group_by
+                group_by_modes = {
+                    'none': {'label': 'All records', 'fields': ()},
+                    'category': {'label': 'By category', 'fields': ('category_key',)},
+                }
     RUS: Класс опций для REST модели.
     """
 
@@ -166,7 +127,7 @@ class RESTModelBase(ModelBase):
         Добавляет метакласс RESTMeta поля для класса.
         Расширяет RESTMeta с базовыми классами.
         """
-        new = super(RESTModelBase, cls).__new__(cls, name, bases, attrs)
+        new = super().__new__(cls, name, bases, attrs)
         # Grab `Model.RESTMeta`, and rename it `_rest_meta`
         RESTMeta = attrs.pop('RESTMeta', None)
         if not RESTMeta:
@@ -203,7 +164,7 @@ class RESTModelBase(ModelBase):
         return new
 
 
-class RESTMetaSerializerMixin(object):
+class RESTMetaSerializerMixin:
 
     def __init__(self, *args, **kwargs):
         """
@@ -231,7 +192,7 @@ class RESTMetaSerializerMixin(object):
                         model = data_mart.entities_model
                         self.rest_meta = model._rest_meta
 
-        super(RESTMetaSerializerMixin, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
     def get_serializer_to_patch(self):
         """
@@ -240,7 +201,7 @@ class RESTMetaSerializerMixin(object):
         return self
 
 
-class RESTMetaListSerializerPatchMixin(object):
+class RESTMetaListSerializerPatchMixin:
 
     def get_serializer_to_patch(self):
         """
@@ -256,7 +217,7 @@ class DynamicFieldsSerializerMixin(RESTMetaSerializerMixin):
     """
 
     def __init__(self, *args, **kwargs):
-        super(DynamicFieldsSerializerMixin, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
         if self.rest_meta:
             remove_fields, include_fields = self.rest_meta.exclude, self.rest_meta.include
@@ -319,7 +280,7 @@ class DynamicCreateUpdateValidateSerializerMixin(RESTMetaSerializerMixin):
         RUS: Конструктор объектов класса.
         Добавляет методы создания, обновления, проверки по метаданным rest_meta.
         """
-        super(DynamicCreateUpdateValidateSerializerMixin, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
         if self.rest_meta:
             patch_target = self.get_serializer_to_patch()
 
@@ -342,7 +303,7 @@ class DynamicCreateUpdateValidateListSerializerMixin(RESTMetaListSerializerPatch
     pass
 
 
-class BasePermissionsSerializerMixin(object):
+class BasePermissionsSerializerMixin:
     """
     RUS: Базовы миксин для проверки разрешений в сериалайзере.
     """
@@ -412,7 +373,7 @@ class CheckPermissionsSerializerMixin(BasePermissionsSerializerMixin):
     """
 
     def __init__(self, *args, **kwargs):
-        super(CheckPermissionsSerializerMixin, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
         # Если сериалайзер создается не под конкретный объект - инициализируем кеш
         self._permissions_cache = None if self.instance and isinstance(self.instance, models.Model) else {}
 
@@ -438,7 +399,7 @@ class CheckPermissionsSerializerMixin(BasePermissionsSerializerMixin):
                 permission_classes = self.check_permissions(data)
                 self._permissions_cache[data.__class__] = permission_classes
 
-        return super(CheckPermissionsSerializerMixin, self).to_representation(data)
+        return super().to_representation(data)
 
 
 class CheckPermissionsBulkListSerializerMixin(BasePermissionsSerializerMixin):
@@ -457,7 +418,7 @@ class CheckPermissionsBulkListSerializerMixin(BasePermissionsSerializerMixin):
             self.check_object_permissions(obj)
 
 
-class DynamicFilterSetMixin(object):
+class DynamicFilterSetMixin:
     """
     RUS: Миксин для динамического фильтра.
     """
@@ -467,7 +428,7 @@ class DynamicFilterSetMixin(object):
         RUS: Извлекает фильтр rest_meta.
         Проверяет наличие и наименование фильтра.
         """
-        it = super(DynamicFilterSetMixin, cls).__new__(cls)
+        it = super().__new__(cls)
         it._extra_method_filters = {}
         if data:
             data_mart = data['_data_mart']
@@ -484,18 +445,34 @@ class DynamicFilterSetMixin(object):
                     if candidate is not None and issubclass(candidate, queryset.model):
                         entity_model = candidate
             it._rest_meta = rest_meta = getattr(entity_model, '_rest_meta', None)
-            if rest_meta:
+            if rest_meta and rest_meta.filters:
+                it.base_filters = it.base_filters.copy()
                 for filter_name, filter_ in rest_meta.filters.items():
                     if isinstance(filter_, (tuple, list)):
-                        filter_ = import_string(filter_[0])(**filter_[1])
+                        filter_path = filter_[0]
+                        if filter_path.startswith('rest_framework_filters.'):
+                            suffix = filter_path.split('.', 1)[1]
+                            filter_path = (
+                                'edw.rest.filters.common.MethodFilter'
+                                if suffix == 'MethodFilter'
+                                else f'django_filters.{suffix}'
+                            )
+                        filter_kwargs = dict(filter_[1])
+                        if 'name' in filter_kwargs and 'field_name' not in filter_kwargs:
+                            filter_kwargs['field_name'] = filter_kwargs.pop('name')
+                        filter_ = import_string(filter_path)(**filter_kwargs)
 
                     if isinstance(filter_, MethodFilter):
-                        method_name = 'filter_{0}'.format(filter_name)
+                        method_name = f'filter_{filter_name}'
+                        filter_.field_name = filter_name
                         filter_.action = method_name
                         it._extra_method_filters[method_name] = getattr(rest_meta, method_name)
                     else:
-                        assert filter_.name, 'Expected `name` argument in `{0}` filter constructor of {1} class'.format(
-                            filter_name, filter_.__class__.__name__)
+                        if not filter_.field_name:
+                            raise ValueError(
+                                f'Expected `field_name` argument in `{filter_name}` filter constructor '
+                                f'of {filter_.__class__.__name__} class'
+                            )
 
                     it.base_filters[filter_name] = filter_
         return it
@@ -506,10 +483,10 @@ class DynamicFilterSetMixin(object):
         """
         for method_name, method in self._extra_method_filters.items():
             setattr(self, method_name, types.MethodType(method, self))
-        super(DynamicFilterSetMixin, self).__init__(*arg, **kwargs)
+        super().__init__(*arg, **kwargs)
 
 
-class DynamicFilterMixin(object):
+class DynamicFilterMixin:
     dynamic_filter_set_class = None
 
     def __init__(self):
@@ -539,7 +516,7 @@ class DynamicFilterMixin(object):
         return queryset
 
 
-class DynamicGroupByMixin(object):
+class DynamicGroupByMixin:
 
     _DISABLE_MODE_TOKENS = frozenset(('none', 'off', '0', 'false'))
 

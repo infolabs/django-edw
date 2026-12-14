@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 E1: контракт материализации моделей EDW (edw/deferred.py).
 
@@ -6,7 +5,6 @@ E1: контракт материализации моделей EDW (edw/deferr
 полиморфные подклассы допустимы, повторная материализация того же абстрактного
 корня отвергается (guard в edw/deferred.py).
 """
-from __future__ import unicode_literals
 
 import os
 import subprocess
@@ -105,7 +103,7 @@ def main():
 main()
 '''
     env = dict(os.environ)
-    env['DJANGO_SETTINGS_MODULE'] = 'edw_contract_settings'
+    env['DJANGO_SETTINGS_MODULE'] = 'edw.tests.contract.settings'
     env['PYTHONPATH'] = os.pathsep.join(
         [str(BACKEND_DIR)] + [part for part in env.get('PYTHONPATH', '').split(os.pathsep) if part]
     )

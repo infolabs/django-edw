@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-from __future__ import unicode_literals
 
 from classytags.core import Options
 from classytags.arguments import MultiKeywordArgument, Argument
