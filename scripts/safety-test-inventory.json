@@ -202,6 +202,18 @@
       ],
       "settings": "edw_runtime_settings"
     },
+    "runtime_tests_attachments": {
+      "cases": [
+        "runtime_tests_attachments.test_entity_attachments::test_dangerous_extensions_disguised_html_bad_magic_bytes_and_oversize_rejected",
+        "runtime_tests_attachments.test_entity_attachments::test_delete_grace_window_and_physical_file_cleanup",
+        "runtime_tests_attachments.test_entity_attachments::test_entity_queryset_filter_and_nested_r2_scope_enforcement",
+        "runtime_tests_attachments.test_entity_attachments::test_hybrid_mode_delegates_to_entity_hook",
+        "runtime_tests_attachments.test_entity_attachments::test_open_word_docx_and_odt_upload_attachment_disposition_and_text_preview",
+        "runtime_tests_attachments.test_entity_attachments::test_protected_mode_hides_storage_paths_and_streams_with_security_headers",
+        "runtime_tests_attachments.test_entity_attachments::test_public_mode_upload_list_and_inline_download"
+      ],
+      "settings": "attachments_settings"
+    },
     "runtime_tests_safety_alias": {
       "cases": [
         "runtime_tests_safety_alias.test_safety_r5_write_alias::test_bulk_post_upsert_uses_the_configured_write_alias",

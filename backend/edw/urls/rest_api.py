@@ -45,7 +45,7 @@ else:
     from edw.views.related.data_mart_image import DataMartImageViewSet
 
     router.register(r'data-marts-images', DataMartImageViewSet)
-    data_mart_nested_router.register(r'images', DataMartImageViewSet, basename='entity-image')
+    data_mart_nested_router.register(r'images', DataMartImageViewSet, basename='data-mart-image')
 
 try:
     from edw.models.related.entity_image import EntityImageModel

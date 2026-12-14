@@ -51,6 +51,27 @@ REST_DEFAULTS = {
     'similarity_relation_target_labels': None,
     # Считать фасеты списка (`potential_terms_ids`, `real_terms_ids`); `?facets=false` — для одного запроса.
     'term_facets': True,
+    # Политика хранения и потоковой отдачи файлов/изображений Entity:
+    # 'public' (прямая статика + /download/), 'protected' (только авторизованный /download/, is_public=False),
+    # 'hybrid' (выбор через entity.get_attachment_is_public(...)).
+    'attachments_access_mode': 'public',
+    'attachments_use_folders': True,
+    'attachments_max_upload_bytes': 20 * 1024 * 1024,
+    'attachments_allowed_extensions': None,
+    'attachments_allow_unsafe_web_types': False,
+    'attachments_inline_mime_types': (
+        'application/pdf',
+        'image/jpeg',
+        'image/png',
+        'image/webp',
+        'image/gif',
+    ),
+    'protected_files_accel_prefix': None,
+    # Окно удаления прикреплённого файла владельцем (в секундах; None = без ограничения по времени;
+    # <=0 = запрет удаления владельцем без прав суперпользователя / кастомного permission_classes).
+    'attachments_delete_grace_seconds': None,
+    # Удалять осиротевший filer.File / filer.Image и физический файл из storage при DELETE вложения.
+    'attachments_cleanup_orphan_files_on_delete': True,
 }
 REST = REST_DEFAULTS.copy()
 REST.update(getattr(settings, 'EDW_REST', {}))

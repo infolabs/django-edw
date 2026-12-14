@@ -73,6 +73,7 @@ class ForeignKeyBuilder(ModelBase):
     so that the models are created inside your own edw instantiation.
     """
     _materialized_models = {}
+    _materialized_apps = {}
     _pending_mappings = []
 
     def __new__(cls, name, bases, attrs):
@@ -107,6 +108,7 @@ class ForeignKeyBuilder(ModelBase):
                         )
 
                     cls._materialized_models[basename] = Model.__name__
+                    cls._materialized_apps[basename] = Model._meta.app_label
                     # remember the materialized model mapping in the base class for further usage
                     baseclass._materialized_model = Model
                     cls.process_pending_mappings(Model, basename)
@@ -115,12 +117,23 @@ class ForeignKeyBuilder(ModelBase):
             # Non abstract model that uses this Metaclass
             basename = Model.__name__
             cls._materialized_models[basename] = basename
+            cls._materialized_apps[basename] = Model._meta.app_label
             Model._materialized_model = Model
             cls.process_pending_mappings(Model, basename)
 
         cls.handle_deferred_foreign_fields(Model)
         cls.perform_model_checks(Model)
         return Model
+
+    @classmethod
+    def _resolve_target_ref(cls, abstract_name, host_model):
+        target_name = cls._materialized_models.get(abstract_name)
+        if not target_name:
+            return None
+        target_app = cls._materialized_apps.get(abstract_name)
+        if target_app and target_app != host_model._meta.app_label:
+            return f'{target_app}.{target_name}'
+        return target_name
 
     @classmethod
     def handle_deferred_foreign_fields(cls, Model):
@@ -140,10 +153,10 @@ class ForeignKeyBuilder(ModelBase):
             if member.abstract_model == 'self':
                 mapmodel = Model
             else:
-                mapmodel = cls._materialized_models.get(member.abstract_model)
+                mapmodel = cls._resolve_target_ref(member.abstract_model, Model)
 
             abstract_through_model = getattr(member, 'abstract_through_model', None)
-            mapmodel_through = cls._materialized_models.get(abstract_through_model)
+            mapmodel_through = cls._resolve_target_ref(abstract_through_model, Model)
 
             if mapmodel and (not abstract_through_model or mapmodel_through):
                 if mapmodel_through:
@@ -162,10 +175,11 @@ class ForeignKeyBuilder(ModelBase):
         Check for pending mappings and in case, process, and remove them from the list
         """
         for mapping in ForeignKeyBuilder._pending_mappings[:]:
+            host_model = mapping[0]
             member = mapping[2]
-            mapmodel = ForeignKeyBuilder._materialized_models.get(member.abstract_model)
+            mapmodel = ForeignKeyBuilder._resolve_target_ref(member.abstract_model, host_model)
             abstract_through_model = getattr(member, 'abstract_through_model', None)
-            mapmodel_through = ForeignKeyBuilder._materialized_models.get(abstract_through_model)
+            mapmodel_through = ForeignKeyBuilder._resolve_target_ref(abstract_through_model, host_model)
 
             if member.abstract_model == basename or abstract_through_model == basename:
                 if member.abstract_model == basename and abstract_through_model and not mapmodel_through:

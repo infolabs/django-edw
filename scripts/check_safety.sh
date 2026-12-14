@@ -356,6 +356,8 @@ run_suite() {
 run_suite "runtime_tests" "runtime_tests" "edw_runtime_settings" "runtime_tests"
 run_suite "runtime_tests_safety_alias" "runtime_tests_safety_alias" \
     "safety_alias_settings" "runtime_tests_safety_alias"
+run_suite "runtime_tests_attachments" "runtime_tests_attachments" \
+    "attachments_settings" "runtime_tests_attachments"
 
 echo "== 8/9 payload evidence (post-suite) and migration drift =="
 "${GATE_PY}" "${HELPER}" payload \
@@ -380,6 +382,7 @@ echo "== 9/9 final summary =="
     --run "${RUN}" \
     --suite "runtime_tests:${RUN}/junit/runtime_tests.xml:${RUN}/post-suite-runtime_tests.json" \
     --suite "runtime_tests_safety_alias:${RUN}/junit/runtime_tests_safety_alias.xml:${RUN}/post-suite-runtime_tests_safety_alias.json" \
+    --suite "runtime_tests_attachments:${RUN}/junit/runtime_tests_attachments.xml:${RUN}/post-suite-runtime_tests_attachments.json" \
     --json "${RUN}/summary.json"
 echo "SAFETY WHEEL_SHA256=$("${PYTHON}" - "${RUN}/summary.json" <<'PY'
 import json

@@ -1,19 +1,22 @@
-
-import mimetypes
-
 from django.utils.translation import gettext_lazy as _
-
 from rest_framework import serializers
 
 from edw.models.related.entity_image import EntityImageModel
+from edw.rest.serializers.attachment_validators import guess_attachment_mime_type
 from edw.rest.serializers.filer_fields import FilerImageField
+from edw.rest.serializers.related.entity_file import AttachmentDownloadUrlSerializerMixin
 
 
-class EntityImageSerializer(serializers.ModelSerializer):
+class EntityImageSerializer(AttachmentDownloadUrlSerializerMixin, serializers.ModelSerializer):
     """
     Common serializer for the EntityImage model.
     """
+    attachment_attr_name = 'image'
+
     image = FilerImageField(max_length=None, use_url=True, upload_folder_name=_('Entities images'))
+    is_public = serializers.SerializerMethodField()
+    download_url = serializers.SerializerMethodField()
+    sha1 = serializers.SerializerMethodField()
     file = serializers.SerializerMethodField()
     original_filename = serializers.SerializerMethodField()
     file_size = serializers.SerializerMethodField()
@@ -27,37 +30,58 @@ class EntityImageSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = EntityImageModel
-        extra_kwargs = {'url': {'view_name': 'edw:{}-detail'.format(model._meta.model_name)}}
+        extra_kwargs = {'url': {'view_name': f'edw:{model._meta.model_name}-detail'}}
         fields = '__all__'
 
     def get_file_size(self, instance):
-        #return instance.image._file_size
-        return instance.image.size
+        return instance.image.size if instance.image_id and instance.image else 0
 
     def get_original_filename(self, instance):
-        return instance.image.original_filename
+        return instance.image.original_filename if instance.image_id and instance.image else ''
 
     def get_file(self, instance):
+        if not instance.image_id or not instance.image:
+            return ''
+        if not getattr(instance.image, 'is_public', True):
+            return ''
         return str(instance.image.file)
 
     def get_author(self, instance):
-        return u'{}'.format(instance.image.author) if instance.image.author else ""
+        return f'{instance.image.author}' if (instance.image_id and instance.image and instance.image.author) else ''
 
     def get_name(self, instance):
-        return u'{}'.format(instance.image.name) if instance.image.name else ""
+        return f'{instance.image.name}' if (instance.image_id and instance.image and instance.image.name) else ''
 
     def get_default_caption(self, instance):
-        return u'{}'.format(instance.image.default_caption) if instance.image.default_caption else ""
+        return (
+            f'{instance.image.default_caption}'
+            if (instance.image_id and instance.image and instance.image.default_caption)
+            else ''
+        )
 
     def get_alt(self, instance):
-        return u'{}'.format(instance.image.default_alt_text) if instance.image.default_alt_text else ""
+        return (
+            f'{instance.image.default_alt_text}'
+            if (instance.image_id and instance.image and instance.image.default_alt_text)
+            else ''
+        )
 
     def get_description(self, instance):
-        return u'{}'.format(instance.image.description) if instance.image.description else ""
+        return (
+            f'{instance.image.description}'
+            if (instance.image_id and instance.image and instance.image.description)
+            else ''
+        )
 
     def get_subject_location(self, instance):
-        return u'{}'.format(instance.image.subject_location) if instance.image.subject_location else ""
+        return (
+            f'{instance.image.subject_location}'
+            if (instance.image_id and instance.image and instance.image.subject_location)
+            else ''
+        )
 
     def get_mime_type(self, instance):
-        type, encoding = mimetypes.guess_type(str(instance.image.file))
-        return u'{}'.format(type) if type else ""
+        if not instance.image_id or not instance.image:
+            return ''
+        source_name = instance.image.original_filename or str(instance.image.file)
+        return guess_attachment_mime_type(source_name)

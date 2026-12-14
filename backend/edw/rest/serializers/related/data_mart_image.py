@@ -23,7 +23,7 @@ class DataMartImageSerializer(serializers.ModelSerializer):
         fields = '__all__'
 
     def get_file_size(self, instance):
-        return instance.image._file_size
+        return instance.image.size if instance.image_id and instance.image else 0
 
     def get_original_filename(self, instance):
         return instance.image.original_filename

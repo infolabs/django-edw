@@ -136,34 +136,64 @@ class IsOwnerOrStaffOrSuperuser(permissions.BasePermission):
         return bool(user and user.is_active and (user.is_staff or user.is_superuser))
 
 
- # Register class only if `filer` installed
+# Register class only if `filer` installed
 try:
     from filer.fields.file import FilerFileField
 except (ImportError, RuntimeError):
     pass
 else:
+    from django.utils import timezone
+    from edw import settings as edw_settings
+
     class IsFilerFileOwnerOrReadOnly(permissions.BasePermission):
         """
-        ENG: Object-level permission to only allow owners of an object to edit it.
-        Assumes the model instance has an `file.owner` attribute.
-        RUS: Разрешение на уровне объекта, позволяющее только владельцам объекта изменять его.
-        Предполагается, что у атрибута статус владельца.
+        ENG: Object-level permission to only allow owners of an object (or active
+        superusers) to edit/delete it, honoring optional
+        ``EDW_REST['attachments_delete_grace_seconds']`` on ``DELETE``.
+        RUS: Разрешение на уровне объекта, позволяющее владельцу файла (или
+        активному суперпользователю) изменять/удалять вложение с учётом
+        необязательного окна ``EDW_REST['attachments_delete_grace_seconds']``.
         """
 
         def has_object_permission(self, request, view, obj):
-            """
-            ENG: Read permissions are allowed to any request,
-            so we'll always allow GET, HEAD or OPTIONS requests.
-            RUS: Разрешение на чтение для любого типа запроса, 
-            только если метод запроса является одним из «безопасных» методов: GET, HEAD или OPTIONS.
-            """
             if request.method in permissions.SAFE_METHODS:
                 return True
 
+            user = getattr(request, 'user', None)
+            if user is None or not getattr(user, 'is_authenticated', False):
+                return False
+
             # Instance must have an attribute: `FilerFileField` object.
+            filer_obj = None
             for field in obj._meta.fields:
                 if isinstance(field, FilerFileField):
-                    f = getattr(obj, field.name)
-                    return request.user is not None and f is not None and f.owner == request.user
-            else:
+                    filer_obj = getattr(obj, field.name)
+                    break
+            if filer_obj is None:
                 return False
+
+            if getattr(user, 'is_active', False) and getattr(user, 'is_superuser', False):
+                return True
+
+            if filer_obj.owner != user:
+                return False
+
+            if request.method == 'DELETE':
+                grace_seconds = edw_settings.get_rest_setting('attachments_delete_grace_seconds')
+                if grace_seconds is not None:
+                    try:
+                        grace_limit = int(grace_seconds)
+                    except (TypeError, ValueError):
+                        return False
+                    if grace_limit <= 0:
+                        return False
+                    uploaded_at = (
+                        getattr(obj, 'created_at', None)
+                        or getattr(filer_obj, 'uploaded_at', None)
+                    )
+                    if uploaded_at is None:
+                        return False
+                    if (timezone.now() - uploaded_at).total_seconds() > grace_limit:
+                        return False
+
+            return True
