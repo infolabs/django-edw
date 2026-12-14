@@ -17,6 +17,8 @@ classifiers = [
     "Environment :: Web Environment",
     "Framework :: Django",
     "Framework :: Django :: 5.2",
+    "Framework :: Django :: 6.0",
+    "Framework :: Django :: 6.1",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: BSD License",
     "Operating System :: OS Independent",
@@ -27,25 +29,25 @@ classifiers = [
     "Topic :: Internet :: WWW/HTTP :: Dynamic Content",
 ]
 dependencies = [
-    # Матрица G0.runtime: обязательные пакеты, проверяемые runtime safety gate.
-    "Django==5.2.18",
+    # Матрица G0.runtime: обязательные пакеты, проверяемые runtime safety gate (Django 6.1.4).
+    "Django>=5.2,<6.2",
     "djangorestframework==3.18.3",
     "django-bitfield==2.4.0",
-    # InfLabs fork 0.3.0a1 (exact commit e39983cb...), не PyPI 0.2.1.
-    "djangorestframework-bulk==0.3.0a1",
+    # InfLabs fork 0.3.0a2 (exact commit 1c38f85f...), не PyPI 0.2.1.
+    "djangorestframework-bulk==0.3.0a2",
     "django-filter==26.2",
     # Соседние линии матрицы: верхняя граница — следующая непроверенная линия.
     "drf-nested-routers>=0.95,<0.96",
-    "django-mptt>=0.20,<0.21",
+    "django-mptt>=0.20,<0.23",
     "django-polymorphic>=4.11,<4.12",
     "django-select2>=8.4,<8.5",
     "django-filer>=3.6,<3.7",
     # django-fsm прекращён; django-fsm-2 сохраняет модуль django_fsm.
-    "django-fsm-2>=4.2,<4.3",
+    "django-fsm-2>=4.2,<4.4",
     # Прямые обязательные импорты ядра.
     "django-classy-tags>=4,<5",
     "django-ipware>=7,<9",
-    "django-post_office>=3.11,<3.13",
+    "django-post_office>=3.11,<3.14",
     "easy-thumbnails>=2.9,<2.11",
     "jsonfield>=3.1,<3.3",
     "python-dateutil>=2.8,<3",

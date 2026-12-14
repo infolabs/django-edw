@@ -9,7 +9,6 @@ from django_mptt_admin.util import get_tree_from_queryset
 
 from django.forms import Media
 from django.contrib import messages
-from django.conf import settings
 
 from edw.admin.mptt.utils import get_mptt_admin_node_template, mptt_admin_node_info_update_with_template
 
@@ -77,13 +76,10 @@ class EdwMpttAdmin(DynamicRawIDMixin, DjangoMpttAdmin):
         args.append('name')
         return get_tree_from_queryset(*args)
 
-    def i18n_javascript(self, request):
+    def i18n_javascript(self, request, extra_context=None):
         """
         Библиотека переводов текста
         """
-        if settings.USE_I18N:
-            from django.views.i18n import javascript_catalog
-        else:
-            from django.views.i18n import null_javascript_catalog as javascript_catalog
+        from django.views.i18n import JavaScriptCatalog
 
-        return javascript_catalog(request, domain='django', packages=['django_mptt_admin', 'edw'])
+        return JavaScriptCatalog.as_view(packages=['django_mptt_admin', 'edw'])(request)

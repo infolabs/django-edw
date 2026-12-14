@@ -10,7 +10,7 @@ def custom_get_group_by(self, select, order_by):
     """
     GROUP BY по явно заданному списку полей (EDW ``QuerySet.group_by``).
 
-    Контракт компилятора Django 4.2/5.2: ``get_group_by(select, order_by)``
+    Контракт компилятора Django 5.2/6.1: ``get_group_by(select, order_by)``
     возвращает список пар (sql, params). Для запросов EDW ``query.group_by``
     содержит минимальный набор выражений (строки-ссылки или выражения), и
     расширять его колонками select/order_by нельзя — иначе группировка

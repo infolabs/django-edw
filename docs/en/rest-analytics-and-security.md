@@ -82,7 +82,7 @@ class Patient(Entity):
 ```
 
 - **ORM Guarantees (`EntityQuerySet.group_by` & `alike`)**:
-  - Pure Django 5.2 ORM `Subquery` + `OuterRef` (no raw `extra()` SQL and no `GROUP BY` conflicts with polymorphic/joined annotations).
+  - Pure Django 5.2 / 6.1 ORM `Subquery` + `OuterRef` (no raw `extra()` SQL and no `GROUP BY` conflicts with polymorphic/joined annotations).
   - **Null/empty singleton safety**: rows with `NULL` or `""` in any grouping field receive a synthetic `__singleton__:<pk>` key so unrelated unlinked records never collapse into one bucket.
   - **Priority representative selection**: chooses one deterministic representative per group ordered by `(_group_rep_priority ASC, created_at DESC, pk DESC)` (e.g., selecting the Proband as the family card representative) and annotates `group_size = Count('pk', distinct=True)`.
 - **REST Contract (`/entities/`, `/pivot/`, `/facet-counts/`)**:
@@ -178,7 +178,7 @@ Host projects harden and scope the entire REST surface via `settings.EDW_REST` (
 
 ## 3. Bulk Mutation Safety Guarantees (`R1–R5`)
 
-When `read_only=False` and bulk operations ([InfLabs `djangorestframework-bulk` `0.3.0a1`](https://github.com/infolabs/django-rest-framework-bulk/tree/e39983cb549ddc5245e726ab26261e318964258a)) are enabled, `django-edw` enforces strict fail-closed safety invariants verified by **204 mandatory runtime safety tests**:
+When `read_only=False` and bulk operations ([InfLabs `djangorestframework-bulk` `0.3.0a2`](https://github.com/infolabs/django-rest-framework-bulk/tree/1c38f85f80d857cc5c8ce311e4bbe718acb46955)) are enabled, `django-edw` enforces strict fail-closed safety invariants verified by **204 mandatory runtime safety tests**:
 
 1. **`R1` — Default-Deny Collection `DELETE`**: Unfiltered or undeclared-scope bulk `DELETE` requests on collections are denied by default; bulk deletion requires an explicitly allowed scope and view/object permissions.
 2. **`R2` — Nested URL Scope Binding**: On nested routes (e.g., `/terms/<parent_pk>/children/` or `/data-marts/<mart_pk>/entities/`), payload `parent` / query parameters cannot escape or override the URL parent scope.

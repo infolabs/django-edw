@@ -1,6 +1,6 @@
 
 from django.db.models import BigIntegerField
-from django.db.models.expressions import Func, F, Expression
+from django.db.models.expressions import Func, OuterRef, ResolvedOuterRef, Subquery
 
 
 class ToSeconds(Func):
@@ -144,217 +144,21 @@ class Decimal(Func):
     function = 'Decimal'
 
 
-# =========================================================================================================
-# Add Django 1.11 features support
-# Referencing columns from the outer queryset
-# Subquery() expressions
-# =========================================================================================================
-try:
-    from django.db.models.expressions import (
-        ResolvedOuterRef,
-        OuterRef,
-        Subquery
-    )
-except ImportError:
-
-    class ResolvedOuterRef(F):
-        """
-        ENG: An object that contains a reference to an outer query.
-        In this case, the reference to the outer query has been resolved because
-        the inner query has been used as a subquery.
-        RUS: Объект, содержащий ссылку на внешний запрос. В этом случае ссылка на внешний запрос была разрешена,
-        так как внутренний запрос был использован в качестве подзапроса.
-        """
-        def as_sql(self, *args, **kwargs):
-            """
-            RUS: Функция для SQL-запроса.
-            Возбуждает исключение, когда в функцию передан аргумент с неподдерживаемым значением
-            (не может вызываться непосредственно из данной функции).
-            """
-            raise ValueError(
-                'This queryset contains a reference to an outer query and may '
-                'only be used in a subquery.'
-            )
-
-        def _prepare(self, output_field=None):
-            """
-            RUS: Подготовительная функция. Возвращает тоже значение.
-            """
-            return self
-
-        def relabeled_clone(self, relabels):
-            """
-            ENG: Returns a clone (copy) of self, with any column aliases relabeled. 
-            Column aliases are renamed when subqueries are created.
-            RUS: Возвращает клон (копию) self с любыми названиями столбцов. 
-            Названия столбцов переименовываются при создании подзапросов.
-            """
-            return self
-
-
-    class OuterRef(F):
-        """
-        ENG: Use when a queryset in a Subquery needs to refer to a field from the outer query.
-        It acts like an F expression except that the check to see if it refers
-        to a valid field isn’t made until the outer queryset is resolved.
-        RUS: Ссылается на поле из внешнего запроса при запросе к базе данных.
-        Проверка ссылки на допустимое поле не выполняется до разрешения внешнего набора запросов.
-        Экземпляры данного класса могут использоваться вместе с вложенными экземплярами подзапроса
-        для ссылки на содержащий набор запросов, который не является непосредственным родителем.
-        """
-        def resolve_expression(self, query=None, allow_joins=True, reuse=None, summarize=False, for_save=False):
-            """
-            ENG: Provides the chance to do any pre-processing or validation of the expression before
-            it’s added to the query.
-            RUS: Предоставляет возможность выполнить любую предварительную обработку или проверку
-            выражения перед его добавлением в запрос.
-            """
-            if isinstance(self.name, self.__class__):
-                return self.name
-            return ResolvedOuterRef(self.name)
-
-        def _prepare(self, output_field=None):
-            """
-            RUS: Подготовительная функция. Возвращает тоже значение.
-            """
-            return self
-
-
-    class Subquery(Expression):
-        """
-        ENG: An explicit subquery. It may contain OuterRef() references to the outer
-        query which will be resolved when it is applied to that query.
-        RUS: Класс подзапроса. Может содержать ссылки OuterRef() на внешний запрос, который будет
-        разрешен при его применении к этому запросу.
-        """
-        template = '(%(subquery)s)'
-
-        def __init__(self, queryset, output_field=None, **extra):
-            """
-            ENG: Class constructor automatically called when objects are created.
-            RUS: Конструктор класса, автоматически вызывается при создании объектов.
-            """
-            self.queryset = queryset
-            self.extra = extra
-            super().__init__(output_field)
-
-        def _resolve_output_field(self):
-            """
-            RUS: Возвращает все непустые запросы или возвращает подзапросы одинакового типа.
-            """
-            if len(self.queryset.query.select) == 1:
-                return self.queryset.query.select[0].field
-            return super()._resolve_output_field()
-
-        def copy(self):
-            """
-            RUS: Возвращает копию запроса.
-            """
-            clone = super().copy()
-            clone.queryset = clone.queryset.all()
-            return clone
-
-        def resolve_expression(self, query=None, allow_joins=True, reuse=None, summarize=False, for_save=False):
-            """
-            ENG: Provides the chance to do any pre-processing or validation of the expression
-            before it’s added to the query.
-            RUS: Предоставляет возможность выполнить любую предварительную обработку или проверку
-            выражения перед его добавлением в запрос.
-            Копия возвращается с данными, приведенными к одному типу.
-            """
-            clone = self.copy()
-            clone.is_summary = summarize
-            clone.queryset.query.bump_prefix(query)
-
-            # Need to recursively resolve these.
-            def resolve_all(child):
-                """
-                RUS: Осуществляет предварительную проверку дочерних экземпляров модели.
-                """
-                if hasattr(child, 'children'):
-                    [resolve_all(_child) for _child in child.children]
-                if hasattr(child, 'rhs'):
-                    child.rhs = resolve(child.rhs)
-
-            def resolve(child):
-                """
-                RUS: Осуществляет запрос к базе данных, если они являются одного типа.
-                Создает копию запроса, если объекты не являются идентичными с объектами из базы данных
-                """
-                if hasattr(child, 'resolve_expression'):
-                    resolved = child.resolve_expression(
-                        query=query, allow_joins=allow_joins, reuse=reuse,
-                        summarize=summarize, for_save=for_save,
-                    )
-                    # Add table alias to the parent query's aliases to prevent
-                    # quoting.
-                    if hasattr(resolved, 'alias') and resolved.alias != resolved.target.model._meta.db_table:
-                        clone.queryset.query.external_aliases.add(resolved.alias)
-                    return resolved
-                return child
-
-            resolve_all(clone.queryset.query.where)
-
-            for key, value in clone.queryset.query.annotations.items():
-                if isinstance(value, Subquery):
-                    clone.queryset.query.annotations[key] = resolve(value)
-
-            return clone
-
-        def get_source_expressions(self):
-            """
-            ENG: Takes a list of expressions and returns an ordered list of inner expressions.
-            RUS: Сохраняет список выражений и возвращает их в упорядоченном виде.
-            """
-            return [
-                x for x in [
-                    getattr(expr, 'lhs', None)
-                    for expr in self.queryset.query.where.children
-                ] if x
-            ]
-
-        def relabeled_clone(self, change_map):
-            """
-            ENG: Returns a clone (copy) of self, with any column aliases relabeled.
-            Column aliases are renamed when subqueries are created.
-            RUS: Возвращает клон (копию) запроса с любыми псевдонимами полей.
-            Старые псевдонимы полей переименовываются в новые.
-            """
-            clone = self.copy()
-            clone.queryset.query = clone.queryset.query.relabeled_clone(change_map)
-            clone.queryset.query.external_aliases.update(
-                alias for alias in change_map.values()
-                if alias not in clone.queryset.query.alias_map
-            )
-            return clone
-
-        def as_sql(self, compiler, connection, template=None, **extra_context):
-            """
-            ENG: Generates the SQL for the database function, support custom keyword argument.
-            RUS: Создает SQL-запрос к базе данных c пользовательскими аргументами ключевых слов.
-            """
-            connection.ops.check_expression_support(self)
-
-            # template_params = {**self.extra, **extra_context}
-            template_params = self.extra.copy()
-            template_params.update(extra_context)
-
-            template_params['subquery'], sql_params = self.queryset.query.get_compiler(connection=connection).as_sql()
-
-            template = template or template_params.get('template', self.template)
-            sql = template % template_params
-            return sql, sql_params
-
-        def _prepare(self, output_field):
-            """
-            RUS: Вызывается, если rhs экземпляра содержится в выражении.
-            """
-            # This method will only be called if this instance is the "rhs" in an
-            # expression: the wrapping () must be removed (as the expression that
-            # contains this will provide them). SQLite evaluates ((subquery))
-            # differently than the other databases.
-            if self.template == '(%(subquery)s)':
-                clone = self.copy()
-                clone.template = '%(subquery)s'
-                return clone
-            return self
+__all__ = (
+    'ToSeconds',
+    'Sin',
+    'Cos',
+    'Acos',
+    'Ln',
+    'Power',
+    'Radians',
+    'CharLength',
+    'Position',
+    'SubstrJoiner',
+    'Substring',
+    'Cast',
+    'Decimal',
+    'ResolvedOuterRef',
+    'OuterRef',
+    'Subquery',
+)

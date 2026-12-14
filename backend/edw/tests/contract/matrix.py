@@ -7,19 +7,19 @@ E4: целевая матрица зависимостей G0.1 и провер�
 ====================================  ============
 распределение                         версия
 ====================================  ============
-Django                                5.2.18 LTS
+Django                                6.1.4 (совместимо 5.2–6.1)
 djangorestframework                   3.18.3
-django-mptt                           0.20.0
+django-mptt                           0.22.0
 django-polymorphic                    4.11.7
 django-select2                        8.4.8
 django-filer                          3.6.0
-django-fsm-2                          4.2.4
+django-fsm-2                          4.3.0
 ====================================  ============
 
 Верхние границы в ``pyproject.toml`` должны исключать следующую линию,
-которая ещё не проходила характеризацию: Django 5.3, DRF 3.19,
-django-mptt 0.21, django-polymorphic 4.12, django-select2 8.5,
-django-filer 3.7, django-fsm-2 4.3. Модуль не импортирует Django: его
+которая ещё не проходила характеризацию: Django 6.2, DRF 3.19,
+django-mptt 0.23, django-polymorphic 4.12, django-select2 8.5,
+django-filer 3.7, django-fsm-2 4.4. Модуль не импортирует Django: его
 можно вызывать до ``django.setup()`` из scripts/check.sh.
 """
 
@@ -39,13 +39,13 @@ except ImportError:  # pragma: no cover - Python 3.7 и старше
 
 #: Распределение -> исключающая версия следующей непроверенной линии.
 TARGET_UPPER_BOUNDS = {
-    'django': '5.3',
+    'django': '6.2',
     'djangorestframework': '3.19',
-    'django-mptt': '0.21',
+    'django-mptt': '0.23',
     'django-polymorphic': '4.12',
     'django-select2': '8.5',
     'django-filer': '3.7',
-    'django-fsm-2': '4.3',
+    'django-fsm-2': '4.4',
 }
 
 #: Импортируемый модуль для каждой зависимости матрицы (адаптер).

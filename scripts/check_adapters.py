@@ -38,6 +38,7 @@ def configure():
             }
         },
         DEFAULT_AUTO_FIELD='django.db.models.AutoField',
+        EDW_APP_LABEL='edw_adapters_check',
         STATIC_URL='/static/',
     )
 

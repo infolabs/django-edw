@@ -14,10 +14,10 @@ import pytest
 
 
 MATRIX_VERSIONS = {
-    'Django': '5.2.18',
+    'Django': '6.1.4',
     'djangorestframework': '3.18.3',
     'django-bitfield': '2.4.0',
-    'djangorestframework-bulk': '0.3.0a1',
+    'djangorestframework-bulk': '0.3.0a2',
     'django-filter': '26.2',
 }
 

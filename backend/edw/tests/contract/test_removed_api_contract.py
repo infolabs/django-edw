@@ -30,6 +30,7 @@ REMOVED_API_PATTERNS = (
     ('ugettext*', re.compile(r'\bugettext(?:_lazy|_noop)?\b')),
     ('force_text / smart_text', re.compile(r'\b(?:force_text|smart_text)\b')),
     ('Signal(providing_args=...)', re.compile(r'providing_args\s*=')),
+    ('django.views.i18n.javascript_catalog', re.compile(r'\b(?:null_)?javascript_catalog\b')),
 )
 
 
@@ -97,6 +98,16 @@ def test_multiselect_field_flatchoices_and_to_python_on_django5():
 def test_retired_storefront_auth_modules_are_absent():
     for mod_name in ('edw.forms.auth', 'edw.views.auth', 'edw.urls.auth', 'edw.rest.serializers.auth'):
         assert importlib.util.find_spec(mod_name) is None, f'{mod_name} should be removed'
+
+
+def test_javascript_catalog_view_works_on_django6():
+    from django.test import RequestFactory
+    from django.views.i18n import JavaScriptCatalog
+
+    request = RequestFactory().get('/admin/jsi18n/')
+    response = JavaScriptCatalog.as_view(packages=['edw'])(request)
+    assert response.status_code == 200
+    assert 'javascript' in response['Content-Type']
 
 
 def test_no_removed_api_in_product_code():

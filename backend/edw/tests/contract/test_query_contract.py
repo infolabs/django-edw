@@ -158,10 +158,21 @@ def test_inner_join_with_raw_subquery(entity_types):
 
 def test_left_join_with_raw_subquery(entity_types):
     alpha, beta, gamma = _entities()
-    inner_qs = ContractEntity.objects.raw(str(
-        ContractEntity.objects.filter(pk=alpha.pk).values('id').query
-    ))
+    inner_qs = ContractEntity.objects.raw(
+        'SELECT id FROM {} WHERE name = %s'.format(ContractEntity._meta.db_table),
+        ['Alpha'],
+    )
     joined = ContractEntity.objects.left_join(inner_qs, 'id', 'id', 'joined_entities')
+    compiler = joined.query.get_compiler(using=joined.db)
+    custom_joins = [
+        clause for clause in joined.query.alias_map.values()
+        if clause.__class__.__name__ == 'CustomJoin'
+    ]
+    assert len(custom_joins) == 1
+    join_sql, join_params = custom_joins[0].as_sql(compiler, compiler.connection)
+    assert isinstance(join_params, tuple)
+    assert join_params == ('Alpha',)
+    assert 'LEFT OUTER JOIN' in join_sql
     assert _names(joined) == ['Alpha', 'Beta', 'Gamma']
 
 

@@ -11,9 +11,10 @@ class CustomJoin(Join):
     """
     JOIN по произвольному подзапросу (SQL-строка + параметры).
 
-    Контракт компилятора Django 4.2/5.2 требует от элемента alias_map:
+    Контракт компилятора Django 5.2/6.1 требует от элемента alias_map:
     ``table_name``, ``table_alias``, ``parent_alias``, ``join_type``,
-    ``join_field``, ``nullable``, ``filtered_relation``, ``as_sql()`` и
+    ``join_field``, ``nullable``, ``filtered_relation``, ``as_sql()`` (с
+    возвратом ``params`` кортежем ``tuple`` в Django 6.0+) и
     ``relabeled_clone()``. Для «сырого» подзапроса Django не может вывести
     колонки связи из ``join_field.get_joining_fields()``, поэтому пары колонок
     задаются явно (``join_cols``), а дополнительные условия JOIN — через
@@ -64,7 +65,7 @@ class CustomJoin(Join):
         params = []
         sql = []
         params.extend(self.subquery_params)
-        qn = compiler.quote_name_unless_alias
+        qn = getattr(compiler, 'quote_name', None) or compiler.quote_name_unless_alias
         qn2 = connection.ops.quote_name
         alias_str = '' if self.table_alias == self.table_name else (' %s' % qn(self.table_alias))
         sql.append('%s (%s)%s ON (' % (self.join_type, self.table_name, alias_str))
@@ -84,7 +85,7 @@ class CustomJoin(Join):
             sql.append(' AND (%s)' % extra_sql)
             params.extend(extra_params)
         sql.append(')')
-        return ' '.join(sql), params
+        return ' '.join(sql), tuple(params)
 
     def relabeled_clone(self, change_map):
         new_parent_alias = change_map.get(self.parent_alias, self.parent_alias)

@@ -82,7 +82,7 @@ class Patient(Entity):
 ```
 
 - **Гарантии ORM (`EntityQuerySet.group_by` и `alike`)**:
-  - Чистый Django 5.2 ORM (`Subquery` + `OuterRef`) без устаревшего `extra()` и без конфликтов `GROUP BY` с полиморфными/связанными аннотациями дочерних таблиц.
+  - Чистый Django 5.2 / 6.1 ORM (`Subquery` + `OuterRef`) без устаревшего `extra()` и без конфликтов `GROUP BY` с полиморфными/связанными аннотациями дочерних таблиц.
   - **Защита пустых ключей от склейки**: записи с `NULL` или `""` в ключе группировки получают индивидуальный токен `__singleton__:<pk>` и остаются одиночными карточками.
   - **Приоритетный выбор представителя**: в каждой группе выбирается детерминированный представитель по `(_group_rep_priority ASC, created_at DESC, pk DESC)` (например, Пробанд в семейном трио) и аннотируется точный размер группы `group_size = Count('pk', distinct=True)`.
 - **REST-контракт (`/entities/`, `/pivot/`, `/facet-counts/`)**:
@@ -178,7 +178,7 @@ class Patient(Entity):
 
 ## 3. Инварианты безопасности массовых операций (`R1–R5`)
 
-В проектах, где включены запись (`read_only=False`) и пакетные операции ([InfLabs `djangorestframework-bulk` `0.3.0a1`](https://github.com/infolabs/django-rest-framework-bulk/tree/e39983cb549ddc5245e726ab26261e318964258a)), ядро `django-edw` обеспечивает fail-closed барьеры, покрытые **204 обязательными runtime-тестами**:
+В проектах, где включены запись (`read_only=False`) и пакетные операции ([InfLabs `djangorestframework-bulk` `0.3.0a2`](https://github.com/infolabs/django-rest-framework-bulk/tree/1c38f85f80d857cc5c8ce311e4bbe718acb46955)), ядро `django-edw` обеспечивает fail-closed барьеры, покрытые **204 обязательными runtime-тестами**:
 
 1. **`R1` — Запрет массового `DELETE` по умолчанию (Default-Deny)**: Пакетное удаление коллекции без явно разрешённого фильтра области видимости и прав на удаление блокируется.
 2. **`R2` — Привязка к родительскому scope вложенного URL**: Во вложенных маршрутах (`/terms/<parent_pk>/children/`, `/data-marts/<mart_pk>/entities/`) тело запроса и query-параметры не могут подменить родителя или витрину из URL.

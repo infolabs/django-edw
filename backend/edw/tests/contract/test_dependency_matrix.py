@@ -52,11 +52,20 @@ def test_dependency_matrix_rejects_unverified_lines():
 
 
 def test_django_and_drf_upper_bounds_replaced():
-    """Старые границы Django<4.0 и DRF без границы заменены матрицей G0.1."""
+    """Старые границы Django<4.0 и DRF без границы заменены матрицей G0.1 (Django 5.2–6.1)."""
     declared = matrix.declared_by_name(matrix.load_declared_requirements())
     assert declared['django'].specifier.contains('5.2.18')
+    assert declared['django'].specifier.contains('6.1.4')
+    assert not declared['django'].specifier.contains('6.2')
     assert declared['djangorestframework'].specifier.contains('3.18.3')
     assert not declared['django'].specifier.contains('4.0')
+
+
+def test_edw_app_config_pins_default_auto_field():
+    """В Django 6.0+ глобальный DEFAULT_AUTO_FIELD стал BigAutoField; EdwConfig фиксирует AutoField."""
+    from edw.apps import EdwConfig
+
+    assert EdwConfig.default_auto_field == 'django.db.models.AutoField'
 
 
 def test_django_fsm_is_replaced_by_django_fsm_2():

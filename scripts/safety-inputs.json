@@ -8,17 +8,17 @@
   },
   "expected_provider": {
     "distribution": "djangorestframework-bulk",
-    "version": "0.3.0a1",
-    "source_sha": "e39983cb549ddc5245e726ab26261e318964258a",
-    "wheel_sha256": "31a26a30dbd525ca3f3620e4deaf379112548b709076de0c0e162a9d026819d6",
+    "version": "0.3.0a2",
+    "source_sha": "1c38f85f80d857cc5c8ce311e4bbe718acb46955",
+    "wheel_sha256": "5bf6247b7d95524c7f66fbfaae2a5cbe20411301c7db6e85f5c1847b0f870450",
     "module": "rest_framework_bulk"
   },
   "matrix": {
     "python": "3.12.3",
-    "Django": "5.2.18",
+    "Django": "6.1.4",
     "djangorestframework": "3.18.3",
     "django-bitfield": "2.4.0",
-    "djangorestframework-bulk": "0.3.0a1",
+    "djangorestframework-bulk": "0.3.0a2",
     "django-filter": "26.2"
   },
   "tools_roots": [
