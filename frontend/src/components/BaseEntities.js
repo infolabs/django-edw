@@ -8,6 +8,7 @@ import List from 'components/BaseEntities/List';
 import Tile from 'components/BaseEntities/Tile';
 import Map from 'components/BaseEntities/Map';
 import YMap from 'components/BaseEntities/YMap';
+import EntitiesSkeleton from 'components/EntitiesSkeleton';
 import parseRequestParams from 'utils/parseRequestParams';
 import cookieKey from '../utils/hashUtils';
 import { getDatamartsData } from '../utils/locationHash';
@@ -179,13 +180,23 @@ class BaseEntities extends Component {
         component_name = view_components[0];
     }
 
-    if (!component_name)
+    if (!component_name) {
+      if (loading && list.length === 0) {
+        const entry = (entry_points && entry_points[entry_point_id]) || {};
+        const preferred = this.getCookiePreferences().view_component || entry.view_component || 'tile';
+        const skeletonMode = preferred === 'list' || preferred === 'table' ? preferred : 'tile';
+        return <EntitiesSkeleton mode={skeletonMode} />;
+      }
       return <div/>;
+    }
 
     const templates = this._resolveTemplates();
     const TemplateComponent = templates[component_name];
-    if (!TemplateComponent)
+    if (!TemplateComponent) {
+      if (loading && list.length === 0)
+        return <EntitiesSkeleton mode="tile" />;
       return <div/>;
+    }
 
     return React.createElement(TemplateComponent, {
       ref: this.setTemplateRef,

@@ -10,7 +10,9 @@ import assert from 'node:assert/strict';
 
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { createStore } from 'redux';
 
+import rootReducer from 'reducers';
 import Root from 'components/Root';
 import DataMartsList from 'components/DataMartsList';
 import List from 'components/BaseEntities/List';
@@ -230,6 +232,80 @@ export default function regressionsTest() {
   assert.match(simListHtml, /class="ex-similarity-badge"/);
   assert.ok(simListHtml.includes('86%'));
   assert.equal(typeof GroupTitle, 'object');
+
+  // 7. Cold-start skeleton preloader (BaseEntities before view_component metadata,
+  // TermsTree before LOAD_TERMS_TREE, Statistics spinner, and List/Table empty loading).
+  const coldStore = createStore(rootReducer);
+  coldStore.dispatch({ type: NOTIFY_LOADING_TERMS });
+  coldStore.dispatch({ type: NOTIFY_LOADING_ENTITIES });
+  const coldRootHtml = renderToStaticMarkup(
+    React.createElement(Root, {
+      store: coldStore,
+      dom_attrs: fakeDomAttrs({
+        'data-entry-points': JSON.stringify(entryPoints),
+        'data-selected-entry-point-id': String(ENTRY_POINT_ID),
+      }),
+    })
+  );
+  assert.match(coldRootHtml, /ex-state-skeleton/, 'Холодный старт витрины не показал skeleton-прелоадер');
+  assert.match(coldRootHtml, /ex-skeleton-tile/, 'Холодный старт BaseEntities без view_component не отрисовал плитки-скелетоны');
+  assert.match(coldRootHtml, /ex-skeleton-term/, 'Холодный старт TermsTree не отрисовал скелетоны фасетов');
+  assert.match(coldRootHtml, /ex-statistic-loading/, 'Холодный старт Statistics не отрисовал индикатор загрузки');
+
+  const coldListHtml = renderWithStore(
+    coldStore,
+    React.createElement(List, {
+      items: [],
+      actions: {},
+      loading: true,
+      descriptions: state.entities.descriptions,
+      meta: {},
+    })
+  );
+  assert.match(coldListHtml, /ex-skeleton-list-item/);
+
+  const coldTableHtml = renderWithStore(
+    coldStore,
+    React.createElement(Table, {
+      items: [],
+      actions: {},
+      loading: true,
+      descriptions: state.entities.descriptions,
+      meta: { extra: { table_titles: { entity_name: 'Название', short_marks: 'Метки' } } },
+    })
+  );
+  assert.match(coldTableHtml, /ex-skeleton-table-row/);
+
+  // Failure transitions must clear skeleton states immediately (never stuck).
+  coldStore.dispatch({ type: FAIL_LOADING_TERMS });
+  coldStore.dispatch({ type: FAIL_LOADING_ENTITIES });
+  const failedColdHtml = renderToStaticMarkup(
+    React.createElement(Root, {
+      store: coldStore,
+      dom_attrs: fakeDomAttrs({
+        'data-entry-points': JSON.stringify(entryPoints),
+        'data-selected-entry-point-id': String(ENTRY_POINT_ID),
+      }),
+    })
+  );
+  assert.doesNotMatch(failedColdHtml, /ex-state-skeleton/, 'Skeleton остался висеть после FAIL_LOADING_*');
+
+  // Subsequent loading when items are already rendered must keep real items (no skeleton flash).
+  store.dispatch({ type: NOTIFY_LOADING_ENTITIES });
+  const warmLoadingHtml = renderWithStore(
+    store,
+    React.createElement(List, {
+      items: state.entities.items.objects,
+      actions: {},
+      loading: true,
+      descriptions: state.entities.descriptions,
+      meta: state.entities.items.meta,
+    })
+  );
+  assert.match(warmLoadingHtml, /ex-state-loading/);
+  assert.doesNotMatch(warmLoadingHtml, /ex-state-skeleton/, 'Повторная загрузка поверх готовых данных сбросилась в skeleton');
+  assert.ok(warmLoadingHtml.includes(ENTITY_NAMES.first));
+  store.dispatch({ type: FAIL_LOADING_ENTITIES });
 
   return 'regressions';
 }

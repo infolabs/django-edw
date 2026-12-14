@@ -1,4 +1,5 @@
 import React, { Component } from 'react';
+import { renderListSkeletonItems } from 'components/EntitiesSkeleton';
 import ListItemMixin from './ListItemMixin';
 
 
@@ -15,21 +16,31 @@ export default class List extends Component {
 
   render() {
     const { items = [], actions, loading, descriptions, meta } = this.props;
-    const entities_class = loading ? 'entities list-items ex-state-loading' : 'entities list-items';
+    const isColdLoading = Boolean(loading && items.length === 0);
+    const entities_class = loading
+      ? (isColdLoading ? 'entities list-items ex-state-loading ex-state-skeleton' : 'entities list-items ex-state-loading')
+      : 'entities list-items';
 
     return (
-      <div className={entities_class} ref={this.setAreaRef}>
-        {items.map((child, i) => (
-          <ListItem
-            key={child.id != null ? child.id : i}
-            data={child}
-            actions={actions}
-            loading={loading}
-            descriptions={descriptions}
-            position={i}
-            meta={meta}
-          />
-        ))}
+      <div
+        className={entities_class}
+        ref={this.setAreaRef}
+        role={isColdLoading ? 'status' : undefined}
+        aria-busy={loading ? 'true' : undefined}
+      >
+        {isColdLoading
+          ? renderListSkeletonItems()
+          : items.map((child, i) => (
+              <ListItem
+                key={child.id != null ? child.id : i}
+                data={child}
+                actions={actions}
+                loading={loading}
+                descriptions={descriptions}
+                position={i}
+                meta={meta}
+              />
+            ))}
       </div>
     );
   }

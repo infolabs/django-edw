@@ -1,4 +1,5 @@
 import React, { Component } from 'react';
+import { renderTableSkeletonRows } from 'components/EntitiesSkeleton';
 import TableItemMixin from 'components/BaseEntities/TableItemMixin';
 
 
@@ -27,24 +28,36 @@ export default class Table extends Component {
   render() {
     const { items = [], actions, loading, descriptions, meta } = this.props;
     const rawTitles = (meta && meta.extra && meta.extra.table_titles) || {};
+    const colCount = Math.max(1, Object.keys(rawTitles).length || 4);
     const table_titles = this.render_table_headers(rawTitles);
+    const isColdLoading = Boolean(loading && items.length === 0);
+    const wrapClass = loading
+      ? (isColdLoading ? 'ex-base-table ex-state-loading ex-state-skeleton' : 'ex-base-table ex-state-loading')
+      : 'ex-base-table';
 
     return (
-      <div className="ex-base-table" ref={this.setAreaRef}>
+      <div
+        className={wrapClass}
+        ref={this.setAreaRef}
+        role={isColdLoading ? 'status' : undefined}
+        aria-busy={loading ? 'true' : undefined}
+      >
         <table className="table">
           {table_titles}
           <tbody>
-            {items.map((child, i) => (
-              <TableItem
-                key={child.id != null ? child.id : i}
-                data={child}
-                actions={actions}
-                loading={loading}
-                descriptions={descriptions}
-                position={i}
-                meta={meta}
-              />
-            ))}
+            {isColdLoading
+              ? renderTableSkeletonRows(colCount)
+              : items.map((child, i) => (
+                  <TableItem
+                    key={child.id != null ? child.id : i}
+                    data={child}
+                    actions={actions}
+                    loading={loading}
+                    descriptions={descriptions}
+                    position={i}
+                    meta={meta}
+                  />
+                ))}
           </tbody>
         </table>
       </div>

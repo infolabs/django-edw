@@ -84,8 +84,19 @@ class TermsTree extends PureComponent {
       {details, tagged, expanded, infoExpanded, realPotential} = terms,
       {loading} = terms.tree;
 
+    const hasTerms = Boolean(term && Array.isArray(term.children) && term.children.length > 0);
+    const isColdLoading = Boolean(loading && !hasTerms);
+
     let tree = null;
-    if (term) {
+    if (isColdLoading) {
+      const skeletonWidths = ['76%', '62%', '84%', '54%', '70%'];
+      tree = skeletonWidths.map((width, idx) => (
+        <li key={`skeleton-term-${idx}`} className="ex-skeleton-term" aria-hidden="true">
+          <span className="ex-skeleton-box ex-skeleton-term__icon" />
+          <span className="ex-skeleton-box ex-skeleton-term__label" style={{width}} />
+        </li>
+      ));
+    } else if (term) {
       tree = (
         <TermsTreeItem
           key={term.id ?? 'root'}
@@ -100,10 +111,16 @@ class TermsTree extends PureComponent {
       );
     }
 
-    const ul_class = loading ? 'terms-tree ex-state-loading' : 'terms-tree';
+    const ul_class = loading
+      ? (isColdLoading ? 'terms-tree ex-state-loading ex-state-skeleton' : 'terms-tree ex-state-loading')
+      : 'terms-tree';
 
     return (
-      <ul className={ul_class}>
+      <ul
+        className={ul_class}
+        role={isColdLoading ? 'status' : undefined}
+        aria-busy={loading ? 'true' : undefined}
+      >
         {tree}
       </ul>
     );

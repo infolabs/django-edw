@@ -1,4 +1,5 @@
 import React, { Component } from 'react';
+import { renderTileSkeletonItems } from 'components/EntitiesSkeleton';
 import TileItemMixin from './TileItemMixin';
 
 
@@ -15,20 +16,30 @@ export default class Tile extends Component {
 
   render() {
     const { items = [], actions, loading, descriptions, meta } = this.props;
-    const entities_class = loading ? 'entities ex-tiles ex-state-loading' : 'entities ex-tiles';
+    const isColdLoading = Boolean(loading && items.length === 0);
+    const entities_class = loading
+      ? (isColdLoading ? 'entities ex-tiles ex-state-loading ex-state-skeleton' : 'entities ex-tiles ex-state-loading')
+      : 'entities ex-tiles';
 
     return (
-      <ul className={entities_class} ref={this.setAreaRef}>
-        {items.map((child, i) => (
-          <TileItem
-            key={child.id != null ? child.id : i}
-            data={child}
-            actions={actions}
-            descriptions={descriptions}
-            position={i}
-            meta={meta}
-          />
-        ))}
+      <ul
+        className={entities_class}
+        ref={this.setAreaRef}
+        role={isColdLoading ? 'status' : undefined}
+        aria-busy={loading ? 'true' : undefined}
+      >
+        {isColdLoading
+          ? renderTileSkeletonItems()
+          : items.map((child, i) => (
+              <TileItem
+                key={child.id != null ? child.id : i}
+                data={child}
+                actions={actions}
+                descriptions={descriptions}
+                position={i}
+                meta={meta}
+              />
+            ))}
       </ul>
     );
   }

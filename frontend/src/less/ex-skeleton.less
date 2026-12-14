@@ -1,0 +1,183 @@
+/*
+ * Skeleton preloader & loading indicators for DataMart cold start and updates
+ */
+
+@keyframes ex-skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes ex-spinner-rotate {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.ex-skeleton-box {
+  display: block;
+  border-radius: 4px;
+  background-color: #eef1f5;
+  background-image: linear-gradient(
+    90deg,
+    #eef1f5 0%,
+    #f7f9fc 45%,
+    #e4e9f0 65%,
+    #eef1f5 100%
+  );
+  background-size: 250% 100%;
+  animation: ex-skeleton-shimmer 1.5s ease-in-out infinite;
+}
+
+.ex-skeleton-item {
+  pointer-events: none;
+  user-select: none;
+}
+
+.ex-skeleton-line {
+  height: 12px;
+  width: 88%;
+  margin-bottom: 8px;
+
+  &--title {
+    height: 15px;
+    width: 74%;
+    margin-bottom: 10px;
+  }
+
+  &--meta {
+    height: 11px;
+    width: 58%;
+    margin-bottom: 8px;
+  }
+
+  &--short {
+    width: 44%;
+    margin-bottom: 0;
+  }
+}
+
+.ex-skeleton-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.ex-skeleton-chip {
+  display: inline-block;
+  height: 18px;
+  width: 72px;
+  border-radius: 10px;
+
+  &--short {
+    width: 52px;
+  }
+}
+
+.ex-skeleton-tile {
+  .ex-catalog-item-block {
+    min-height: 170px;
+  }
+
+  &__thumb {
+    width: 100%;
+    height: 84px;
+    border-radius: 4px;
+    margin-bottom: 12px;
+  }
+}
+
+.ex-skeleton-list-item {
+  width: 100%;
+  display: block;
+  margin-right: 0;
+
+  .ex-catalog-item-block {
+    padding: 14px 16px;
+  }
+}
+
+.ex-base-table {
+  transition: opacity 0.3s linear;
+
+  &.ex-state-loading {
+    opacity: 0.45;
+  }
+
+  &.ex-state-skeleton {
+    opacity: 1;
+    transition: none;
+  }
+}
+
+.ex-skeleton-table-row {
+  td {
+    padding: 12px 10px;
+    vertical-align: middle;
+  }
+
+  .ex-skeleton-line {
+    margin-bottom: 0;
+  }
+}
+
+.terms-tree.ex-state-skeleton {
+  padding-left: 8px;
+}
+
+.ex-skeleton-term {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  list-style: none;
+  pointer-events: none;
+
+  &__icon {
+    width: 13px;
+    height: 13px;
+    border-radius: 3px;
+    flex-shrink: 0;
+  }
+
+  &__label {
+    height: 12px;
+    border-radius: 4px;
+  }
+}
+
+.ex-statistic-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #6b7280;
+  font-size: 12px;
+}
+
+.ex-spinner {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border: 2px solid rgba(107, 114, 128, 0.25);
+  border-top-color: #4b5563;
+  border-radius: 50%;
+  animation: ex-spinner-rotate 0.75s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ex-skeleton-box {
+    animation: none;
+    background-image: none;
+  }
+
+  .ex-spinner {
+    animation: none;
+  }
+}
