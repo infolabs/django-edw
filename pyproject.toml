@@ -28,7 +28,7 @@ classifiers = [
 ]
 dependencies = [
     # Матрица G0.runtime: обязательные пакеты, проверяемые runtime safety gate.
-    "Django==5.2.18",
+    "Django==5.2.20",
     "djangorestframework==3.18.3",
     "django-bitfield==2.4.0",
     # InfLabs fork 0.3.0a1 (exact commit e39983cb...), не PyPI 0.2.1.
