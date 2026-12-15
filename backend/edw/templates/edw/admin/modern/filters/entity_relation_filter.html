@@ -1,0 +1,40 @@
+{% for choice in choices %}
+<div class="ef-section ef-relation-block" id="entity-relation-filter"
+     data-lookup-url="{{ choice.lookup_url }}"
+     data-selected-subj="{{ choice.selected_subj }}"
+     data-selected-term="{{ choice.selected_term }}">
+  <div class="ef-head">
+    <h3 class="ef-title">{{ title }}</h3>
+    {% if choice.has_selection %}
+    <a href="{{ choice.clear_url }}" class="ef-clear" title="Сбросить фильтр отношения">Сбросить</a>
+    {% endif %}
+  </div>
+  {% if choice.relation_terms %}
+  <div class="ef-rel-term-wrap">
+    <select id="ef-rel-term" class="ef-search ef-rel-select" aria-label="Тип отношения">
+      <option value="">Все типы отношений</option>
+      {% for tid, tname in choice.relation_terms %}
+      <option value="{{ tid }}"{% if choice.selected_term == tid|stringformat:"s" %} selected{% endif %}>{{ tname }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  {% endif %}
+  <div class="ef-rel-input-wrap">
+    <input type="search" id="ef-rel-input" class="ef-search"
+           value="{{ choice.selected_subj }}"
+           placeholder="ID или название объекта / автора…"
+           autocomplete="off" aria-label="Объект отношения">
+    <div id="ef-rel-dropdown" class="ef-rel-dropdown" hidden></div>
+  </div>
+  <div class="ef-rel-tools">
+    <button type="button" id="ef-rel-pick-btn" class="ef-icon-btn" title="Показать список объектов">🔍</button>
+    <button type="button" id="ef-rel-clear-btn" class="ef-icon-btn ef-icon-clear" title="Очистить поле"{% if not choice.selected_subj %} hidden{% endif %}>✖</button>
+    {% if choice.subject_label %}
+    <span id="ef-rel-badge" class="ef-rel-badge">{{ choice.subject_label }}</span>
+    {% else %}
+    <span id="ef-rel-badge" class="ef-rel-badge" hidden></span>
+    {% endif %}
+  </div>
+  <button type="button" id="ef-rel-submit" class="ef-rel-submit-btn">Найти</button>
+</div>
+{% endfor %}

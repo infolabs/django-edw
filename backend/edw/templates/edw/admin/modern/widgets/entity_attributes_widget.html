@@ -1,0 +1,86 @@
+<div class="edw-entity-attrs-wrap">
+  <input type="hidden" name="{{ field_name }}" value="{{ payload_json }}" data-role="payload-input">
+
+  <section class="edw-card-subsection" id="edw-marks-section">
+    <h3 class="edw-card-subsection-title">Дополнительные характеристики или метки</h3>
+    <table class="edw-inline-table">
+      <thead>
+        <tr>
+          <th style="width:36%;">Характеристика или метка</th>
+          <th style="width:34%;">Текущее значение</th>
+          <th style="width:22%;">Класс представления</th>
+          <th style="width:8%;">Удалить?</th>
+        </tr>
+      </thead>
+      <tbody data-role="marks-tbody"></tbody>
+    </table>
+    <div class="edw-inline-footer">
+      <button type="button" data-role="add-mark" class="edw-add-row-btn">+ Добавить ещё Дополнительная характеристика или метка</button>
+    </div>
+  </section>
+
+  <section class="edw-card-subsection" id="edw-relations-section">
+    <h3 class="edw-card-subsection-title">Отношения (связи EntityRelation)</h3>
+    <table class="edw-inline-table">
+      <thead>
+        <tr>
+          <th style="width:34%;">Отношение</th>
+          <th style="width:42%;">Цель</th>
+          <th style="width:16%;">Переход</th>
+          <th style="width:8%;">Удалить?</th>
+        </tr>
+      </thead>
+      <tbody data-role="relations-tbody"></tbody>
+    </table>
+    <div class="edw-inline-footer">
+      <button type="button" data-role="add-relation" class="edw-add-row-btn">+ Добавить ещё Отношение</button>
+    </div>
+
+    {% if backward_relations %}
+    <div class="edw-sys-terms-box">
+      <details open>
+        <summary style="cursor:pointer;font-weight:700;">Входящие обратные отношения ({{ backward_relations|length }} — только для чтения)</summary>
+        <table class="edw-inline-table" style="margin-top:.5rem;">
+          <thead>
+            <tr>
+              <th>Направление</th>
+              <th>Отношение</th>
+              <th>Тип объекта</th>
+              <th>Связанный объект</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for rel in backward_relations %}
+            <tr>
+              <td><span class="edw-badge">Входящее (обратное)</span></td>
+              <td>{{ rel.term_name }}</td>
+              <td>{{ rel.type_label }}</td>
+              <td><a href="{{ rel.admin_url }}">#{{ rel.entity_id }} · {{ rel.label }}</a></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </details>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="edw-card-subsection" id="edw-datamarts-section">
+    <h3 class="edw-card-subsection-title">Связанные витрины данных</h3>
+    <table class="edw-inline-table">
+      <thead>
+        <tr>
+          <th style="width:62%;">Витрина данных</th>
+          <th style="width:30%;">Карточка витрины</th>
+          <th style="width:8%;">Удалить?</th>
+        </tr>
+      </thead>
+      <tbody data-role="datamarts-tbody"></tbody>
+    </table>
+    <div class="edw-inline-footer">
+      <button type="button" data-role="add-datamart" class="edw-add-row-btn">+ Добавить ещё Связанная витрина данных</button>
+    </div>
+  </section>
+
+  <script type="application/json" data-role="config">{{ config_json|safe }}</script>
+</div>

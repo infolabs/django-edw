@@ -1,0 +1,20 @@
+{% for choice in choices %}
+<div class="ef-section">
+  <div class="ef-head">
+    <h3 class="ef-title">{{ title }}{% if choice.selected_count %} <span class="ef-count">({{ choice.selected_count }})</span>{% endif %}</h3>
+    <a id="clear_rubric_filter" class="ef-clear{% if not choice.has_selection %} is-idle{% endif %}" href="{{ choice.clear_url }}">Сбросить всё</a>
+  </div>
+  <div class="ef-search-wrap">
+    <input type="search" id="ef-term-search" class="ef-search" placeholder="Быстрый поиск термина…" aria-label="Поиск термина в фильтре" autocomplete="off">
+  </div>
+  <div class="filter_tree">
+    <div id="entity-terms-tree" class="tree-widget ef-tree-widget"
+         data-tree-url="{{ choice.tree_url }}"
+         data-selected="{{ choice.selected_csv }}"
+         data-clear-url="{{ choice.clear_url }}">
+      <div id="ef-tree-root" role="tree" aria-label="Фильтр по дереву терминов"></div>
+      <div id="ef-search-results" hidden></div>
+    </div>
+  </div>
+</div>
+{% endfor %}

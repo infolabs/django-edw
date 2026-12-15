@@ -20,6 +20,28 @@ const TermsTreeItemInfo = React.memo(function TermsTreeItemInfo({
     }
   }, [expanded, loadedDetail, term.url, actions]);
 
+  const wrapRef = React.useRef(null);
+
+  useEffect(() => {
+    if (!expanded) return undefined;
+    const onDocDown = (ev) => {
+      if (wrapRef.current && !wrapRef.current.contains(ev.target)) {
+        actions.hideInfo(term);
+      }
+    };
+    const onKey = (ev) => {
+      if (ev.key === 'Escape') {
+        actions.hideInfo(term);
+      }
+    };
+    document.addEventListener('mousedown', onDocDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [expanded, term, actions]);
+
   const handleIconClick = useCallback((e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -43,22 +65,30 @@ const TermsTreeItemInfo = React.memo(function TermsTreeItemInfo({
     : term.short_description;
 
   return (
-    <span className="ex-description-wrapper">
-      <i
-        className="ex-icon-info"
-        title="Info"
+    <span ref={wrapRef} className="ex-description-wrapper dm-info-wrap">
+      <button
+        type="button"
+        className={`dm-term-info-btn${expanded ? ' is-active' : ''}`}
+        title={term.short_description || term.name}
+        aria-expanded={expanded ? 'true' : 'false'}
         onClick={handleIconClick}
-      />
-      <div className={expanded ? 'ex-baloon ex-baloon-show' : 'ex-baloon ex-baloon-hide'}>
-        <div className="ex-arrow"/>
-        <button
-          type="button"
-          className="ex-close"
-          onClick={handleCloseClick}
-        >
-          ×
-        </button>
-        <p>{description}</p>
+      >
+        <i className="ex-icon-info" aria-hidden="true">i</i>
+      </button>
+      <div className={expanded ? 'ex-baloon dm-info-popover ex-baloon-show' : 'ex-baloon dm-info-popover ex-baloon-hide'}>
+        <div className="ex-arrow" />
+        <div className="dm-info-popover-head">
+          <span className="dm-info-popover-title">{term.name}</span>
+          <button
+            type="button"
+            className="ex-close dm-info-popover-close"
+            onClick={handleCloseClick}
+            aria-label="Закрыть"
+          >
+            ×
+          </button>
+        </div>
+        <div className="dm-info-popover-body">{description}</div>
       </div>
     </span>
   );

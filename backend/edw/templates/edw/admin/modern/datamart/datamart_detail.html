@@ -1,0 +1,221 @@
+{% extends 'admin/base_site.html' %}{% load static %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'edw/admin/modern/datamart_terms.css' %}?v=4"><link rel="stylesheet" href="{% static 'edw/admin/modern/edw_select2.css' %}?v=4">{% endblock %}
+{% block extrahead %}{{ block.super }}<script defer src="{% static 'edw/admin/modern/datamart_terms.js' %}?v=4"></script><script defer src="{% static 'edw/admin/modern/edw_select2.js' %}?v=4"></script>{% endblock %}
+{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Начало</a> › <a href="{{ list_url }}">Витрины данных</a> › {{ title }}</div>{% endblock %}
+{% block content %}
+<div id="content-main">
+  {% if mart %}
+  <section class="module" style="padding:12px 14px;margin-bottom:16px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+      <div>
+        <strong>Путь:</strong> <code>{{ mart.path }}</code> ·
+        <strong>Синоним:</strong> <code>{{ mart.slug }}</code> ·
+        <strong>Объектов в выборке:</strong> {{ preview_page.paginator.count }}
+        {% if has_permission_model %}
+          {% if perm_badges %} · <strong>Владельцы:</strong> {{ perm_badges|join:', ' }}{% else %} · <strong>Доступ:</strong> общая витрина{% endif %}
+        {% endif %}
+        {% if term_badges %}<div style="margin-top:4px;font-size:.83rem;"><strong>Термины:</strong> {{ term_badges|join:', ' }}</div>{% endif %}
+        {% if rel_badges %}<div style="margin-top:2px;font-size:.83rem;"><strong>Отношения:</strong> {{ rel_badges|join:'; ' }}</div>{% endif %}
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a href="/edw/api/data-marts/{{ mart.pk }}/entities/" target="_blank" rel="noopener" class="button" style="padding:6px 12px;">EDW API ↗</a>
+        <a href="/edw/api/data-marts/{{ mart.pk }}/entities/?format=json" target="_blank" rel="noopener" class="button" style="padding:6px 12px;">JSON ↗</a>
+        {% if filter_url %}<a href="{{ filter_url }}" class="button default" style="padding:6px 12px;">Открыть выборку в «Объектах хранилища» →</a>{% endif %}
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
+  <form method="post" action="{{ request.path }}" id="datamart-admin-form" data-is-add="{{ mart|yesno:'0,1' }}" novalidate>
+    {% csrf_token %}
+    {{ form.relations_json }}
+    {% if has_permission_model %}{{ form.permissions_json }}{% endif %}
+    {% if form.non_field_errors %}<div class="errornote">{{ form.non_field_errors }}</div>{% endif %}
+
+    <section class="module" style="margin-bottom:18px;">
+      <h2>{% if mart %}Параметры витрины данных{% else %}Создание витрины данных{% endif %}</h2>
+      <fieldset class="module aligned" style="margin-bottom:0;">
+        <div class="form-row">
+          {{ form.parent_id.errors }}
+          <div>
+            {{ form.parent_id.label_tag }} {{ form.parent_id }}
+            {% if form.parent_id.help_text %}<div class="help">{{ form.parent_id.help_text }}</div>{% endif %}
+          </div>
+        </div>
+
+        <div class="form-row">
+          {{ form.name.errors }}
+          <div>{{ form.name.label_tag }} {{ form.name }}</div>
+        </div>
+
+        <div class="form-row">
+          {{ form.slug.errors }}
+          <div>
+            {{ form.slug.label_tag }} {{ form.slug }}
+            {% if form.slug.help_text %}<div class="help">{{ form.slug.help_text }}</div>{% endif %}
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div>
+            <label>Путь:</label>
+            <div class="readonly" style="padding-top:4px;">
+              {% if mart %}<code>{{ mart.path }}</code>{% else %}<span style="opacity:.72;">Рассчитывается автоматически из родительской витрины и синонима</span>{% endif %}
+            </div>
+          </div>
+        </div>
+
+        <div class="form-row dm-grid-2col">
+          <div>
+            {{ form.view_component.errors }}
+            {{ form.view_component.label_tag }} {{ form.view_component }}
+          </div>
+          <div>
+            {{ form.ordering.errors }}
+            {{ form.ordering.label_tag }} {{ form.ordering }}
+          </div>
+        </div>
+
+        <div class="form-row dm-grid-2col">
+          <div>
+            {{ form.limit.errors }}
+            {{ form.limit.label_tag }} {{ form.limit }}
+            {% if form.limit.help_text %}<div class="help">{{ form.limit.help_text }}</div>{% endif %}
+          </div>
+          <div>
+            {{ form.view_class.errors }}
+            {{ form.view_class.label_tag }} {{ form.view_class }}
+            {% if form.view_class.help_text %}<div class="help">{{ form.view_class.help_text }}</div>{% endif %}
+          </div>
+        </div>
+
+        <div class="form-row">
+          {{ form.active.errors }}
+          <div class="checkbox-row">{{ form.active }} {{ form.active.label_tag }}</div>
+        </div>
+
+        <div class="form-row">
+          {{ form.system_flags.errors }}
+          <div>
+            <label>Системные флаги:</label>
+            <div class="dm-flags-inline">{{ form.system_flags }}</div>
+          </div>
+        </div>
+
+        <div class="form-row">
+          {{ form.signed_terms.errors }}
+          <div>{{ form.signed_terms.label_tag }} {{ form.signed_terms }}</div>
+        </div>
+
+        <div class="form-row">
+          {{ form.description.errors }}
+          <div>{{ form.description.label_tag }} {{ form.description }}</div>
+        </div>
+      </fieldset>
+    </section>
+
+    {% if has_permission_model %}
+    <section class="module dm-inline-group" id="dm-permissions-inline"
+             data-lookup-url="{{ user_lookup_url }}"
+             data-initial="{{ initial_permissions_json }}">
+      <h2>Разрешения витрин данных</h2>
+      <div class="dm-inline-help">
+        Если строки не добавлены — витрина общая. При назначении пользователей витрина в <code>/edw/api/data-marts/</code> передаёт матрицу полномочий <code>can_add / can_change / can_delete</code>.
+      </div>
+      <table class="dm-inline-table">
+        <thead>
+          <tr>
+            <th style="width:46%;">Пользователь</th>
+            <th class="dm-col-center">Может добавлять</th>
+            <th class="dm-col-center">Может изменять</th>
+            <th class="dm-col-center">Может удалять</th>
+            <th class="dm-col-center" style="width:88px;">Удалить?</th>
+          </tr>
+        </thead>
+        <tbody data-role="perm-rows"></tbody>
+      </table>
+      <div class="add-row dm-add-row">
+        <button type="button" class="dm-add-inline-btn" data-role="add-perm">＋ Добавить еще Разрешение витрины данных</button>
+      </div>
+    </section>
+    {% endif %}
+
+    <section class="module dm-inline-group" id="dm-relations-inline"
+             data-lookup-url="{{ entity_lookup_url }}"
+             data-relation-terms="{{ relation_terms_json }}"
+             data-directions="{{ directions_json }}"
+             data-initial="{{ initial_relations_json }}">
+      <h2>Отношения</h2>
+      <div class="dm-inline-help">
+        Отбор объектов по рёбрам графа <code>EntityRelation</code> (несколько строк объединяются по логическому «И», внутри строки субъекты объединяются по «ИЛИ»).
+      </div>
+      <table class="dm-inline-table">
+        <thead>
+          <tr>
+            <th style="width:27%;">Отношение</th>
+            <th style="width:21%;">Тип направления связи</th>
+            <th>Субъекты</th>
+            <th class="dm-col-center" style="width:88px;">Удалить?</th>
+          </tr>
+        </thead>
+        <tbody data-role="rel-rows"></tbody>
+      </table>
+      <div class="add-row dm-add-row">
+        <button type="button" class="dm-add-inline-btn" data-role="add-rel">＋ Добавить еще Отношение витрины данных</button>
+      </div>
+    </section>
+
+    <div class="submit-row dm-submit-bar">
+      <div class="dm-submit-left">
+        {% if mart and can_delete %}
+        <button type="submit" name="_action" value="delete" class="deletelink button dm-delete-btn" onclick="return confirm('Удалить витрину данных «{{ mart.name|escapejs }}»?');">Удалить</button>
+        {% endif %}
+        <a href="{{ list_url }}" class="button cancel-link" style="padding:7px 14px;">← К списку витрин</a>
+      </div>
+      <div class="dm-submit-right">
+        <input type="submit" name="_action" value="save_continue" class="default" style="display:none;">
+        <button type="submit" name="_action" value="save_add" class="button">Сохранить и добавить другую витрину</button>
+        <button type="submit" name="_action" value="save_continue" class="button">Сохранить и продолжить редактирование</button>
+        <button type="submit" name="_action" value="save" class="button default">СОХРАНИТЬ</button>
+      </div>
+    </div>
+  </form>
+
+  {% if preview_page %}
+  <section class="module" style="margin-top:18px;">
+    <h2>Объекты витрины (показано {{ preview_page.start_index }}–{{ preview_page.end_index }} из {{ preview_page.paginator.count }})</h2>
+    <table style="width:100%;">
+      <thead>
+        <tr>
+          <th scope="col">ID</th>
+          <th scope="col">Объект хранилища</th>
+          <th scope="col">Тип</th>
+          <th scope="col">Активен</th>
+          <th scope="col">Карточка</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in preview_page %}
+        <tr>
+          <th scope="row">{{ item.id }}</th>
+          <td>{{ item.label }}</td>
+          <td>{{ item.type_label }}</td>
+          <td>{{ item.active|yesno:'да,нет' }}</td>
+          <td><a href="{{ item.card_url }}">Открыть карточку № {{ item.id }}</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5">По условиям витрины объекты не найдены.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if preview_page.paginator.num_pages > 1 %}
+    <div class="paginator" style="padding:10px 12px;">
+      {% if preview_page.has_previous %}<a href="?p={{ preview_page.previous_page_number }}">← Назад</a>{% endif %}
+      <span>Страница {{ preview_page.number }} из {{ preview_page.paginator.num_pages }}</span>
+      {% if preview_page.has_next %}<a href="?p={{ preview_page.next_page_number }}">Далее →</a>{% endif %}
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

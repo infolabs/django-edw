@@ -1,0 +1,52 @@
+<div class="dm-terms-widget"
+     id="dm-terms-widget-{{ field_name }}"
+     data-field-name="{{ field_name }}"
+     data-tree-url="{{ tree_url }}"
+     data-indicators-url="{{ indicators_url }}"
+     data-selected="{{ selected_csv }}"
+     data-initial-items="{{ selected_items_json }}">
+  <div class="dm-terms-hidden" data-role="hidden-inputs">
+    {% for item in selected_items %}
+      <input type="hidden" name="{{ field_name }}" value="{{ item.signed_id|default:item.id }}">
+    {% endfor %}
+  </div>
+
+  <div class="dm-terms-toolbar">
+    <div class="dm-terms-search-box">
+      <input type="search"
+             id="id_{{ field_name }}"
+             class="dm-terms-search"
+             data-role="search"
+             placeholder="Быстрый поиск термина по названию, пути или ID… (Alt + клик или [−] — исключить)"
+             aria-label="Поиск термина витрины данных"
+             autocomplete="off">
+    </div>
+    <div class="dm-terms-summary">
+      <span class="dm-terms-count" data-role="count">Выбрано: {{ selected_items|length }}</span>
+      <button type="button"
+              class="dm-terms-clear"
+              data-role="clear"
+              {% if not selected_items %}hidden{% endif %}>Сбросить всё</button>
+    </div>
+  </div>
+
+  <div class="dm-terms-chips" data-role="chips" {% if not selected_items %}hidden{% endif %}>
+    {% for item in selected_items %}
+      <span class="dm-term-chip{% if item.excluded %} is-excluded{% endif %}" data-term-id="{{ item.id }}" title="{{ item.path }}">
+        <button type="button"
+                class="dm-term-chip-polarity{% if item.excluded %} is-exclude{% else %} is-include{% endif %}"
+                data-flip-id="{{ item.id }}"
+                title="{% if item.excluded %}Исключено — нажмите, чтобы включить (✓){% else %}Включено — нажмите, чтобы исключить (−){% endif %}">{% if item.excluded %}−{% else %}✓{% endif %}</button>
+        <span class="dm-term-chip-text">{{ item.label }}</span>
+        <button type="button" class="dm-term-chip-rm" data-remove-id="{{ item.id }}" aria-label="Убрать {{ item.label }}">×</button>
+      </span>
+    {% endfor %}
+  </div>
+
+  <div class="dm-terms-tree-panel">
+    <div class="dm-terms-tree-root" data-role="tree-root" role="tree" aria-label="Дерево терминов витрины данных">
+      <div class="dm-terms-loading">Загрузка дерева терминов…</div>
+    </div>
+    <div class="dm-terms-search-results" data-role="search-results" hidden></div>
+  </div>
+</div>

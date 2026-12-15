@@ -1,0 +1,102 @@
+{% extends 'admin/base_site.html' %}{% load static %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'edw/admin/modern/theme_tree.css' %}?v=4"><link rel="stylesheet" href="{% static 'edw/admin/modern/edw_select2.css' %}?v=4">{% endblock %}
+{% block extrahead %}{{ block.super }}{% if form %}<script defer src="{% static 'edw/admin/modern/theme_parent.js' %}?v=4"></script><script defer src="{% static 'edw/admin/modern/edw_select2.js' %}?v=4"></script>{% endif %}{% endblock %}
+{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Начало</a> › <a href="{{ changelist_url }}">Тематическая модель</a> › {% if node %}{{ node.name }}{% else %}{{ title }}{% endif %}</div>{% endblock %}
+{% block content %}<div id="theme-admin">
+<form method="post" action="{{ request.path }}" class="theme-editor" data-is-add="{{ node|yesno:'0,1' }}">
+  {% csrf_token %}
+  {% if delete_confirm %}
+    <h2>Удаление термина «{{ node.name }}»</h2>
+    <p>Удалить термин <strong>«{{ node.name }}»</strong> (<code>{{ node.path }}</code>)? Термин с дочерними узлами или системным флагом «Запрет удаления» удалить нельзя.</p>
+    {% if error %}<p class="errornote" role="alert">{{ error }}</p>{% endif %}
+    <input type="hidden" name="confirm" value="yes">
+    <div class="submit-row">
+      <button type="submit" class="deletelink button" style="background:#ba2121;color:#fff;">Подтвердить удаление</button>
+      <a href="{{ node_change_url }}" class="button cancel-link" style="padding:7px 14px;">Отмена</a>
+    </div>
+  {% else %}
+    {% if node %}
+    <div class="theme-saved" style="align-items:center;justify-content:space-between;">
+      <div style="display:flex;align-items:center;gap:.55rem;flex-wrap:wrap;">
+        <strong>Сохранённые параметры:</strong>
+        {% include 'edw/admin/modern/term/theme_kind.html' with k=meta.kind only %}
+        {% include 'edw/admin/modern/term/theme_flags.html' with flags=meta.flags only %}
+        <span>Активность: <strong>{{ node.active|yesno:'да,нет' }}</strong></span>
+        <span>· Путь: <code>{{ node.path }}</code></span>
+      </div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;">
+        <a href="{{ entity_filter_url }}" class="button" style="padding:5px 10px;">Объекты с этим термином ({{ matched_entities_count }}) →</a>
+        {% if appendable %}<a href="{{ add_child_url }}" class="button" style="padding:5px 10px;">＋ Добавить подтермин</a>{% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    {% if form.non_field_errors %}<div class="errornote" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+
+    <div class="submit-row">
+      <button type="submit" name="after" value="tree" class="default">СОХРАНИТЬ</button>
+      <button type="submit" name="after" value="edit">Сохранить и продолжить редактирование</button>
+      <button type="submit" name="after" value="add">Сохранить и добавить другой термин</button>
+      {% if can_delete %}<a class="deletelink" href="{{ delete_url }}">Удалить</a>{% endif %}
+    </div>
+
+    <fieldset class="module aligned">
+      <div class="form-row" id="parent-widget"
+           data-lookup-url="{{ parent_lookup_url }}"
+           {% if node %}data-exclude-id="{{ node.pk }}"{% endif %}>
+        <label for="id_parent_id">{{ form.parent_id.label }}:</label>
+        {{ form.parent_id.errors }}
+        <div class="theme-parent-controls">
+          {{ form.parent_id }}
+          <button type="button" id="parent-picker-toggle" class="theme-lookup-btn" aria-expanded="false" aria-controls="parent-picker-panel" hidden>🔍 Найти / Дерево</button>
+          <button type="button" id="parent-top-btn" class="theme-lookup-btn secondary" hidden>Верхний уровень (корень)</button>
+          <span class="theme-parent-resolved" id="parent-resolved"{% if not parent %} hidden{% endif %}>
+            <a id="parent-card" href="{% if parent %}{{ parent_change_url }}{% else %}#{% endif %}" data-pattern="{{ change_pattern }}">{% if parent %}{{ parent.name }}{% endif %}</a>
+            <span class="theme-parent-path" id="parent-path">{% if parent %}({{ parent.path }}){% endif %}</span>
+            · <a id="parent-add" href="{{ add_url }}{% if parent %}?parent={{ parent.pk }}{% endif %}">Добавить дочерний к родителю</a>
+          </span>
+          <span role="status" id="parent-status" class="theme-parent-status">{% if not parent and node %}Корневой термин верхнего уровня{% endif %}</span>
+        </div>
+        <span class="helptext">{{ form.parent_id.help_text }}</span>
+        <div id="parent-picker-panel" class="theme-picker-panel" hidden>
+          <div class="theme-picker-toolbar">
+            <input type="search" id="parent-search" placeholder="Поиск родителя по названию, пути, синониму или № ID..." autocomplete="off">
+            <button type="button" id="parent-picker-close" class="secondary">Закрыть</button>
+          </div>
+          <div id="parent-search-results" class="theme-picker-results" hidden></div>
+          <div id="parent-lazy-tree" class="theme-picker-tree" aria-label="Дерево выбора родителя"></div>
+        </div>
+      </div>
+
+      <div class="form-row">{{ form.name.errors }}<div>{{ form.name.label_tag }} {{ form.name }}</div></div>
+      <div class="form-row">{{ form.slug.errors }}<div>{{ form.slug.label_tag }} {{ form.slug }}<span class="helptext">{{ form.slug.help_text }}</span></div></div>
+      <div class="form-row">
+        <strong>Путь:</strong> {% if node %}<code>{{ node.path }}</code>{% else %}Будет рассчитан автоматически при сохранении.{% endif %}
+        <p class="help">При смене родителя или синонима пути потомков пересчитываются автоматически.</p>
+      </div>
+      <div class="form-row">
+        <div class="checkbox-row">{{ form.active.errors }}{{ form.active }} {{ form.active.label_tag }}</div>
+      </div>
+      <div class="form-row">
+        <fieldset><legend>{{ form.attributes.label }}</legend>{{ form.attributes.errors }}{{ form.attributes }}</fieldset>
+      </div>
+      <div class="form-row">{{ form.semantic_rule.errors }}<div>{{ form.semantic_rule.label_tag }} {{ form.semantic_rule }}</div></div>
+      <div class="form-row">{{ form.specification_mode.errors }}<div>{{ form.specification_mode.label_tag }} {{ form.specification_mode }}</div></div>
+      <div class="form-row">{{ form.view_class.errors }}<div>{{ form.view_class.label_tag }} {{ form.view_class }}<span class="helptext">{{ form.view_class.help_text }}</span></div></div>
+      <div class="form-row">{{ form.description.errors }}<div>{{ form.description.label_tag }} {{ form.description }}<span class="helptext">{{ form.description.help_text }}</span></div></div>
+      <div class="form-row">
+        <fieldset><legend>{{ form.system_flags.label }}</legend>{{ form.system_flags.errors }}{{ form.system_flags }}</fieldset>
+        <p class="help">Флаг «Запрет смены родителя» блокирует перенос термина к другому родителю, но позволяет менять порядок следования среди соседних терминов одного уровня.</p>
+      </div>
+    </fieldset>
+
+    <div class="submit-row">
+      <button type="submit" name="after" value="tree" class="default">СОХРАНИТЬ</button>
+      <button type="submit" name="after" value="edit">Сохранить и продолжить редактирование</button>
+      <button type="submit" name="after" value="add">Сохранить и добавить другой термин</button>
+      {% if can_delete %}<a class="deletelink" href="{{ delete_url }}">Удалить</a>{% endif %}
+    </div>
+  {% endif %}
+  <p class="theme-back-link"><a href="{{ changelist_url }}">← К тематической модели</a></p>
+</form>
+</div>{% endblock %}

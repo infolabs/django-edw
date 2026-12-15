@@ -1,0 +1,136 @@
+{% extends "admin/base_site.html" %}{% load static %}
+{% block extrastyle %}{{ block.super }}
+<link rel="stylesheet" href="{% static 'edw/admin/modern/entity_bulk_action.css' %}?v=4">
+<link rel="stylesheet" href="{% static 'edw/admin/modern/edw_select2.css' %}?v=4">
+{% endblock %}
+{% block extrahead %}{{ block.super }}
+{{ form.media }}
+<script defer src="{% static 'edw/admin/modern/entity_bulk_action.js' %}?v=4"></script>
+<script defer src="{% static 'edw/admin/modern/edw_select2.js' %}?v=4"></script>
+{% endblock %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Начало</a>
+  › <a href="{{ cancel_url }}">{{ model_plural_title }}</a>
+  › {{ title }}
+</div>
+{% endblock %}
+
+{% block content %}
+{% if action_hint %}<p class="bulk-subtitle">{{ action_hint }}</p>{% endif %}
+
+{% if form.non_field_errors %}
+<div class="errornote" role="alert">
+  {% for err in form.non_field_errors %}<div>{{ err }}</div>{% endfor %}
+</div>
+{% endif %}
+
+<div class="bulk-summary-grid" aria-label="Сводка выбранной выборки объектов">
+  <section class="bulk-card">
+    <h2>Выбранная выборка EDW</h2>
+    <div class="bulk-total-line">
+      <span class="bulk-total-num">{{ preview.pks|length }}</span>
+      <span>объектов к обработке</span>
+      {% if select_across == '1' %}
+      <span class="bulk-badge bulk-badge-across">Выбраны все страницы фильтра</span>
+      {% endif %}
+      {% if preview.capped %}
+      <span class="bulk-badge bulk-badge-warn">Ограничено лимитом пакета ({{ preview.pks|length }} из {{ preview.total }})</span>
+      {% endif %}
+    </div>
+    <ul class="bulk-pill-list">
+      {% for item in preview.type_summary %}
+      <li class="bulk-pill"><span>{{ item.label }}:</span> <strong>{{ item.count }}</strong></li>
+      {% empty %}
+      <li class="bulk-pill">Объекты не найдены</li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+
+<form method="post" action="" id="edw-bulk-action-form">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="{{ action_name }}">
+  <input type="hidden" name="apply_bulk" value="1">
+  <input type="hidden" name="select_across" value="{{ select_across }}">
+  {% for sid in selected_ids %}
+  <input type="hidden" name="{{ action_checkbox_name }}" value="{{ sid }}">
+  {% endfor %}
+
+  <section class="module bulk-form-module">
+    <h2>Параметры массовой операции</h2>
+    <div class="bulk-form-body">
+      {% for field in form %}
+      <div class="bulk-field-row{% if enable_choice_filter and field.name != 'mode' %} bulk-choice-scroll{% endif %}"
+           id="bulk-row-{{ field.name }}"
+           {% if enable_choice_filter and field.name != 'mode' %}data-bulk-choice-scroll="1"{% endif %}>
+        <label class="bulk-field-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+        {% if field.errors %}
+        <ul class="errorlist">{% for err in field.errors %}<li>{{ err }}</li>{% endfor %}</ul>
+        {% endif %}
+
+        {% if enable_choice_filter and field.name != 'mode' %}
+        <div class="bulk-choice-toolbar">
+          <input type="search" class="bulk-choice-search" data-bulk-choice-search placeholder="Быстрый фильтр по названию или пути...">
+          <button type="button" class="bulk-btn-mini" data-bulk-choice-select-visible>Отметить видимые</button>
+          <button type="button" class="bulk-btn-mini" data-bulk-choice-clear>Снять выделение</button>
+          <span class="bulk-choice-counter" data-bulk-choice-counter></span>
+        </div>
+        {% endif %}
+
+        <div class="bulk-field-control">{{ field }}</div>
+
+        {% if field.help_text %}
+        <div class="bulk-field-help">{{ field.help_text }}</div>
+        {% endif %}
+
+        {% if show_relation_picker and field.name == 'target_ids_text' %}
+        <div class="bulk-rel-picker" id="bulk-relation-picker" data-lookup-url="{{ lookup_url }}">
+          <div id="bulk-target-chips" class="bulk-target-chips" aria-live="polite"></div>
+          <p class="bulk-rel-picker-title">Поиск целевого объекта EDW (персона, публикация, страница, шаблон или #ID):</p>
+          <div class="bulk-rel-search-bar">
+            <input type="search" id="bulk-rel-search" class="bulk-choice-search" placeholder="Введите название, ФИО или ID объекта...">
+          </div>
+          <ul id="bulk-rel-results" class="bulk-rel-results" hidden></ul>
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <div class="bulk-submit-row">
+    <button type="submit" class="bulk-submit-btn">{{ submit_label|default:"Выполнить массовую операцию" }}</button>
+    <a href="{{ cancel_url }}" class="bulk-cancel-link">Отмена</a>
+  </div>
+</form>
+
+{% if preview.samples %}
+<details class="bulk-samples-details" {% if preview.samples|length <= 10 %}open{% endif %}>
+  <summary>Предпросмотр объектов выборки (показаны первые {{ preview.samples|length }} из {{ preview.pks|length }})</summary>
+  <div class="bulk-samples-table-wrap">
+    <table class="bulk-samples-table">
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Тип объекта</th>
+          <th>Наименование</th>
+          <th>Активен</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in preview.samples %}
+        <tr>
+          <td><a href="{{ row.change_url }}">{{ row.id }}</a></td>
+          <td>{{ row.type_label }}</td>
+          <td>{{ row.label }}</td>
+          <td>{% if row.active %}Да{% else %}Скрыт{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</details>
+{% endif %}
+{% endblock %}

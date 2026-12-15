@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="active" viewBox="0 0 20 20"><path d="M10 2v7M6.3 4.5a6.9 6.9 0 1 0 7.4 0"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="characteristic" viewBox="0 0 20 20"><path d="M7 5h10M7 10h10M7 15h10"/><path d="M3 5h.2M3 10h.2M3 15h.2" stroke-width="3"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="mark" viewBox="0 0 20 20"><path d="M2.5 3h7l8 8-6.5 6.5-8.5-8.5z"/><circle cx="6.7" cy="6.7" r="1"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="relation" viewBox="0 0 20 20"><path d="m7 12-1 1a3.2 3.2 0 0 1-4.5-4.5L5.3 4.7A3.2 3.2 0 0 1 10 5m3 3 1-1a3.2 3.2 0 0 1 4.5 4.5l-3.8 3.8a3.2 3.2 0 0 1-4.7-.3M6.8 7.3l6.4 5.4"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="system" viewBox="0 0 20 20"><path d="m10 2 8.2 15H1.8zM10 7v4M10 14h.01"/></symbol>
+</svg>

@@ -167,16 +167,36 @@ class TaggedItems {
     this.items = [];
     this.prevItems = [];
     this.cache = {};
+    this.excluded = {};
+    this.baseline = {};
     this.entities_ignore = true;
 
     this.json2tagged(json);
     this.json2cache(json);
   }
 
-  createFromJson(json = []) {
+  createFromJson(json = [], excludedIds = [], prevBaseline = null) {
     const next = new TaggedItems();
     next.json2tagged(json);
     next.json2cache(json);
+    if (prevBaseline && Object.keys(prevBaseline).length > 0) {
+      next.baseline = {...prevBaseline};
+    } else {
+      for (const pk of next.items) {
+        if (pk > 0)
+          next.baseline[pk] = true;
+      }
+    }
+    if (Array.isArray(excludedIds)) {
+      for (const rawExcl of excludedIds) {
+        const apk = Math.abs(parseInt(rawExcl, 10));
+        if (apk > 0) {
+          next.excluded[apk] = true;
+          if (next.items.indexOf(-apk) < 0)
+            next.items.push(-apk);
+        }
+      }
+    }
     return next;
   }
 
@@ -185,6 +205,8 @@ class TaggedItems {
     ret.items = this.items.slice();
     ret.prevItems = this.prevItems.slice();
     ret.cache = {...this.cache};
+    ret.excluded = {...this.excluded};
+    ret.baseline = {...this.baseline};
     return ret;
   }
 
@@ -218,8 +240,9 @@ class TaggedItems {
   }
 
   isInCache() {
-    for (const pk of this.items) {
-      if (!this.cache[parseInt(pk, 10)])
+    for (const rawPk of this.items) {
+      const pk = parseInt(rawPk, 10);
+      if (pk > 0 && !this.cache[pk])
         return false;
     }
     return true;
@@ -246,11 +269,40 @@ class TaggedItems {
     const ret = this.copy();
     ret.entities_ignore = item.isLimbOrAnd() && !item.is_leaf;
 
+    if (ret.excluded[item.id]) {
+      ret._clearExclude(item.id);
+      return ret;
+    }
+
     if (ret[item.id])
       ret.untag(item);
     else
       ret.tag(item);
 
+    return ret;
+  }
+
+  _clearExclude(pk) {
+    delete this.excluded[pk];
+    const negIdx = this.items.indexOf(-pk);
+    if (negIdx > -1)
+      this.items.splice(negIdx, 1);
+  }
+
+  toggleExclude(item) {
+    if (!item || item.id == null || item.isLimbOrAnd())
+      return this;
+    const ret = this.copy();
+    ret.entities_ignore = false;
+    if (ret.excluded[item.id]) {
+      ret._clearExclude(item.id);
+    } else {
+      if (ret[item.id])
+        ret.untag(item);
+      ret.excluded[item.id] = true;
+      if (ret.items.indexOf(-item.id) < 0)
+        ret.items.push(-item.id);
+    }
     return ret;
   }
 
@@ -264,13 +316,31 @@ class TaggedItems {
   resetTerm(item) {
     const ret = this.copy();
     ret.entities_ignore = false;
+    ret._clearExclude(item.id);
     for (const child of item.children || [])
       ret.untag(child);
 
     return ret;
   }
 
+  resetAll(treeHash = {}) {
+    const ret = this.copy();
+    ret.entities_ignore = false;
+    for (const key of Object.keys(ret.excluded)) {
+      ret._clearExclude(parseInt(key, 10));
+    }
+    for (const key of Object.keys(treeHash)) {
+      const node = treeHash[key];
+      if (node && !node.isLimbOrAnd() && !ret.baseline[node.id] && ret[node.id]) {
+        ret.untag(node);
+      }
+    }
+    return ret;
+  }
+
   tag(item) {
+    if (item && item.id != null)
+      this._clearExclude(item.id);
     if (item.parent && item.parent.semantic_rule !== termConsts.SEMANTIC_RULE_AND)
       this[item.id] = true;
 
@@ -285,6 +355,8 @@ class TaggedItems {
   }
 
   untag(item) {
+    if (item && item.id != null)
+      this._clearExclude(item.id);
     if (!item.isLimbOrAnd())
       this[item.id] = false;
     const index = this.items.indexOf(item.id);
@@ -301,7 +373,21 @@ class TaggedItems {
   }
 
   isAnyTagged(arr = []) {
-    return arr.some((el) => Boolean(this[el.id]));
+    return arr.some((el) => Boolean(this[el.id] || this.excluded[el.id]) || this.isAnyTagged(el.children || []));
+  }
+
+  hasTaggedDescendant(item) {
+    return (item.children || []).some((ch) => Boolean(this[ch.id]) || this.hasTaggedDescendant(ch));
+  }
+
+  isExcludedOrAncestorExcluded(item) {
+    if (!item || item.id == null)
+      return false;
+    if (this.excluded[item.id])
+      return true;
+    if (item.parent && !item.parent.isLimbOrAnd())
+      return this.isExcludedOrAncestorExcluded(item.parent);
+    return false;
   }
 
   isAncestorTagged(item) {
@@ -349,6 +435,14 @@ class ExpandedItems {
 
   toggle(item) {
     if (!item.isLimbOrAnd())
+      return this;
+    const next = Object.assign(new ExpandedItems([]), this);
+    next[item.id] = !this[item.id];
+    return next;
+  }
+
+  toggleAny(item) {
+    if (!item || item.id == null)
       return this;
     const next = Object.assign(new ExpandedItems([]), this);
     next[item.id] = !this[item.id];
@@ -461,18 +555,22 @@ function requested(state = new Requested(), action) {
 }
 
 
-function tagged(state = new TaggedItems(), action) {
+function tagged(state = new TaggedItems(), action, treeState) {
   switch (action.type) {
     case termConsts.LOAD_TERMS_TREE:
-      return new TaggedItems().createFromJson(action.json);
+      return new TaggedItems().createFromJson(action.json, action.excludedIds, state && state.baseline);
     case termConsts.RELOAD_TERMS_TREE:
       return state.setCache(action.json);
     case termConsts.TOGGLE_TERM:
       return state.toggle(action.term);
+    case termConsts.TOGGLE_EXCLUDE_TERM:
+      return state.toggleExclude(action.term);
     case termConsts.RESET_TERM:
       return state.resetTerm(action.term);
     case termConsts.RESET_BRANCH:
       return state.resetBranch(action.term);
+    case termConsts.RESET_ALL_TERMS:
+      return state.resetAll(treeState && treeState.hash);
     case termConsts.SET_PREV_TAGGED_ITEMS:
       return state.setPrevTagged();
     default:
@@ -489,6 +587,8 @@ function expanded(state = new ExpandedItems([]), action) {
       return state.reload(action.json);
     case termConsts.TOGGLE_TERM:
       return state.toggle(action.term);
+    case termConsts.TOGGLE_EXPAND_TERM:
+      return state.toggleAny(action.term);
     default:
       return state;
   }
@@ -526,16 +626,64 @@ const filters = (state = {active: false}, action) => {
 };
 
 
-const terms = combineReducers({
+const filterQuery = (state = '', action) => {
+  switch (action.type) {
+    case termConsts.SET_TREE_FILTER_QUERY:
+      return String(action.query || '');
+    default:
+      return state;
+  }
+};
+
+
+const baseTerms = combineReducers({
   tree,
   details,
   requested,
-  tagged,
   expanded,
   infoExpanded,
   realPotential,
   filters,
+  filterQuery,
 });
+
+
+function terms(state = {}, action) {
+  const nextBase = baseTerms(
+    state
+      ? {
+          tree: state.tree,
+          details: state.details,
+          requested: state.requested,
+          expanded: state.expanded,
+          infoExpanded: state.infoExpanded,
+          realPotential: state.realPotential,
+          filters: state.filters,
+          filterQuery: state.filterQuery,
+        }
+      : undefined,
+    action
+  );
+  const nextTagged = tagged(state ? state.tagged : undefined, action, nextBase.tree);
+  if (
+    state &&
+    nextTagged === state.tagged &&
+    nextBase.tree === state.tree &&
+    nextBase.details === state.details &&
+    nextBase.requested === state.requested &&
+    nextBase.expanded === state.expanded &&
+    nextBase.infoExpanded === state.infoExpanded &&
+    nextBase.realPotential === state.realPotential &&
+    nextBase.filters === state.filters &&
+    nextBase.filterQuery === state.filterQuery
+  ) {
+    return state;
+  }
+  return {
+    ...nextBase,
+    tagged: nextTagged,
+  };
+}
 
 
 export default terms;

@@ -1,0 +1,120 @@
+{% extends 'admin/base_site.html' %}{% load static %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'edw/admin/modern/theme_tree.css' %}?v=4"><link rel="stylesheet" href="{% static 'edw/admin/modern/datamart_terms.css' %}?v=4">{% endblock %}
+{% block extrahead %}{{ block.super }}{% if mode == 'tree' and not rebuild_confirm %}<script defer src="{% static 'edw/admin/modern/theme_tree.js' %}?v=4"></script>{% endif %}{% endblock %}
+{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Начало</a> › {% if rebuild_confirm %}<a href="{{ changelist_url }}">Витрины данных</a> › Перестроить дерево{% else %}Витрины данных{% endif %}</div>{% endblock %}
+{% block content %}
+<div id="theme-admin">
+  {% if rebuild_confirm %}
+  <form method="post" action="{{ request.path }}" class="theme-editor">
+    {% csrf_token %}
+    <p>Пересчитать уровни, границы MPTT и пути <code>path</code> дерева витрин данных по текущим связям с родителями и сбросить кэш EDW?</p>
+    {% if error %}<p class="errornote" role="alert">{{ error }}</p>{% endif %}
+    <input type="hidden" name="confirm" value="yes">
+    <div class="submit-row">
+      <button type="submit" class="default">Подтвердить перестроение</button>
+      <a href="{{ changelist_url }}" class="button cancel-link" style="padding:7px 14px;">Отмена</a>
+    </div>
+  </form>
+  {% else %}
+  <div class="theme-header-bar">
+    <nav class="theme-tools" aria-label="Управление деревом витрин">
+      <a href="{{ add_url }}">Добавить витрину данных ＋</a>
+      {% if mode == 'tree' %}<a href="?view=grid{% if q %}&amp;q={{ q|urlencode }}{% endif %}">В виде сетки</a>{% else %}<a href="?view=tree{% if q %}&amp;q={{ q|urlencode }}{% endif %}">В виде дерева</a>{% endif %}
+      <a href="{{ rebuild_url }}">Перестроить дерево</a>
+    </nav>
+  </div>
+
+  <form method="get" class="theme-search">
+    <input type="hidden" name="view" value="{{ mode }}">
+    <label for="dm-query">Поиск по названию, синониму, пути или классу</label>
+    <input type="search" name="q" maxlength="100" id="dm-query" value="{{ q }}">
+    <button type="submit">Найти</button>
+    {% if q %} <a href="?view={{ mode }}">Сбросить</a>{% endif %}
+  </form>
+
+  <div id="theme-move-status" class="theme-move-status" role="status" aria-live="polite" hidden></div>
+
+  {% if not rows %}
+    <p>Витрины данных не найдены.</p>
+  {% elif mode == 'tree' %}
+    <div aria-label="Дерево витрин данных" id="theme-tree"
+         data-forest="1"
+         data-entity-kind="datamart"
+         data-max-depth="12"
+         data-move-pattern="{{ move_pattern }}">{% include 'edw/admin/modern/datamart/datamart_nodes.html' with nodes=roots %}</div>
+  {% else %}
+    <div class="results">
+      <table id="result_list" style="width:100%;">
+        <thead>
+          <tr>
+            <th scope="col">ID</th>
+            <th scope="col">Витрина / путь дерева</th>
+            <th scope="col">Термины отбора</th>
+            <th scope="col">Отношения</th>
+            {% if has_permission_model %}<th scope="col">Разрешения</th>{% endif %}
+            <th scope="col">Выдача API</th>
+            <th scope="col">Объектов</th>
+            <th scope="col">Статус</th>
+            <th scope="col">Действия</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rows %}
+          <tr>
+            <th scope="row"><a href="{{ r.detail_url }}">{{ r.id }}</a></th>
+            <td>
+              <div style="padding-left:{{ r.indent_px }}px;">
+                {% if r.level > 0 %}<span style="opacity:.55;margin-right:4px;">↳</span>{% endif %}
+                <a href="{{ r.detail_url }}"><strong>{{ r.name }}</strong></a>
+                {% for vc in r.view_classes %}<span class="dm-pill">{{ vc }}</span>{% endfor %}
+                <div style="font-size:.77rem;opacity:.76;margin-top:2px;"><code>{{ r.path }}</code></div>
+                {% if r.description %}<div style="font-size:.78rem;opacity:.8;margin-top:2px;">{{ r.description }}</div>{% endif %}
+                {% if r.flag_badges %}
+                  <div style="font-size:.73rem;opacity:.72;margin-top:2px;">Ограничения: {{ r.flag_badges|join:', ' }}</div>
+                {% endif %}
+              </div>
+            </td>
+            <td>{% if r.terms %}{{ r.terms|join:', ' }}{% else %}—{% endif %}</td>
+            <td>{% if r.relations %}{% for rel in r.relations %}<div style="margin-bottom:2px;">{{ rel }}</div>{% endfor %}{% else %}—{% endif %}</td>
+            {% if has_permission_model %}
+            <td>
+              {% if r.permissions %}
+                {% for p in r.permissions %}<div><code>{{ p }}</code></div>{% endfor %}
+              {% else %}
+                <span style="opacity:.72;font-size:.81rem;">Общая</span>
+              {% endif %}
+            </td>
+            {% endif %}
+            <td style="font-size:.8rem;">
+              <div>{{ r.view_component }}</div>
+              <div style="opacity:.75;">{{ r.ordering }}{% if r.limit %} · по {{ r.limit }}{% endif %}</div>
+            </td>
+            <td><strong>{{ r.entity_count }}</strong></td>
+            <td>{% if r.active %}Активна{% else %}<span style="opacity:.65;">Отключена</span>{% endif %}</td>
+            <td style="white-space:nowrap;">
+              <div><a href="{{ r.filter_url }}">В хранилище →</a></div>
+              <div>
+                <a href="/edw/api/data-marts/{{ r.id }}/entities/" target="_blank" rel="noopener" style="font-size:.78rem;">EDW API ↗</a> ·
+                <a href="/edw/api/data-marts/{{ r.id }}/entities/?format=json" target="_blank" rel="noopener" style="font-size:.78rem;">JSON ↗</a>
+              </div>
+              {% if r.add_child_url %}<div><a href="{{ r.add_child_url }}" style="font-size:.78rem;">＋ Подвитрина</a></div>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+
+  <section class="theme-legend" aria-labelledby="dm-legend-title">
+    <h2 id="dm-legend-title">Условные обозначения</h2>
+    <div class="legend-line">
+      <b>Параметры</b>
+      <span class="legend-flag"><svg aria-hidden="true" width="16" height="16"><use href="{% static 'edw/admin/modern/theme-indicators.svg' %}#active"></use></svg>Активность</span>
+      <span class="legend-flag"><svg aria-hidden="true" width="16" height="16"><use href="{% static 'edw/admin/modern/theme-indicators.svg' %}#system"></use></svg>Системные флаги</span>
+    </div>
+    <p class="legend-help">Перетаскивайте витрины за пунктирную плашку слева для объединения в разделы или смены порядка. Кнопка «В виде сетки» открывает сводную таблицу терминов, отношений и выдачи API.</p>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

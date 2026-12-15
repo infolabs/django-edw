@@ -1,0 +1,98 @@
+{% extends 'admin/base_site.html' %}{% load static %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'edw/admin/modern/theme_tree.css' %}?v=4">{% endblock %}
+{% block extrahead %}{{ block.super }}{% if mode == 'tree' and not rebuild_confirm %}<script defer src="{% static 'edw/admin/modern/theme_tree.js' %}?v=4"></script>{% endif %}{% endblock %}
+{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Начало</a> › {% if rebuild_confirm %}<a href="{{ changelist_url }}">Тематическая модель</a> › Перестроить дерево{% else %}{{ title }}{% endif %}</div>{% endblock %}
+{% block content %}<div id="theme-admin">
+{% if rebuild_confirm %}
+  <form method="post" action="{{ request.path }}" class="theme-editor">
+    {% csrf_token %}
+    <p>Пересчитать уровни, границы MPTT и пути <code>path</code> дерева тематической модели по текущим связям с родителями и сбросить кэш EDW?</p>
+    {% if error %}<p class="errornote" role="alert">{{ error }}</p>{% endif %}
+    <input type="hidden" name="confirm" value="yes">
+    <div class="submit-row">
+      <button type="submit" class="default">Подтвердить перестроение</button>
+      <a href="{{ changelist_url }}" class="button cancel-link" style="padding:7px 14px;">Отмена</a>
+    </div>
+  </form>
+{% else %}
+  <div class="theme-header-bar">
+    <nav class="theme-tools" aria-label="Управление деревом">
+      <a href="{{ add_url }}">Добавить термин ＋</a>
+      {% if mode == 'tree' %}<a href="?view=grid{% if query %}&amp;q={{ query|urlencode }}{% endif %}">В виде сетки</a>{% else %}<a href="?view=tree{% if query %}&amp;q={{ query|urlencode }}{% endif %}">В виде дерева</a>{% endif %}
+      <a href="{{ rebuild_url }}">Перестроить дерево</a>
+    </nav>
+  </div>
+
+  <section id="class-validation" data-valid="{{ class_valid }}" data-total="{{ class_total }}"{% if not class_problems %} hidden{% else %} aria-labelledby="class-title"{% endif %}>
+    {% if class_problems %}
+    <h2 id="class-title">Требуется проверка классов модели Entity</h2>
+    <ul>{% for key,status in class_problems %}<li><code>{{ key }}</code> — {{ status }}</li>{% endfor %}</ul>
+    {% endif %}
+  </section>
+
+  <form method="get" class="theme-search">
+    <input type="hidden" name="view" value="{{ mode }}">
+    <label for="theme-query">Поиск по названию, синониму, пути или классу</label>
+    <input type="search" name="q" maxlength="100" id="theme-query" value="{{ query }}">
+    <button type="submit">Найти</button>
+    {% if query %} <a href="?view={{ mode }}">Сбросить</a>{% endif %}
+  </form>
+
+  <div id="theme-move-status" class="theme-move-status" role="status" aria-live="polite" hidden></div>
+
+  {% if not roots %}
+    <p>Термины не найдены.</p>
+  {% elif mode == 'tree' %}
+    <div aria-label="Дерево терминов" id="theme-tree"
+         data-forest="1"
+         data-entity-kind="term"
+         data-max-depth="12"
+         data-move-pattern="{{ move_pattern }}">{% include 'edw/admin/modern/term/theme_nodes.html' with nodes=roots %}</div>
+  {% else %}
+    <div class="theme-table-wrap" role="region" aria-label="Сетка терминов" tabindex="0">
+      <table id="theme-grid">
+        <thead>
+          <tr>
+            <th scope="col">ID</th>
+            <th scope="col">Тип узла</th>
+            <th scope="col">Название / путь</th>
+            <th scope="col">View Classes</th>
+            <th scope="col">Параметры</th>
+            <th scope="col">Объекты</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in grid %}
+          <tr id="term-{{ r.term.pk }}"{% if r.model_label %} data-model="{{ r.model_label }}"{% endif %}>
+            <td><a href="{{ r.change_url }}">{{ r.term.pk }}</a></td>
+            <td>{% include 'edw/admin/modern/term/theme_kind.html' with k=r.kind only %}</td>
+            <th scope="row">
+              <a href="{{ r.change_url }}">{{ r.title }}</a>
+              {% if r.model_label %} <code class="theme-model-key">{{ r.model_label }}</code>{% endif %}
+              <div class="theme-path">{{ r.term.path }}</div>
+            </th>
+            <td>{% include 'edw/admin/modern/term/theme_classes.html' with tags=r.tags show_empty=True only %}</td>
+            <td>{% include 'edw/admin/modern/term/theme_flags.html' with flags=r.flags only %}</td>
+            <td><a href="{{ r.filter_url }}">В хранилище →</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+
+  <section class="theme-legend" aria-labelledby="legend-title">
+    <h2 id="legend-title">Условные обозначения</h2>
+    <div class="legend-line">
+      <b>Тип узла</b>
+      {% for k in rule_legend %}<span>{% include 'edw/admin/modern/term/theme_kind.html' with k=k only %} Семантическое правило: {{ k.label }}</span>{% endfor %}
+    </div>
+    <p class="legend-help">Правило узла объединяет его дочерние термины (у листовых узлов без потомков значок правила скрыт). Термины верхнего уровня EDW объединяет по правилу «И». Диагональные стрелки поверх значка обозначают расширенную или сокращённую конкретизацию.</p>
+    <div class="legend-line">
+      <b>Параметры</b>
+      {% for key,label in flag_legend %}<span class="legend-flag"><svg aria-hidden="true" width="16" height="16"><use href="{% static 'edw/admin/modern/theme-indicators.svg' %}#{{ key }}"></use></svg>{{ label }}</span>{% endfor %}
+    </div>
+    <p class="legend-help">Контрастный значок — параметр включён, приглушённый — выключен. Плашки рядом с названием — классы представления (View Classes). Перетаскивайте узлы за пунктирную плашку слева для смены порядка или родителя.</p>
+  </section>
+{% endif %}
+</div>{% endblock %}

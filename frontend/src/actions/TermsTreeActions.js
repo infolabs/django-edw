@@ -4,8 +4,12 @@ import {
   RELOAD_TERMS_TREE,
   TOGGLE_FILTERS,
   TOGGLE_TERM,
+  TOGGLE_EXCLUDE_TERM,
+  TOGGLE_EXPAND_TERM,
   RESET_TERM,
   RESET_BRANCH,
+  RESET_ALL_TERMS,
+  SET_TREE_FILTER_QUERY,
   SHOW_INFO,
   HIDE_INFO,
   NOTIFY_LOADING_TERMS,
@@ -27,7 +31,7 @@ function checkJsonResponse(response) {
 }
 
 
-export const getTermsTree = (type, mart_id, selected = []) => (dispatch) => {
+export const getTermsTree = (type, mart_id, selected = [], excludedIds = []) => (dispatch) => {
   let url = getUrl('edw:data-mart-term-tree', [mart_id, 'json']);
   url = reCache(url);
 
@@ -44,7 +48,7 @@ export const getTermsTree = (type, mart_id, selected = []) => (dispatch) => {
   })
     .then(checkJsonResponse)
     .then((json) => {
-      dispatch({type, json});
+      dispatch({type, json, excludedIds});
     })
     .catch(() => {
       dispatch({type: FAIL_LOADING_TERMS});
@@ -81,13 +85,13 @@ export const notifyLoadingTerms = () => (dispatch) => {
 };
 
 
-export const loadTree = (mart_id, selected = []) => {
-  return getTermsTree(LOAD_TERMS_TREE, mart_id, selected);
+export const loadTree = (mart_id, selected = [], excludedIds = []) => {
+  return getTermsTree(LOAD_TERMS_TREE, mart_id, selected, excludedIds);
 };
 
 
-export const reloadTree = (mart_id, selected = []) => {
-  return getTermsTree(RELOAD_TERMS_TREE, mart_id, selected);
+export const reloadTree = (mart_id, selected = [], excludedIds = []) => {
+  return getTermsTree(RELOAD_TERMS_TREE, mart_id, selected, excludedIds);
 };
 
 
@@ -115,12 +119,32 @@ export const toggleTerm = (term = {}) => (dispatch) => {
 };
 
 
+export const toggleExcludeTerm = (term = {}) => (dispatch) => {
+  dispatch({type: TOGGLE_EXCLUDE_TERM, term});
+};
+
+
+export const toggleExpandTerm = (term = {}) => (dispatch) => {
+  dispatch({type: TOGGLE_EXPAND_TERM, term});
+};
+
+
 export const resetTerm = (term = {}) => (dispatch) => {
   dispatch({type: RESET_TERM, term});
 };
 
 export const resetBranch = (term = {}) => (dispatch) => {
   dispatch({type: RESET_BRANCH, term});
+};
+
+
+export const resetAllTerms = () => (dispatch) => {
+  dispatch({type: RESET_ALL_TERMS});
+};
+
+
+export const setTreeFilterQuery = (query = '') => (dispatch) => {
+  dispatch({type: SET_TREE_FILTER_QUERY, query});
 };
 
 

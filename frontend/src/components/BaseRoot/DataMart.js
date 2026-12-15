@@ -10,6 +10,7 @@ import Ordering from 'components/Ordering';
 import Limits from 'components/Limits';
 import Statistics from 'components/Statistics';
 import Aggregation from 'components/Aggregation';
+import ActiveFilterChips from 'components/ActiveFilterChips';
 import DataMartsList from 'components/DataMartsList';
 import GroupTitle from 'components/GroupTitle';
 import NoDataTemplate from '../NoDataTemplate';
@@ -113,6 +114,7 @@ export class DataMart extends Component {
               <GroupTitle/>
             </div>
           </div>
+          <ActiveFilterChips />
           {hasNoData && showNoDataInBlock && <NoDataTemplate />}
           {!hasNoData && (
             <Entities

@@ -3,7 +3,7 @@
   "source_date_epoch": 1792847103,
   "frontend_bundle": {
     "path": "backend/edw/static/edw/js/bundle.js",
-    "sha256": "bee7b8e99d2cfd8337786ad98a0b24e953e81e81ef6cb54522e12c3ed571c59b",
+    "sha256": "a28ee7633dfe3bb259726755502746ae5c80b00975e052f2738acf592246dd0c",
     "provenance": "prebuilt ignored frontend bundle of the modernized React 18/19 frontend; the only non-git input of the wheel build, pinned by hash"
   },
   "expected_provider": {

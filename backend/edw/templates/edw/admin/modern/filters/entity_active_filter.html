@@ -1,0 +1,10 @@
+<div class="ef-section ef-active-section">
+  <div class="ef-head">
+    <h3 class="ef-title">{{ title }}</h3>
+  </div>
+  <ul class="ef-active-list">
+    {% for choice in choices %}
+    <li{% if choice.selected %} class="selected"{% endif %}><a href="{{ choice.query_string|iriencode }}">{{ choice.display }}</a></li>
+    {% endfor %}
+  </ul>
+</div>

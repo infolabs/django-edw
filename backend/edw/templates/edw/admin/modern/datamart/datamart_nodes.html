@@ -1,0 +1,22 @@
+<ul class="theme-level">
+{% for r in nodes %}<li id="datamart-{{ r.id }}" data-node-id="{{ r.id }}" data-depth="{{ r.level }}"{% if r.movable %} data-movable="1"{% endif %}{% if r.lock_parent %} data-lock-parent="1"{% endif %}{% if r.appendable %} data-drop-inside="1"{% endif %}>
+  {% if r.children %}<details{% if q or r.focused or r.level == 0 %} open{% endif %}><summary class="theme-bar">{% else %}<div class="theme-leaf theme-bar">{% endif %}
+    <span class="theme-grip" data-grip title="{% if r.movable and r.lock_parent %}Изменить порядок без смены родителя ({{ r.path }}){% elif r.movable %}Перетащите витрину ({{ r.path }}){% else %}{{ r.path }}{% endif %}"></span>
+    <span class="theme-row">
+      <span class="theme-caret" aria-hidden="true"></span>
+      <span class="theme-name">
+        <a class="theme-title" href="{{ r.detail_url }}" title="Витрина id:{{ r.id }} · Путь: {{ r.path }}">{{ r.name }}</a>
+        {% if r.is_system %} <code class="theme-model-key">защищена от удаления</code>{% endif %}
+        {% include 'edw/admin/modern/term/theme_classes.html' with tags=r.view_classes only %}
+        {% if r.permissions %} <code class="theme-model-key" title="Адресная витрина: {{ r.permissions|join:', ' }}">владельцев: {{ r.permissions|length }}</code>{% endif %}
+      </span>
+      {% include 'edw/admin/modern/term/theme_flags.html' with flags=r.tree_flags only %}
+    </span>
+  {% if r.children %}</summary>{% include 'edw/admin/modern/datamart/datamart_nodes.html' with nodes=r.children %}</details>{% else %}</div>{% endif %}
+  <div class="theme-actions">
+    <a class="theme-instances-link" href="{{ r.filter_url }}" title="Открыть выборку объектов в хранилище">Объекты ({{ r.entity_count }})</a>
+    <a class="theme-instances-link" href="/edw/api/data-marts/{{ r.id }}/entities/" target="_blank" rel="noopener" title="Открыть витрину в EDW Browsable API">API ↗</a>
+    <a class="theme-btn" href="{{ r.detail_url }}" aria-label="Изменить: {{ r.name }}" title="Изменить витрину"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><rect width="20" height="20" rx="3" fill="currentColor"/><path d="M12.9 4.7a1.2 1.2 0 0 1 1.7 0l.7.7a1.2 1.2 0 0 1 0 1.7l-6.8 6.8-2.9.6.6-2.9 6.7-6.9zm-7.4 10.6h9" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></a>
+    {% if r.add_child_url %}<a class="theme-btn" data-add-child href="{{ r.add_child_url }}" aria-label="Добавить дочернюю витрину: {{ r.name }}" title="Добавить дочернюю витрину"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><rect width="20" height="20" rx="3" fill="currentColor"/><path d="M10 5v10M5 10h10" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg></a>{% endif %}
+  </div>
+</li>{% endfor %}</ul>

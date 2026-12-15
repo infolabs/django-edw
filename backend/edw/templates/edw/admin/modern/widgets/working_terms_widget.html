@@ -1,0 +1,35 @@
+<div class="edw-working-terms-widget"
+     data-field-name="{{ field_name }}"
+     data-selected-json="{{ selected_json }}">
+  <div data-role="hidden-inputs">
+    {% for tid in selected_ids %}
+      <input type="hidden" name="{{ field_name }}" value="{{ tid }}">
+    {% endfor %}
+  </div>
+  <div class="edw-tree-toolbar">
+    <strong>Рабочая ветвь «Тематическая модель»:</strong>
+    <input type="search" data-role="search" class="edw-tree-search"
+           placeholder="Фильтр по названию или пути термина…" autocomplete="off">
+    <button type="button" data-role="expand-all" class="edw-btn-mini">Развернуть все</button>
+    <button type="button" data-role="collapse-all" class="edw-btn-mini">Свернуть все</button>
+    <span data-role="counter" class="edw-tree-counter">Выбрано рабочих терминов: {{ selected_ids|length }}</span>
+  </div>
+  <div data-role="tree" class="edw-tree-wrap"></div>
+
+  {% if system_term_groups %}
+  <div class="edw-sys-terms-box">
+    <details open>
+      <summary style="cursor:pointer;font-weight:700;">Системные и проекционные термины объекта ({{ system_term_count }} — управляются автоматически)</summary>
+      {% for grp in system_term_groups %}
+      <div class="edw-sys-group">
+        <div class="edw-sys-group-title">{{ grp.root_name }} ({{ grp.items|length }})</div>
+        <div class="edw-sys-pills">
+          {% for t in grp.items %}<span class="edw-sys-pill" title="{{ t.path }}">{{ t.name }}</span>{% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </details>
+  </div>
+  {% endif %}
+  <script type="application/json" data-role="config">{{ config_json|safe }}</script>
+</div>

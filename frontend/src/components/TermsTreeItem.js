@@ -3,12 +3,69 @@ import * as consts from '../constants/TermsTree';
 import TermsTreeItemInfo from './TermsTreeItemInfo';
 
 
+const TRIANGLE_SVG = (
+  <svg className="dm-tri-icon" width="10" height="10" viewBox="0 0 12 12" aria-hidden="true">
+    <path d="M2.6 4.2L6 7.8L9.4 4.2" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+const CLEAR_X_SVG = (
+  <svg className="dm-clear-icon" width="10" height="10" viewBox="0 0 12 12" aria-hidden="true">
+    <path d="M3.2 3.2L8.8 8.8M8.8 3.2L3.2 8.8" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" />
+  </svg>
+);
+
+
+function hasHideInTree(viewClass) {
+  if (!viewClass)
+    return false;
+  return String(viewClass).split(/\s+/).includes('hide-in-tree');
+}
+
+
+function nodeMatchesQuery(node, qFold) {
+  if (!qFold)
+    return true;
+  if (hasHideInTree(node.view_class))
+    return false;
+  const name = (node.name || '').toLowerCase();
+  const slug = (node.slug || '').toLowerCase();
+  if (node.isVisible && node.isVisible() && (name.includes(qFold) || slug.includes(qFold)))
+    return true;
+  return Array.isArray(node.children) && node.children.some((ch) => nodeMatchesQuery(ch, qFold));
+}
+
+
 export default class TermsTreeItem extends PureComponent {
   handleItemClick = (e) => {
     const { term, actions } = this.props;
     e.preventDefault();
     e.stopPropagation();
+    if (e.altKey && actions.toggleExcludeTerm && !term.isLimbOrAnd()) {
+      actions.toggleExcludeTerm(term);
+      return;
+    }
     actions.toggleTerm(term);
+  };
+
+  handleExpandClick = (e) => {
+    const { term, actions } = this.props;
+    e.preventDefault();
+    e.stopPropagation();
+    if (actions.toggleExpandTerm) {
+      actions.toggleExpandTerm(term);
+    } else {
+      actions.toggleTerm(term);
+    }
+  };
+
+  handleExcludeClick = (e) => {
+    const { term, actions } = this.props;
+    e.preventDefault();
+    e.stopPropagation();
+    if (actions.toggleExcludeTerm) {
+      actions.toggleExcludeTerm(term);
+    }
   };
 
   handleResetTermClick = (e) => {
@@ -26,7 +83,7 @@ export default class TermsTreeItem extends PureComponent {
   };
 
   renderChildrenList() {
-    const { term, details, actions, tagged, expanded, infoExpanded, realPotential } = this.props;
+    const { term, details, actions, tagged, expanded, infoExpanded, realPotential, filterQuery } = this.props;
     return term.children.map((child) => (
       <TermsTreeItem
         key={child.id}
@@ -36,19 +93,29 @@ export default class TermsTreeItem extends PureComponent {
         expanded={expanded}
         infoExpanded={infoExpanded}
         realPotential={realPotential}
+        filterQuery={filterQuery}
         actions={actions}
       />
     ));
   }
 
   render() {
-    const { term, details, actions, tagged, expanded, infoExpanded, realPotential } = this.props;
+    const { term, details, actions, tagged, expanded, infoExpanded, realPotential, filterQuery = '' } = this.props;
     const { children, parent } = term;
+    const qFold = String(filterQuery || '').trim().toLowerCase();
 
     const isVisible = term.isVisible();
     if (!isVisible) {
+      if (qFold && !nodeMatchesQuery(term, qFold))
+        return null;
       return <li className="ex-empty"><ul>{this.renderChildrenList()}</ul></li>;
     }
+
+    if (hasHideInTree(term.view_class))
+      return null;
+
+    if (qFold && !nodeMatchesQuery(term, qFold))
+      return null;
 
     let reset_icon = null,
       reset_item = null,
@@ -58,8 +125,13 @@ export default class TermsTreeItem extends PureComponent {
 
     const is_limb_or_and = term.isLimbOrAnd(),
       is_tagged = Boolean(tagged[term.id]),
+      is_excluded = Boolean(tagged.excluded && tagged.excluded[term.id]),
+      is_inherited_excluded = !is_excluded && Boolean(
+        tagged.isExcludedOrAncestorExcluded && tagged.isExcludedOrAncestorExcluded(term)
+      ),
       is_expanded = Boolean(expanded[term.id]),
-      show_children = ((!is_limb_or_and && is_tagged) || is_expanded) && !term.is_leaf;
+      force_open = Boolean(qFold && children.some((ch) => nodeMatchesQuery(ch, qFold))),
+      show_children = (force_open || (!is_limb_or_and && is_tagged) || is_expanded) && !term.is_leaf;
 
     const rule = (parent && parent.semantic_rule) || consts.SEMANTIC_RULE_AND;
     const siblings = term.siblings;
@@ -72,7 +144,7 @@ export default class TermsTreeItem extends PureComponent {
       semantic_class = 'ex-xor';
     }
 
-    if ((!is_limb_or_and && is_tagged) || (is_limb_or_and && is_expanded))
+    if ((!is_limb_or_and && is_tagged) || (is_limb_or_and && (is_expanded || force_open)))
       state_class = 'ex-on';
     else
       state_class = 'ex-off';
@@ -80,44 +152,10 @@ export default class TermsTreeItem extends PureComponent {
     if (
       rule !== consts.SEMANTIC_RULE_AND &&
       tagged[term.id] !== true &&
+      !is_excluded &&
       tagged.isAnyTagged(siblings)
     ) {
       state_class = 'ex-other';
-    }
-
-    const render_item = (
-      <span className="ex-label" onClick={this.handleItemClick}>
-        <i className="ex-icon-slug"/>
-        {term.name}
-      </span>
-    );
-
-    if (term.semantic_rule === consts.SEMANTIC_RULE_XOR && show_children) {
-      const any_tagged = tagged.isAnyTagged(children);
-      const reset_class = any_tagged ? 'ex-xor ex-off' : 'ex-xor ex-on';
-
-      reset_item = (
-        <li className={reset_class}>
-          <span className="ex-label" onClick={this.handleResetTermClick}>
-            <i className="ex-icon-slug"/>
-            {gettext('All')}
-          </span>
-        </li>
-      );
-    }
-
-    if (
-      children.length &&
-      !tagged.isAncestorTagged(term) &&
-      tagged.isAnyTagged(children) &&
-      term.structure === consts.STRUCTURE_LIMB
-    ) {
-      reset_icon = (
-        <i
-          onClick={this.handleResetBranchClick}
-          className="ex-icon-reset"
-        />
-      );
     }
 
     if (term.short_description) {
@@ -131,25 +169,165 @@ export default class TermsTreeItem extends PureComponent {
       );
     }
 
-    let li_classname = `${semantic_class} ${state_class} `;
-    if (realPotential.has_metadata && !realPotential.rils[term.id])
-      li_classname += !realPotential.pots[term.id] ? 'ex-no-potential ' : 'ex-no-real ';
+    if (term.semantic_rule === consts.SEMANTIC_RULE_XOR && show_children && !qFold) {
+      const any_tagged = tagged.isAnyTagged(children);
+      const reset_class = any_tagged ? 'ex-xor ex-off' : 'ex-xor ex-on';
 
-    // Only allocate child React elements when the branch is actually expanded/shown.
+      reset_item = (
+        <li className={`${reset_class} dm-facet-item`}>
+          <div className={`dm-facet-row is-xor-item${any_tagged ? '' : ' is-checked'}`}>
+            <span className="dm-branch-spacer" aria-hidden="true" />
+            <span className="dm-facet-label ex-label" onClick={this.handleResetTermClick}>
+              <span className="dm-control is-radio" aria-hidden="true">
+                <i className="ex-icon-slug" />
+              </span>
+              <span className="dm-facet-text">{gettext('All')}</span>
+            </span>
+          </div>
+        </li>
+      );
+    }
+
+    if (
+      children.length &&
+      !tagged.isAncestorTagged(term) &&
+      tagged.isAnyTagged(children) &&
+      term.structure === consts.STRUCTURE_LIMB
+    ) {
+      reset_icon = (
+        <button
+          type="button"
+          onClick={this.handleResetBranchClick}
+          className="dm-facet-clear ex-icon-reset"
+          title={typeof gettext === 'function' ? gettext('Reset') : 'Сбросить фильтр раздела'}
+          aria-label={typeof gettext === 'function' ? gettext('Reset') : 'Сбросить фильтр раздела'}
+        >
+          {CLEAR_X_SVG}
+        </button>
+      );
+    }
+
+    let li_classname = `${semantic_class} ${state_class} `;
+    let isDimmed = false;
+    if (realPotential.has_metadata && !realPotential.rils[term.id] && !is_tagged && !is_excluded) {
+      if (!realPotential.pots[term.id]) {
+        li_classname += 'ex-no-potential ';
+        isDimmed = true;
+      } else {
+        li_classname += 'ex-no-real ';
+      }
+    }
+
+    // 1. Top-level GoGen facet group header (Limb / AND container)
+    if (is_limb_or_and) {
+      const render_children = show_children
+        ? <ul className="dm-facet-list">{reset_item}{this.renderChildrenList()}</ul>
+        : null;
+
+      return (
+        <li
+          className={`${li_classname}dm-facet-group${show_children ? '' : ' is-collapsed'}`}
+          data-structure={term.structure}
+          data-view-class={term.view_class}
+          data-slug={term.slug}
+        >
+          <div className="dm-facet-head-row">
+            <button
+              type="button"
+              className="dm-facet-head ex-label"
+              onClick={this.handleItemClick}
+              aria-expanded={show_children ? 'true' : 'false'}
+            >
+              <span className="dm-caret" aria-hidden="true">{TRIANGLE_SVG}</span>
+              <span className="dm-facet-head-text">{term.name}</span>
+            </button>
+            {info}
+            {reset_icon}
+          </div>
+          {render_children}
+        </li>
+      );
+    }
+
+    // 2. Selectable GoGen facet row (4-state hierarchical checkbox / XOR radio + [−] exclude)
+    const isXor = rule === consts.SEMANTIC_RULE_XOR;
+    const isAncestorPath = !is_tagged && !is_excluded && !is_inherited_excluded && Boolean(
+      tagged.hasTaggedDescendant && tagged.hasTaggedDescendant(term)
+    );
+    const isDescendantIncluded = !is_tagged && !is_excluded && !is_inherited_excluded && !isAncestorPath && Boolean(
+      tagged.isAncestorTagged && tagged.isAncestorTagged(term)
+    );
+    const hasExpandableKids = !term.is_leaf && Array.isArray(children) && children.length > 0;
+
+    let rowRoleCls = '';
+    if (is_excluded) {
+      rowRoleCls = ' is-excluded';
+    } else if (is_inherited_excluded) {
+      rowRoleCls = ' is-inherited-excluded';
+    } else if (is_tagged) {
+      rowRoleCls = ' is-checked';
+    } else if (isAncestorPath) {
+      rowRoleCls = ' is-ancestor-path';
+    } else if (isDescendantIncluded) {
+      rowRoleCls = ' is-descendant-included';
+    }
+
     const render_children = show_children
-      ? <ul>{reset_item}{this.renderChildrenList()}</ul>
+      ? <ul className="dm-facet-sublist">{reset_item}{this.renderChildrenList()}</ul>
       : null;
+
+    const isInfoOpen = Boolean(infoExpanded && infoExpanded[term.id]);
 
     return (
       <li
-        className={li_classname}
+        className={`${li_classname}dm-facet-item`}
         data-structure={term.structure}
         data-view-class={term.view_class}
         data-slug={term.slug}
       >
-        {render_item}
-        {info}
-        {reset_icon}
+        <div className={`dm-facet-row${isXor ? ' is-xor-item' : ''}${rowRoleCls}${isDimmed ? ' is-dimmed' : ''}${isInfoOpen ? ' is-info-open' : ''}`}>
+          {hasExpandableKids ? (
+            <button
+              type="button"
+              className={`dm-branch-toggle${show_children ? '' : ' is-closed'}`}
+              onClick={this.handleExpandClick}
+              aria-label={show_children ? 'Свернуть ветку' : 'Раскрыть ветку'}
+            >
+              {TRIANGLE_SVG}
+            </button>
+          ) : (
+            <span className="dm-branch-spacer" aria-hidden="true" />
+          )}
+
+          <span
+            className="dm-facet-label ex-label"
+            onClick={this.handleItemClick}
+            title={
+              is_excluded
+                ? 'Исключено — нажмите, чтобы снять исключение'
+                : 'Alt + клик или [−] — исключить из выборки'
+            }
+          >
+            <span className={`dm-control ${isXor ? 'is-radio' : 'is-checkbox'}`} aria-hidden="true">
+              <i className="ex-icon-slug" />
+            </span>
+            <span className="dm-facet-text">{term.name}</span>
+          </span>
+
+          {!is_excluded && !is_inherited_excluded && (
+            <button
+              type="button"
+              className="dm-facet-excl-btn"
+              onClick={this.handleExcludeClick}
+              title="Исключить из выборки (Alt + клик)"
+              aria-label={`Исключить ${term.name}`}
+            >
+              −
+            </button>
+          )}
+
+          {info}
+        </div>
         {render_children}
       </li>
     );

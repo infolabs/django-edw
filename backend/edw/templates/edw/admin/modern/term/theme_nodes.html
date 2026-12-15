@@ -1,0 +1,16 @@
+<ul class="theme-level">
+{% for r in nodes %}<li id="term-{{ r.term.pk }}" data-node-id="{{ r.term.pk }}" data-depth="{{ r.depth }}"{% if r.model_label %} data-model="{{ r.model_label }}"{% endif %}{% if r.movable %} data-movable="1"{% endif %}{% if r.lock_parent %} data-lock-parent="1"{% endif %}{% if r.appendable %} data-drop-inside="1"{% endif %}>
+  {% if r.children %}<details{% if query or r.focused or r.depth == 0 %} open{% endif %}><summary class="theme-bar">{% else %}<div class="theme-leaf theme-bar">{% endif %}
+    <span class="theme-grip" data-grip title="{% if r.movable and r.lock_parent %}Изменить порядок без смены родителя ({{ r.term.path }}){% elif r.movable %}Перетащите узел ({{ r.term.path }}){% else %}{{ r.term.path }}{% endif %}">{% include 'edw/admin/modern/term/theme_kind.html' with k=r.kind only %}</span>
+    <span class="theme-row">
+      <span class="theme-caret" aria-hidden="true"></span>
+      <span class="theme-name"><a class="theme-title" href="{{ r.change_url }}" title="Термин id:{{ r.term.pk }} · {{ r.term.path }}">{{ r.title }}</a>{% if r.model_label %} <code class="theme-model-key">{{ r.model_label }}</code>{% endif %} {% include 'edw/admin/modern/term/theme_classes.html' with tags=r.tags only %}</span>
+      {% include 'edw/admin/modern/term/theme_flags.html' with flags=r.flags only %}
+    </span>
+  {% if r.children %}</summary>{% include 'edw/admin/modern/term/theme_nodes.html' with nodes=r.children %}</details>{% else %}</div>{% endif %}
+  <div class="theme-actions">
+    {% if r.instances_url %}<a class="theme-instances-link" href="{{ r.instances_url }}">Экземпляры</a>{% endif %}
+    {% if r.writable %}<a class="theme-btn" href="{{ r.change_url }}" aria-label="Изменить: {{ r.title }}" title="Изменить"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><rect width="20" height="20" rx="3" fill="currentColor"/><path d="M12.9 4.7a1.2 1.2 0 0 1 1.7 0l.7.7a1.2 1.2 0 0 1 0 1.7l-6.8 6.8-2.9.6.6-2.9 6.7-6.9zm-7.4 10.6h9" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></a>{% endif %}
+    {% if r.appendable %}<a class="theme-btn" data-add-child href="{{ r.add_child_url }}" aria-label="Добавить дочерний термин: {{ r.title }}" title="Добавить дочерний термин"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><rect width="20" height="20" rx="3" fill="currentColor"/><path d="M10 5v10M5 10h10" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg></a>{% endif %}
+  </div>
+</li>{% endfor %}</ul>

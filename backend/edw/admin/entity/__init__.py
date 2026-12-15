@@ -9,7 +9,10 @@ from django.utils.http import urlencode
 
 from polymorphic.admin import PolymorphicParentModelAdmin, PolymorphicChildModelAdmin
 
-from dynamic_raw_id.filters import DynamicRawIDFilter
+try:
+    from dynamic_raw_id.filters import DynamicRawIDFilter
+except ModuleNotFoundError:
+    DynamicRawIDFilter = admin.RelatedFieldListFilter
 
 from edw.models.entity import EntityModel
 
@@ -101,9 +104,12 @@ try:
 except (ImproperlyConfigured, ImportError, RuntimeError):
     pass
 else:
-    from .actions import update_images
-
-    EDW_ACTIONS.append(update_images)
+    try:
+        from .actions import update_images
+    except ModuleNotFoundError:
+        pass
+    else:
+        EDW_ACTIONS.append(update_images)
 
 
 # ===========================================================================================
