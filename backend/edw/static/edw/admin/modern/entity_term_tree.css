@@ -308,3 +308,106 @@
 .edw-lookup-option:hover {
   background: var(--darkened-bg, rgba(127, 127, 127, .22));
 }
+
+/* Outgoing & Incoming Relations Toolbar & Pagination (dark & light Django Admin compatible) */
+.edw-bwd-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  flex-wrap: wrap;
+  cursor: pointer;
+  font-weight: 700;
+}
+.edw-bwd-warehouse-link {
+  font-size: .8rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.edw-bwd-warehouse-link:hover {
+  text-decoration: underline;
+}
+.edw-rel-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+  padding: .5rem .75rem;
+  background: var(--darkened-bg, rgba(127, 127, 127, .07));
+  border-bottom: 1px solid var(--hairline-color, rgba(127, 127, 127, .2));
+}
+.edw-rel-toolbar[hidden],
+.edw-rel-pager[hidden] {
+  display: none !important;
+}
+.edw-bwd-term-filter {
+  width: auto !important;
+  min-width: 14rem;
+  max-width: 20rem;
+}
+.edw-rel-filter-input {
+  flex: 1 1 14rem;
+  min-width: 13rem;
+  max-width: 24rem;
+}
+.edw-rel-pagesize {
+  width: auto !important;
+  min-width: 6.2rem;
+  max-width: 8rem;
+  margin-inline-start: auto;
+}
+.edw-rel-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem .85rem;
+  padding: .55rem .75rem;
+  background: var(--darkened-bg, rgba(127, 127, 127, .06));
+  border-top: 1px solid var(--hairline-color, rgba(127, 127, 127, .2));
+  font-size: .82rem;
+}
+.edw-rel-pager-info {
+  opacity: .88;
+}
+.edw-rel-pager-btns {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .28rem;
+}
+.edw-pager-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.9rem;
+  height: 1.75rem;
+  padding: 0 .48rem;
+  border: 1px solid var(--border-color, rgba(127, 127, 127, .45));
+  border-radius: 4px;
+  background: var(--body-bg, transparent);
+  color: var(--body-fg, inherit);
+  font-size: .8rem;
+  font-weight: 500;
+  cursor: pointer;
+  line-height: 1;
+}
+.edw-pager-btn:hover:not(:disabled) {
+  border-color: var(--link-fg, #5b9bd5);
+  color: var(--link-fg, #5b9bd5);
+}
+.edw-pager-btn.is-current {
+  background: var(--button-bg, #417690);
+  border-color: var(--button-bg, #417690);
+  color: var(--button-fg, #fff);
+  font-weight: 700;
+  cursor: default;
+}
+.edw-pager-btn:disabled {
+  opacity: .42;
+  cursor: default;
+}
+.edw-pager-ellipsis {
+  padding: 0 .2rem;
+  opacity: .65;
+}

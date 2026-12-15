@@ -21,6 +21,15 @@
 
   <section class="edw-card-subsection" id="edw-relations-section">
     <h3 class="edw-card-subsection-title">Отношения (связи EntityRelation)</h3>
+    <div class="edw-rel-toolbar" data-role="out-rel-toolbar" hidden>
+      <input type="search" class="edw-inline-input edw-rel-filter-input" data-role="out-rel-search" placeholder="Фильтр исходящих связей по отношению или цели...">
+      <select class="edw-inline-select edw-rel-pagesize" data-role="out-rel-pagesize" data-gs2-skip="1" aria-label="Строк на странице">
+        <option value="15">По 15</option>
+        <option value="30">По 30</option>
+        <option value="50">По 50</option>
+        <option value="100">По 100</option>
+      </select>
+    </div>
     <table class="edw-inline-table">
       <thead>
         <tr>
@@ -32,34 +41,47 @@
       </thead>
       <tbody data-role="relations-tbody"></tbody>
     </table>
+    <div class="edw-rel-pager" data-role="out-rel-pager" hidden></div>
     <div class="edw-inline-footer">
       <button type="button" data-role="add-relation" class="edw-add-row-btn">+ Добавить ещё Отношение</button>
     </div>
 
-    {% if backward_relations %}
-    <div class="edw-sys-terms-box">
+    {% if backward_total %}
+    <div class="edw-sys-terms-box" data-role="backward-box">
       <details open>
-        <summary style="cursor:pointer;font-weight:700;">Входящие обратные отношения ({{ backward_relations|length }} — только для чтения)</summary>
-        <table class="edw-inline-table" style="margin-top:.5rem;">
+        <summary class="edw-bwd-summary">
+          <span>Входящие обратные отношения (<span data-role="bwd-total">{{ backward_total }}</span> — только для чтения)</span>
+          {% if warehouse_rel_url %}
+          <a href="{{ warehouse_rel_url }}" class="edw-bwd-warehouse-link" data-role="bwd-warehouse-link">Открыть все в хранилище →</a>
+          {% endif %}
+        </summary>
+
+        <div class="edw-rel-toolbar" style="margin-top:.55rem;">
+          <select class="edw-inline-select edw-bwd-term-filter" data-role="bwd-term-filter" data-gs2-skip="1" aria-label="Фильтр по типу отношения">
+            <option value="">Все типы отношений ({{ backward_total }})</option>
+          </select>
+          <input type="search" class="edw-inline-input edw-rel-filter-input" data-role="bwd-search" placeholder="Поиск по ID или названию объекта...">
+          <select class="edw-inline-select edw-rel-pagesize" data-role="bwd-pagesize" data-gs2-skip="1" aria-label="Строк на странице">
+            <option value="15" selected>По 15</option>
+            <option value="30">По 30</option>
+            <option value="50">По 50</option>
+            <option value="100">По 100</option>
+          </select>
+        </div>
+
+        <table class="edw-inline-table" style="margin-top:.35rem;">
           <thead>
             <tr>
-              <th>Направление</th>
-              <th>Отношение</th>
-              <th>Тип объекта</th>
-              <th>Связанный объект</th>
+              <th style="width:20%;">Направление</th>
+              <th style="width:24%;">Отношение</th>
+              <th style="width:18%;">Тип объекта</th>
+              <th style="width:38%;">Связанный объект</th>
             </tr>
           </thead>
-          <tbody>
-            {% for rel in backward_relations %}
-            <tr>
-              <td><span class="edw-badge">Входящее (обратное)</span></td>
-              <td>{{ rel.term_name }}</td>
-              <td>{{ rel.type_label }}</td>
-              <td><a href="{{ rel.admin_url }}">#{{ rel.entity_id }} · {{ rel.label }}</a></td>
-            </tr>
-            {% endfor %}
-          </tbody>
+          <tbody data-role="bwd-tbody"></tbody>
         </table>
+
+        <div class="edw-rel-pager" data-role="bwd-pager"></div>
       </details>
     </div>
     {% endif %}

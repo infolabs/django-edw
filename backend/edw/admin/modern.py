@@ -28,7 +28,7 @@ from django.contrib import admin, messages
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.http import HttpResponseBadRequest, JsonResponse
 from django.template.loader import render_to_string
 from django.templatetags.static import static
@@ -44,7 +44,7 @@ EXTERNAL_TAGGING_FLAG = 32  # TermModel.system_flags.external_tagging_restrictio
 ATTR_CHAR_OR_MARK = 3       # is_characteristic (1) | is_mark (2)
 ATTR_RELATION = 4           # is_relation (4)
 SAFE_VIEW_CLASS_RE = re.compile(r"^[A-Za-z0-9_-]+( [A-Za-z0-9_-]+){0,15}\Z")
-_ASSET_VERSION = "v=4"
+_ASSET_VERSION = "v=5"
 
 
 def _static_v(rel_path: str) -> str:
@@ -494,15 +494,6 @@ class EdwEntityAttributesWidget(forms.Widget):
             for r in payload.get("relations", ())
             if isinstance(r, dict) and str(r.get("to_entity_id", "")).isdigit() and int(r["to_entity_id"]) > 0
         }
-        backward_rows = []
-        if ent_pk:
-            backward_rows = list(
-                EntityRelation.objects.filter(to_entity_id=ent_pk)
-                .select_related("term")
-                .order_by("term_id", "from_entity_id")[:200]
-            )
-            target_ids |= {b.from_entity_id for b in backward_rows}
-
         ent_meta_map: dict[int, dict] = {}
         if target_ids:
             for e_obj in Entity.objects.filter(pk__in=target_ids):
@@ -513,26 +504,26 @@ class EdwEntityAttributesWidget(forms.Widget):
                     a_url = reverse(f"admin:{app_label}_entity_change", args=[e_obj.pk])
                 ent_meta_map[e_obj.pk] = {**desc, "admin_url": a_url}
 
-        backward_ui = []
-        for b in backward_rows:
-            meta = ent_meta_map.get(
-                b.from_entity_id,
-                {
-                    "id": b.from_entity_id,
-                    "type_label": "Объект",
-                    "label": f"Объект № {b.from_entity_id}",
-                    "admin_url": reverse(f"admin:{app_label}_entity_change", args=[b.from_entity_id]),
-                },
-            )
-            backward_ui.append(
-                {
-                    "term_name": b.term.name,
-                    "entity_id": b.from_entity_id,
-                    "type_label": meta["type_label"],
-                    "label": meta["label"],
-                    "admin_url": meta["admin_url"],
-                }
-            )
+        backward_initial = (
+            query_entity_backward_relations(ent_pk, page=1, page_size=15)
+            if ent_pk
+            else {
+                "total_all": 0,
+                "filtered_total": 0,
+                "page": 1,
+                "num_pages": 1,
+                "page_size": 15,
+                "start_index": 0,
+                "end_index": 0,
+                "term_facets": [],
+                "rows": [],
+            }
+        )
+        warehouse_rel_url = (
+            f"{reverse(f'admin:{app_label}_entity_changelist')}?rel_subj={ent_pk}"
+            if ent_pk
+            else ""
+        )
 
         dm_app = DataMart._meta.app_label
         dm_model = DataMart._meta.model_name
@@ -550,7 +541,11 @@ class EdwEntityAttributesWidget(forms.Widget):
 
         config = {
             "app_label": app_label,
+            "entity_id": ent_pk or 0,
             "lookup_url": reverse(f"admin:{app_label}_entity_relation_lookup"),
+            "backward_url": reverse(f"admin:{app_label}_entity_backward_relations"),
+            "warehouse_rel_url": warehouse_rel_url,
+            "backward_initial": backward_initial,
             "mark_choices": mark_choices,
             "relation_choices": relation_choices,
             "initial_relations_meta": list(ent_meta_map.values()),
@@ -561,7 +556,8 @@ class EdwEntityAttributesWidget(forms.Widget):
             {
                 "field_name": name,
                 "payload_json": json.dumps(payload, ensure_ascii=False),
-                "backward_relations": backward_ui,
+                "backward_total": backward_initial["total_all"],
+                "warehouse_rel_url": warehouse_rel_url,
                 "config_json": _safe_json(config),
             },
         )
@@ -1346,6 +1342,155 @@ def entity_relation_lookup_view(request):
     return JsonResponse({"status": "ok", "results": results})
 
 
+def query_entity_backward_relations(
+    ent_pk: int,
+    *,
+    page: int = 1,
+    page_size: int = 15,
+    term_id: int | None = None,
+    q: str = "",
+) -> dict:
+    """Server-side paginated query for incoming backward ``EntityRelation`` edges."""
+    from django.core.paginator import Paginator
+
+    _Term, _DataMart, Entity, EntityRelation, *_ = _edw_models()
+    app_label = Entity._meta.app_label
+    page_size = max(5, min(int(page_size or 15), 100))
+
+    all_qs = EntityRelation.objects.filter(to_entity_id=ent_pk)
+    total_all = all_qs.count()
+    if total_all == 0:
+        return {
+            "total_all": 0,
+            "filtered_total": 0,
+            "page": 1,
+            "num_pages": 1,
+            "page_size": page_size,
+            "start_index": 0,
+            "end_index": 0,
+            "term_facets": [],
+            "rows": [],
+        }
+
+    term_facets = [
+        {"id": r["term_id"], "name": r["term__name"], "count": r["cnt"]}
+        for r in all_qs.values("term_id", "term__name")
+        .annotate(cnt=Count("id"))
+        .order_by("-cnt", "term__name")
+    ]
+
+    qs = all_qs.select_related("term").order_by("term_id", "-from_entity_id")
+    if term_id is not None:
+        qs = qs.filter(term_id=term_id)
+
+    q_clean = (q or "").strip()[:100]
+    if q_clean:
+        q_filter = Q(term__name__icontains=q_clean)
+        num_str = q_clean.lstrip("#")
+        if num_str.isascii() and num_str.isdigit() and len(num_str) <= 10 and 1 <= int(num_str) <= 2**31 - 1:
+            q_filter |= Q(from_entity_id=int(num_str))
+
+        child_models = [
+            m
+            for m in Entity.get_all_subclasses()
+            if not m._meta.proxy and not m._meta.abstract
+        ]
+        matched_pks: set[int] = set()
+        for child_cls in child_models:
+            field_names = {
+                f.name
+                for f in child_cls._meta.get_fields()
+                if getattr(f, "concrete", False) and not getattr(f, "is_relation", False)
+            }
+            c_q = Q()
+            for cand in _POLYMORPHIC_SEARCH_CANDIDATE_FIELDS:
+                if cand in field_names:
+                    c_q |= Q(**{f"{cand}__icontains": q_clean})
+            if c_q:
+                matched_pks.update(child_cls.objects.filter(c_q).values_list("pk", flat=True)[:500])
+        if matched_pks:
+            q_filter |= Q(from_entity_id__in=matched_pks)
+        qs = qs.filter(q_filter)
+
+    paginator = Paginator(qs, page_size)
+    page_obj = paginator.get_page(page)
+    slice_rows = list(page_obj.object_list)
+
+    from_ids = {b.from_entity_id for b in slice_rows}
+    ent_meta_map: dict[int, dict] = {}
+    if from_ids:
+        for e_obj in Entity.objects.filter(pk__in=from_ids):
+            desc = _describe_entity(e_obj)
+            try:
+                a_url = reverse(f"admin:{app_label}_{desc['type']}_change", args=[e_obj.pk])
+            except NoReverseMatch:
+                a_url = reverse(f"admin:{app_label}_entity_change", args=[e_obj.pk])
+            ent_meta_map[e_obj.pk] = {**desc, "admin_url": a_url}
+
+    rows_ui = []
+    for b in slice_rows:
+        meta = ent_meta_map.get(
+            b.from_entity_id,
+            {
+                "id": b.from_entity_id,
+                "type_label": "Объект",
+                "label": f"Объект № {b.from_entity_id}",
+                "admin_url": reverse(f"admin:{app_label}_entity_change", args=[b.from_entity_id]),
+            },
+        )
+        rows_ui.append(
+            {
+                "term_id": b.term_id,
+                "term_name": b.term.name,
+                "entity_id": b.from_entity_id,
+                "type_label": meta["type_label"],
+                "label": meta["label"],
+                "admin_url": meta["admin_url"],
+            }
+        )
+
+    return {
+        "total_all": total_all,
+        "filtered_total": paginator.count,
+        "page": page_obj.number,
+        "num_pages": paginator.num_pages,
+        "page_size": page_size,
+        "start_index": page_obj.start_index() if paginator.count else 0,
+        "end_index": page_obj.end_index() if paginator.count else 0,
+        "term_facets": term_facets,
+        "rows": rows_ui,
+    }
+
+
+def entity_backward_relations_view(request):
+    """AJAX JSON endpoint returning paginated incoming backward relations for an Entity card."""
+    raw_eid = (request.GET.get("entity_id") or "").strip()
+    raw_page = (request.GET.get("page") or "1").strip()
+    raw_size = (request.GET.get("page_size") or "15").strip()
+    raw_tid = (request.GET.get("term_id") or "").strip()
+    q = (request.GET.get("q") or "").strip()
+    if len(q) > 100:
+        return HttpResponseBadRequest("Query too long")
+    try:
+        ent_pk = parse_positive_int(raw_eid)
+        page = parse_positive_int(raw_page) or 1
+        page_size = parse_positive_int(raw_size) or 15
+        term_id = parse_positive_int(raw_tid) if raw_tid else None
+    except ValueError:
+        return HttpResponseBadRequest("Invalid parameters")
+    if ent_pk is None:
+        return HttpResponseBadRequest("Missing entity_id")
+
+    data = query_entity_backward_relations(
+        ent_pk,
+        page=page,
+        page_size=page_size,
+        term_id=term_id,
+        q=q,
+    )
+    return JsonResponse({"status": "ok", **data})
+
+
 # =============================================================================
 # 5. Base Modern ModelAdmin Classes for Term, DataMart, and Polymorphic Entity
 # =============================================================================
@@ -1451,6 +1596,11 @@ class ModernEntityParentAdmin(EntityBulkActionsMixin, PolymorphicParentModelAdmi
                 "relation-lookup/",
                 wrap(require_GET(entity_relation_lookup_view)),
                 name=f"{app_label}_entity_relation_lookup",
+            ),
+            path(
+                "backward-relations/",
+                wrap(require_GET(entity_backward_relations_view)),
+                name=f"{app_label}_entity_backward_relations",
             ),
         ]
         return custom + super().get_urls()

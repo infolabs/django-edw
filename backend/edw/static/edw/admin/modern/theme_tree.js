@@ -9,7 +9,9 @@
 
     const statusBox = document.getElementById('theme-move-status');
     const movePattern = tree.dataset.movePattern || '';
-    const isDatamart = tree.dataset.entityKind === 'datamart';
+    const entityKind = tree.dataset.entityKind || 'term';
+    const isDatamart = entityKind === 'datamart';
+    const isPage = entityKind === 'page';
     const maxDepth = Number(tree.dataset.maxDepth || 12);
     const DRAG_THRESHOLD_PX = 5;
 
@@ -73,9 +75,11 @@
           targetBar,
           position: null,
           valid: false,
-          reason: isDatamart
-            ? 'Нельзя перенести витрину внутрь самой себя.'
-            : 'Нельзя перенести термин внутрь самого себя.',
+          reason: isPage
+            ? 'Нельзя перенести страницу внутрь самой себя.'
+            : isDatamart
+              ? 'Нельзя перенести витрину внутрь самой себя.'
+              : 'Нельзя перенести термин внутрь самого себя.',
         };
       }
 
@@ -87,9 +91,11 @@
             targetBar,
             position: null,
             valid: false,
-            reason: isDatamart
-              ? 'Установлен запрет смены родителя: разрешено менять только порядок витрин внутри текущего уровня.'
-              : 'Установлен запрет смены родителя: разрешено менять только порядок терминов внутри текущего родителя.',
+            reason: isPage
+              ? 'Главная страница «/» всегда остаётся на верхнем уровне: разрешено менять только её порядок.'
+              : isDatamart
+                ? 'Установлен запрет смены родителя: разрешено менять только порядок витрин внутри текущего уровня.'
+                : 'Установлен запрет смены родителя: разрешено менять только порядок терминов внутри текущего родителя.',
           };
         }
         const rect = targetBar.getBoundingClientRect();
@@ -112,9 +118,11 @@
           targetBar,
           position: null,
           valid: false,
-          reason: isDatamart
-            ? 'Целевая витрина запрещает создание дочерних витрин.'
-            : 'Целевой термин запрещает добавление дочерних узлов («Запрет дочерних терминов»).',
+          reason: isPage
+            ? 'Внутрь главной страницы «/» подразделы не вкладываются — разместите раздел рядом на верхнем уровне.'
+            : isDatamart
+              ? 'Целевая витрина запрещает создание дочерних витрин.'
+              : 'Целевой термин запрещает добавление дочерних узлов («Запрет дочерних терминов»).',
         };
       }
 
@@ -127,9 +135,11 @@
           targetBar,
           position: null,
           valid: false,
-          reason: isDatamart
-            ? 'Родительская витрина запрещает добавление дочерних витрин.'
-            : 'Родительский термин запрещает добавление дочерних узлов.',
+          reason: isPage
+            ? 'Целевой родительский узел не принимает вложенные подстраницы.'
+            : isDatamart
+              ? 'Родительская витрина запрещает добавление дочерних витрин.'
+              : 'Родительский термин запрещает добавление дочерних узлов.',
         };
       }
       const parentDepth = destParentLi ? workingDepth(destParentLi) : 0;
@@ -210,7 +220,8 @@
         li.dataset.depth = String(depth);
         const id = li.dataset.nodeId;
         if (paths && Object.hasOwn(paths, id)) {
-          const grip = ownBar(li)?.querySelector('[data-grip]');
+          const bar = ownBar(li);
+          const grip = bar?.querySelector('[data-grip]');
           if (grip) {
             grip.title = li.dataset.movable === '1'
               ? (li.dataset.lockParent === '1'
@@ -218,6 +229,10 @@
                 : `Перетащите узел (${paths[id]})`)
               : paths[id];
           }
+          const pathCode = bar?.querySelector('[data-node-path]');
+          if (pathCode) pathCode.textContent = paths[id];
+          const liveLink = li.querySelector(':scope > .theme-actions a[data-live-link]');
+          if (liveLink && !liveLink.dataset.isPreview) liveLink.href = paths[id];
         }
       }
     }
@@ -268,18 +283,22 @@
         if (!resp.ok || data?.status !== 'ok') {
           showStatus(
             'error',
-            data?.message || (isDatamart
-              ? `Не удалось переместить витрину (код ${resp.status}).`
-              : `Не удалось переместить термин (код ${resp.status}).`)
+            data?.message || (isPage
+              ? `Не удалось переместить страницу (код ${resp.status}).`
+              : isDatamart
+                ? `Не удалось переместить витрину (код ${resp.status}).`
+                : `Не удалось переместить термин (код ${resp.status}).`)
           );
           return;
         }
         applyDomMove(dragLi, targetLi, position, data.paths || {});
         showStatus(
           'ok',
-          isDatamart
-            ? `Витрина «${nodeTitle(dragLi)}» перемещена.`
-            : `Термин «${nodeTitle(dragLi)}» перемещён.`
+          isPage
+            ? `Страница «${nodeTitle(dragLi)}» перемещена.`
+            : isDatamart
+              ? `Витрина «${nodeTitle(dragLi)}» перемещена.`
+              : `Термин «${nodeTitle(dragLi)}» перемещён.`
         );
       } catch (_) {
         showStatus('error', 'Ошибка сети при сохранении новой позиции в дереве.');

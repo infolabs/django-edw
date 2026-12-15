@@ -1,6 +1,90 @@
-/* GoGen MDM interactive Characteristics/Marks, Relations (with live AJAX lookup) & Related DataMarts widget */
+/* GoGen MDM interactive Characteristics/Marks, Paginated Outgoing & Server-Paginated Incoming Relations, and Related DataMarts */
 (function () {
   'use strict';
+
+  function buildPageNumbers(current, total) {
+    if (total <= 7) {
+      const all = [];
+      for (let i = 1; i <= total; i++) all.push(i);
+      return all;
+    }
+    const pages = [1];
+    const start = Math.max(2, current - 1);
+    const end = Math.min(total - 1, current + 1);
+    if (start > 2) pages.push('…');
+    for (let p = start; p <= end; p++) pages.push(p);
+    if (end < total - 1) pages.push('…');
+    pages.push(total);
+    return pages;
+  }
+
+  function renderPagerBar(container, opts) {
+    if (!container) return;
+    const page = Number(opts.page) || 1;
+    const numPages = Math.max(1, Number(opts.numPages) || 1);
+    const total = Number(opts.total) || 0;
+    const startIdx = Number(opts.startIndex) || 0;
+    const endIdx = Number(opts.endIndex) || 0;
+    const onPage = opts.onPage;
+
+    container.replaceChildren();
+    if (total <= 0 || numPages <= 1) {
+      container.hidden = true;
+      return;
+    }
+    container.hidden = false;
+
+    const info = document.createElement('span');
+    info.className = 'edw-rel-pager-info';
+    info.textContent = 'Показано ' + startIdx + '–' + endIdx + ' из ' + total + ' (стр. ' + page + ' из ' + numPages + ')';
+
+    const btns = document.createElement('div');
+    btns.className = 'edw-rel-pager-btns';
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'edw-pager-btn';
+    prevBtn.textContent = '← Назад';
+    prevBtn.disabled = page <= 1;
+    prevBtn.addEventListener('click', function () {
+      if (page > 1) onPage(page - 1);
+    });
+    btns.appendChild(prevBtn);
+
+    buildPageNumbers(page, numPages).forEach(function (item) {
+      if (item === '…') {
+        const ell = document.createElement('span');
+        ell.className = 'edw-pager-ellipsis';
+        ell.textContent = '…';
+        btns.appendChild(ell);
+        return;
+      }
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'edw-pager-btn' + (item === page ? ' is-current' : '');
+      b.textContent = String(item);
+      if (item === page) {
+        b.disabled = true;
+      } else {
+        b.addEventListener('click', function () {
+          onPage(item);
+        });
+      }
+      btns.appendChild(b);
+    });
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'edw-pager-btn';
+    nextBtn.textContent = 'Далее →';
+    nextBtn.disabled = page >= numPages;
+    nextBtn.addEventListener('click', function () {
+      if (page < numPages) onPage(page + 1);
+    });
+    btns.appendChild(nextBtn);
+
+    container.append(info, btns);
+  }
 
   function initEntityAttrsWidget(root) {
     if (!root || root.dataset.edwAttrsReady === '1') return;
@@ -31,6 +115,13 @@
 
     const appLabel = cfg.app_label || 'edw';
     const lookupUrl = cfg.lookup_url || '';
+    const backwardUrl = cfg.backward_url || '';
+    const entityId = Number(cfg.entity_id || 0);
+    const relLabelById = new Map(
+      (cfg.relation_choices || []).map(function (c) {
+        return [Number(c.id), String(c.label || '')];
+      })
+    );
     const targetMetaMap = new Map();
     (cfg.initial_relations_meta || []).forEach(function (r) {
       if (r && r.id) targetMetaMap.set(Number(r.id), r);
@@ -104,7 +195,9 @@
       });
     }
 
+    // -----------------------------------------------------------------------
     // 1. Additional Characteristics or Marks
+    // -----------------------------------------------------------------------
     const marksTbody = root.querySelector('[data-role="marks-tbody"]');
     const addMarkBtn = root.querySelector('[data-role="add-mark"]');
 
@@ -198,14 +291,38 @@
     }
     renderMarks();
 
-    // 2. Outgoing Relations (with live AJAX entity lookup)
+    // -----------------------------------------------------------------------
+    // 2A. Outgoing Relations (editable, with AJAX lookup + client pagination)
+    // -----------------------------------------------------------------------
     const relsTbody = root.querySelector('[data-role="relations-tbody"]');
     const addRelBtn = root.querySelector('[data-role="add-relation"]');
+    const outToolbar = root.querySelector('[data-role="out-rel-toolbar"]');
+    const outSearch = root.querySelector('[data-role="out-rel-search"]');
+    const outPageSizeSel = root.querySelector('[data-role="out-rel-pagesize"]');
+    const outPager = root.querySelector('[data-role="out-rel-pager"]');
+    let outPage = 1;
+    let outPageSize = 15;
+    let outQuery = '';
+
+    function matchesOutFilter(row) {
+      if (!outQuery) return true;
+      if (!row.term_id && !row.to_entity_id) return true; // keep newly added blank row visible
+      const termTxt = (relLabelById.get(Number(row.term_id)) || '').toLowerCase();
+      const tgtTxt = row.target
+        ? ('#' + row.to_entity_id + ' ' + (row.target.label || '') + ' ' + (row.target.type_label || '')).toLowerCase()
+        : String(row.to_entity_id || '');
+      return termTxt.includes(outQuery) || tgtTxt.includes(outQuery);
+    }
 
     function renderRelations() {
       if (!relsTbody) return;
       relsTbody.replaceChildren();
+      if (outToolbar) {
+        outToolbar.hidden = !(relRows.length > 15 || outQuery.length > 0);
+      }
+
       if (!relRows.length) {
+        if (outPager) outPager.hidden = true;
         const tr = document.createElement('tr');
         const td = document.createElement('td');
         td.colSpan = 4;
@@ -217,7 +334,32 @@
         return;
       }
 
-      relRows.forEach(function (row, idx) {
+      const filteredIndices = [];
+      relRows.forEach(function (r, idx) {
+        if (matchesOutFilter(r)) filteredIndices.push(idx);
+      });
+
+      if (!filteredIndices.length) {
+        if (outPager) outPager.hidden = true;
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 4;
+        td.className = 'help';
+        td.textContent = 'По запросу исходящие отношения не найдены.';
+        tr.appendChild(td);
+        relsTbody.appendChild(tr);
+        syncPayload();
+        return;
+      }
+
+      const numPages = Math.max(1, Math.ceil(filteredIndices.length / outPageSize));
+      if (outPage > numPages) outPage = numPages;
+      if (outPage < 1) outPage = 1;
+      const startOffset = (outPage - 1) * outPageSize;
+      const pageIndices = filteredIndices.slice(startOffset, startOffset + outPageSize);
+
+      pageIndices.forEach(function (idx) {
+        const row = relRows[idx];
         const tr = document.createElement('tr');
 
         const tdTerm = document.createElement('td');
@@ -370,18 +512,212 @@
         tr.append(tdTerm, tdTarget, tdLink, tdDel);
         relsTbody.appendChild(tr);
       });
+
+      renderPagerBar(outPager, {
+        page: outPage,
+        numPages: numPages,
+        total: filteredIndices.length,
+        startIndex: startOffset + 1,
+        endIndex: startOffset + pageIndices.length,
+        onPage: function (p) {
+          outPage = p;
+          renderRelations();
+        },
+      });
       syncPayload();
     }
 
+    if (outSearch) {
+      outSearch.addEventListener('input', function () {
+        outQuery = outSearch.value.trim().toLowerCase();
+        outPage = 1;
+        renderRelations();
+      });
+    }
+    if (outPageSizeSel) {
+      outPageSizeSel.addEventListener('change', function () {
+        outPageSize = Number(outPageSizeSel.value) || 15;
+        outPage = 1;
+        renderRelations();
+      });
+    }
     if (addRelBtn) {
       addRelBtn.addEventListener('click', function () {
+        outQuery = '';
+        if (outSearch) outSearch.value = '';
         relRows.push({ term_id: 0, to_entity_id: 0, target: null });
+        outPage = Math.max(1, Math.ceil(relRows.length / outPageSize));
         renderRelations();
       });
     }
     renderRelations();
 
+    // -----------------------------------------------------------------------
+    // 2B. Incoming Backward Relations (server-side AJAX paginated & filterable)
+    // -----------------------------------------------------------------------
+    const bwdBox = root.querySelector('[data-role="backward-box"]');
+    if (bwdBox && entityId > 0) {
+      const bwdTbody = bwdBox.querySelector('[data-role="bwd-tbody"]');
+      const bwdPager = bwdBox.querySelector('[data-role="bwd-pager"]');
+      const bwdTermFilter = bwdBox.querySelector('[data-role="bwd-term-filter"]');
+      const bwdSearch = bwdBox.querySelector('[data-role="bwd-search"]');
+      const bwdPageSizeSel = bwdBox.querySelector('[data-role="bwd-pagesize"]');
+      const bwdTotalEl = bwdBox.querySelector('[data-role="bwd-total"]');
+      const bwdWarehouseLink = bwdBox.querySelector('[data-role="bwd-warehouse-link"]');
+      const baseWarehouseUrl = cfg.warehouse_rel_url || '';
+
+      let bwdPage = 1;
+      let bwdPageSize = 15;
+      let bwdTermId = '';
+      let bwdQuery = '';
+      let bwdSearchTimer = null;
+      let bwdReqSeq = 0;
+      let facetsPopulated = false;
+
+      function syncWarehouseLink() {
+        if (!bwdWarehouseLink || !baseWarehouseUrl) return;
+        const u = new URL(baseWarehouseUrl, window.location.origin);
+        if (bwdTermId) u.searchParams.set('rel_term', bwdTermId);
+        else u.searchParams.delete('rel_term');
+        bwdWarehouseLink.href = u.pathname + u.search;
+      }
+
+      function renderBackwardData(data) {
+        if (!bwdTbody || !data) return;
+        if (bwdTotalEl && typeof data.total_all === 'number') {
+          bwdTotalEl.textContent = String(data.total_all);
+        }
+        if (!facetsPopulated && bwdTermFilter && Array.isArray(data.term_facets)) {
+          facetsPopulated = true;
+          bwdTermFilter.replaceChildren();
+          const allOpt = document.createElement('option');
+          allOpt.value = '';
+          allOpt.textContent = 'Все типы отношений (' + (data.total_all || 0) + ')';
+          bwdTermFilter.appendChild(allOpt);
+          data.term_facets.forEach(function (f) {
+            const opt = document.createElement('option');
+            opt.value = String(f.id);
+            opt.textContent = f.name + ' (' + f.count + ')';
+            bwdTermFilter.appendChild(opt);
+          });
+        }
+
+        bwdTbody.replaceChildren();
+        const rows = data.rows || [];
+        if (!rows.length) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 4;
+          td.className = 'help';
+          td.textContent = 'По выбранным условиям входящие отношения не найдены.';
+          tr.appendChild(td);
+          bwdTbody.appendChild(tr);
+        } else {
+          rows.forEach(function (rel) {
+            const tr = document.createElement('tr');
+
+            const tdDir = document.createElement('td');
+            const badge = document.createElement('span');
+            badge.className = 'edw-badge';
+            badge.textContent = 'Входящее (обратное)';
+            tdDir.appendChild(badge);
+
+            const tdTerm = document.createElement('td');
+            tdTerm.textContent = rel.term_name || '';
+
+            const tdType = document.createElement('td');
+            tdType.textContent = rel.type_label || '';
+
+            const tdLink = document.createElement('td');
+            const a = document.createElement('a');
+            a.href = rel.admin_url || '#';
+            a.textContent = '#' + rel.entity_id + ' · ' + (rel.label || '');
+            tdLink.appendChild(a);
+
+            tr.append(tdDir, tdTerm, tdType, tdLink);
+            bwdTbody.appendChild(tr);
+          });
+        }
+
+        bwdPage = Number(data.page) || 1;
+        renderPagerBar(bwdPager, {
+          page: bwdPage,
+          numPages: Number(data.num_pages) || 1,
+          total: Number(data.filtered_total) || 0,
+          startIndex: Number(data.start_index) || 0,
+          endIndex: Number(data.end_index) || 0,
+          onPage: function (targetPage) {
+            fetchBackwardPage(targetPage);
+          },
+        });
+      }
+
+      function fetchBackwardPage(targetPage) {
+        if (!backwardUrl) return;
+        const reqId = ++bwdReqSeq;
+
+        const u = new URL(backwardUrl, window.location.origin);
+        u.searchParams.set('entity_id', String(entityId));
+        u.searchParams.set('page', String(targetPage));
+        u.searchParams.set('page_size', String(bwdPageSize));
+        if (bwdTermId) u.searchParams.set('term_id', bwdTermId);
+        if (bwdQuery) u.searchParams.set('q', bwdQuery);
+
+        fetch(u.pathname + u.search, {
+          credentials: 'same-origin',
+        })
+          .then(function (r) {
+            return r.ok ? r.json() : null;
+          })
+          .then(function (data) {
+            if (reqId !== bwdReqSeq) return;
+            if (data && data.status === 'ok') {
+              renderBackwardData(data);
+            }
+          })
+          .catch(function () {
+            /* ignore transient network error */
+          });
+      }
+
+      if (bwdTermFilter) {
+        bwdTermFilter.addEventListener('change', function () {
+          bwdTermId = bwdTermFilter.value;
+          syncWarehouseLink();
+          fetchBackwardPage(1);
+        });
+      }
+      if (bwdPageSizeSel) {
+        bwdPageSizeSel.addEventListener('change', function () {
+          bwdPageSize = Number(bwdPageSizeSel.value) || 15;
+          fetchBackwardPage(1);
+        });
+      }
+      if (bwdSearch) {
+        bwdSearch.addEventListener('input', function () {
+          clearTimeout(bwdSearchTimer);
+          bwdSearchTimer = setTimeout(function () {
+            bwdQuery = bwdSearch.value.trim();
+            fetchBackwardPage(1);
+          }, 180);
+        });
+        bwdSearch.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            clearTimeout(bwdSearchTimer);
+            bwdQuery = bwdSearch.value.trim();
+            fetchBackwardPage(1);
+          }
+        });
+      }
+
+      // Render preloaded Page 1 immediately (0 extra round-trips on open)
+      renderBackwardData(cfg.backward_initial || null);
+    }
+
+    // -----------------------------------------------------------------------
     // 3. Related DataMarts
+    // -----------------------------------------------------------------------
     const dmsTbody = root.querySelector('[data-role="datamarts-tbody"]');
     const addDmBtn = root.querySelector('[data-role="add-datamart"]');
     const dmById = new Map(
