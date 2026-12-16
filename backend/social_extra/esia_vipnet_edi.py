@@ -31,6 +31,11 @@ class EsiaVipnetEdiOAuth2(EsiaOAuth2):
     DEFAULT_SCOPE_MAP = {'contacts': 'addresses'}
 
     def client(self):
+        if self.setting('VIPNET_EDI_FAKE', False):
+            from social_extra import esia_vipnet_edi_fake as fake
+            login, password = fake.fake_credentials()
+            return VipnetEdiClient(base_url=fake.FAKE_BASE_URL, login=login, password=password,
+                                   token_cache_key='esia_vipnet_edi:fake:jwt', session=fake.fake_gateway_session())
         return VipnetEdiClient(
             base_url=self.setting('VIPNET_EDI_URL'),
             login=self.setting('VIPNET_EDI_LOGIN'),
