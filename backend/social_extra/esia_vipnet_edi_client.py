@@ -135,6 +135,7 @@ class VipnetEdiClient:
         if not force:
             token = self._cache_get()
             if token:
+                esia_logger.debug('vipnet_edi: gateway JWT from cache')
                 return token
         url = self.base_url + AUTH_NEW_PATH
         if self.role:
@@ -151,6 +152,7 @@ class VipnetEdiClient:
         ttl = self._token_ttl(token)
         if ttl > 0:
             self._cache_set(token, ttl)
+        esia_logger.debug('vipnet_edi auth/new: gateway JWT issued, cached for %s s', ttl)
         return token
 
     # --- методы Esia --------------------------------------------------------------------------------
