@@ -636,6 +636,28 @@ const filterQuery = (state = '', action) => {
 };
 
 
+const INITIAL_DATE_RANGE = {dateFrom: '', dateTo: ''};
+
+const dateRange = (state = INITIAL_DATE_RANGE, action) => {
+  switch (action.type) {
+    case termConsts.SET_DATE_RANGE: {
+      const nextFrom = String(action.dateFrom || '').trim();
+      const nextTo = String(action.dateTo || '').trim();
+      if (state.dateFrom === nextFrom && state.dateTo === nextTo)
+        return state;
+      return {dateFrom: nextFrom, dateTo: nextTo};
+    }
+    case termConsts.RESET_ALL_TERMS:
+    case termConsts.CHANGE_ACTIVE_DATA_MART:
+      if (!state.dateFrom && !state.dateTo)
+        return state;
+      return INITIAL_DATE_RANGE;
+    default:
+      return state;
+  }
+};
+
+
 const baseTerms = combineReducers({
   tree,
   details,
@@ -645,6 +667,7 @@ const baseTerms = combineReducers({
   realPotential,
   filters,
   filterQuery,
+  dateRange,
 });
 
 
@@ -660,6 +683,7 @@ function terms(state = {}, action) {
           realPotential: state.realPotential,
           filters: state.filters,
           filterQuery: state.filterQuery,
+          dateRange: state.dateRange,
         }
       : undefined,
     action
@@ -675,7 +699,8 @@ function terms(state = {}, action) {
     nextBase.infoExpanded === state.infoExpanded &&
     nextBase.realPotential === state.realPotential &&
     nextBase.filters === state.filters &&
-    nextBase.filterQuery === state.filterQuery
+    nextBase.filterQuery === state.filterQuery &&
+    nextBase.dateRange === state.dateRange
   ) {
     return state;
   }

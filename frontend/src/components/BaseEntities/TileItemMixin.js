@@ -1,4 +1,40 @@
 import React from 'react';
+function formatAttrDisplayUrl(rawValue) {
+  const s = String(rawValue || '').trim();
+  if (!/^https?:\/\//i.test(s))
+    return null;
+  try {
+    const u = new URL(s);
+    const host = (u.hostname || s).replace(/^www\./i, '');
+    const tail = u.pathname && u.pathname !== '/' ? u.pathname.replace(/\/$/, '') : '';
+    return { href: s, label: tail && tail.length <= 18 ? `${host}${tail}` : host };
+  } catch (_e) {
+    return { href: s, label: s.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '') };
+  }
+}
+
+function renderAttrValue(child) {
+  const vals = Array.isArray(child.values) ? child.values : [];
+  if (vals.length === 1) {
+    const parsed = formatAttrDisplayUrl(vals[0]);
+    if (parsed) {
+      return (
+        <a
+          href={parsed.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="ex-attr-link"
+          title={parsed.href}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <span>{parsed.label}</span>
+          <span className="ex-attr-ext" aria-hidden="true">&nbsp;↗</span>
+        </a>
+      );
+    }
+  }
+  return <span className="ex-attr-val">{vals.join('; ')}</span>;
+}
 import marked from 'utils/marked';
 import { addTargetBlankForHtml } from '../../utils/htmlChanger';
 
@@ -26,6 +62,26 @@ const TileItemMixin = (Base) => class extends Base {
       this._mountTimer = null;
     }
   }
+
+  handleMouseEnter = () => {
+    const { data, actions, meta, descriptions } = this.props;
+    const id = data.id;
+    if (!descriptions.opened[id])
+      actions.showDescription(id);
+
+    if (data.extra && data.extra.group_size && !meta.alike && !descriptions.groups[id])
+      actions.getEntityInfo(data, meta);
+
+    if ((!data.extra || !data.extra.group_size) && !descriptions[id])
+      actions.getEntityInfo(data);
+  };
+
+  handleMouseLeave = () => {
+    const { data, actions, descriptions } = this.props;
+    const id = data.id;
+    if (descriptions.opened[id])
+      actions.hideDescription(id);
+  };
 
   handleMouseOver = (e) => {
     this.toggleDescription(e);
@@ -112,17 +168,20 @@ const TileItemMixin = (Base) => class extends Base {
         <div className="ex-baloon">
           <div className="ex-arrow"/>
           <ul className="ex-attrs">
-            {characteristics.map((child, i) => (
-              <li
-                className="characteristic"
-                data-path={child.path}
-                key={child.path || i}
-                data-view-class={(child.view_class || []).join(' ')}
-              >
-                <strong>{child.name}:&nbsp;</strong>
-                {(child.values || []).join('; ')}
-              </li>
-            ))}
+            {characteristics.map((child, i) => {
+              const isUrlOnly = Array.isArray(child.values) && child.values.length === 1 && Boolean(formatAttrDisplayUrl(child.values[0]));
+              return (
+                <li
+                  className={`characteristic ex-attr-chip${isUrlOnly ? ' is-url-chip' : ''}`}
+                  data-path={child.path}
+                  key={child.path || i}
+                  data-view-class={(child.view_class || []).join(' ')}
+                >
+                  {!isUrlOnly && <strong className="ex-attr-key">{child.name}:&nbsp;</strong>}
+                  {renderAttrValue(child)}
+                </li>
+              );
+            })}
             {annotationKeys.length !== 0 && (
               <li className="annotation">
                 {annotationKeys.map((key) => (
@@ -141,14 +200,17 @@ const TileItemMixin = (Base) => class extends Base {
     );
   }
 
-  getItemContent(data, title, marks = []) {
+  getItemContent(data, title, marks = [], descriptionBalloon = null) {
     const url = data.extra?.url || data.entity_url;
     const chars = data.short_characteristics || [];
     const isRedirect = Boolean(chars.find((char) => char.path === 'entity/publication_wrapper/redirect-url'));
     const media = isRedirect ? addTargetBlankForHtml(data.media) : (data.media || '');
     return (
       <div className="ex-wrap-action">
-        <div className="ex-media" dangerouslySetInnerHTML={{ __html: marked(media, { sanitize: false }) }}/>
+        <div className="ex-media-stage">
+          <div className="ex-media" dangerouslySetInnerHTML={{ __html: marked(media, { sanitize: false }) }}/>
+          {descriptionBalloon}
+        </div>
         <ul className="ex-ribbons">
           {marks.map((child, i) => (
             <li
@@ -188,7 +250,6 @@ const TileItemMixin = (Base) => class extends Base {
           className="ex-catalog-item-block"
           onClickCapture={this.handleMouseClick}
         >
-          {descriptionBalloon}
           {itemContent}
         </div>
       );

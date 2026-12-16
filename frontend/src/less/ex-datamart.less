@@ -71,15 +71,34 @@ Datamart styles
 .ex-related-datamart {
   .row {
     display: flex;
+    align-items: center;
     max-width: 100%;
     flex-wrap: wrap;
     justify-content: space-between;
+    gap: 10px 16px;
+    margin: 0 0 18px 0;
+
+    & > .ex-title,
+    & > .ex-statistic,
+    & > .ex-paginator {
+      width: auto;
+      max-width: none;
+      flex: 0 1 auto;
+      padding: 0;
+    }
+
+    & > .ex-paginator:empty,
+    & > .ex-paginator:has(> div:empty) {
+      display: none;
+    }
   }
   .ex-title {
     margin-right: auto;
-    padding: 0 15px;
-    flex-grow: 1;
+    padding: 0;
+    flex: 1 1 auto !important;
+    min-width: 0;
     h3 {
+      margin: 0;
       &, & a {
         text-transform: @ex-related-datamart-title-text-transform;
         color: @ex-related-datamart-title-color;
@@ -97,7 +116,8 @@ Datamart styles
   }
 
   .ex-statistic {
-    padding: 0 15px;
+    padding: 0;
+    margin-left: auto;
   }
 
   .ex-paginator {
@@ -156,6 +176,28 @@ Datamart styles
     margin-bottom: 10px;
     font-size: 12px!important;
   }
+
+  /* Framework-independent mobile filter drawer (works on Bootstrap 3, 4, 5 & custom CSS) */
+  .ex-filters-mobile-bar {
+    @media (min-width: 768px) {
+      display: none !important;
+    }
+  }
+
+  .ex-filters-drawer {
+    @media (min-width: 768px) {
+      display: block !important;
+    }
+    &.hidden-xs {
+      @media (max-width: 767.98px) {
+        display: none !important;
+      }
+    }
+  }
+}
+
+.maincol-top--group:has(.ex-group-title:empty) {
+  display: none !important;
 }
 
 .d-flex {

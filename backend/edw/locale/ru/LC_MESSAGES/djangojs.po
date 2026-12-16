@@ -40,6 +40,126 @@ msgstr "«И»"
 msgid "Filters"
 msgstr "Фильтры"
 
+msgid "Selected"
+msgstr "Выбрано"
+
+msgid "Reset"
+msgstr "Сбросить"
+
+msgid "Reset all filters"
+msgstr "Сбросить все фильтры"
+
+msgid "Search rubrics..."
+msgstr "Поиск по рубрикам…"
+
+msgid "Rubricator"
+msgstr "Рубрикатор"
+
+msgid "Active filters"
+msgstr "Активные фильтры"
+
+msgid "All"
+msgstr "Все"
+
+msgid "Sort"
+msgstr "Сортировать"
+
+msgid "Sort by"
+msgstr "Сортировать"
+
+msgid "Quantity"
+msgstr "Кол-во"
+
+msgid "View as"
+msgstr "Вид"
+
+msgid "of"
+msgstr "из"
+
+msgid "from"
+msgstr "из"
+
+msgid "Loading..."
+msgstr "Загрузка…"
+
+msgid "No results"
+msgstr "Ничего не найдено"
+
+msgid "No data"
+msgstr "Нет данных"
+
+msgid "Clear search"
+msgstr "Очистить поиск"
+
+msgid "Reset section filter"
+msgstr "Сбросить фильтр раздела"
+
+msgid "Close"
+msgstr "Закрыть"
+
+msgid "Collapse branch"
+msgstr "Свернуть ветку"
+
+msgid "Expand branch"
+msgstr "Раскрыть ветку"
+
+msgid "Excluded — click to include (✓)"
+msgstr "Исключено — нажмите, чтобы включить (✓)"
+
+msgid "Included — click to exclude (−)"
+msgstr "Включено — нажмите, чтобы исключить (−)"
+
+msgid "Excluded — click to remove exclusion"
+msgstr "Исключено — нажмите, чтобы снять исключение"
+
+msgid "Alt + click or [−] — exclude from selection"
+msgstr "Alt + клик или [−] — исключить из выборки"
+
+msgid "Exclude from selection (Alt + click)"
+msgstr "Исключить из выборки (Alt + клик)"
+
+msgid "Period"
+msgstr "Период"
+
+msgid "7 d."
+msgstr "7 дн."
+
+msgid "30 d."
+msgstr "30 дн."
+
+msgid "Year"
+msgstr "Год"
+
+msgid "today"
+msgstr "сегодня"
+
+msgid "From"
+msgstr "С"
+
+msgid "To"
+msgstr "По"
+
+msgid "Period start"
+msgstr "Начало периода"
+
+msgid "Period end"
+msgstr "Конец периода"
+
+msgid "10 y."
+msgstr "10 л."
+
+msgid "5 y."
+msgstr "5 л."
+
+msgid "3 y."
+msgstr "3 г."
+
+msgid "1 y."
+msgstr "1 г."
+
+msgid "3 mo."
+msgstr "3 мес."
+
 #~ msgid "Name"
 #~ msgstr "Название"
 

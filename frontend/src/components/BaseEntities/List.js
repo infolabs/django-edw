@@ -86,8 +86,8 @@ class ListItem extends ListItemMixin(Component) {
       <div
         className={className}
         ref={this.setAreaRef}
-        onMouseOver={this.handleMouseOver}
-        onMouseOut={this.handleMouseOut}
+        onMouseEnter={this.handleMouseEnter}
+        onMouseLeave={this.handleMouseLeave}
         style={{ minHeight: this.state.minHeight }}
       >
         {groupDigit}

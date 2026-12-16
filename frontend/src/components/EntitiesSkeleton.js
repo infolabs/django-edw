@@ -1,4 +1,5 @@
 import React from 'react';
+import tr from '../utils/i18n';
 
 
 const TILE_INDICES = [0, 1, 2, 3];
@@ -7,7 +8,7 @@ const TABLE_INDICES = [0, 1, 2, 3, 4];
 
 
 function getLoadingLabel() {
-  return typeof gettext === 'function' ? gettext('Loading...') : 'Loading...';
+  return tr('Loading...');
 }
 
 

@@ -3,12 +3,16 @@ const TERMS_PREFIX = 't=';
 const OFFSET_PREFIX = 'o=';
 const ALIKE_PREFIX = 'a=';
 const SIMILAR_PREFIX = 's=';
+const DATE_FROM_PREFIX = 'f=';
+const DATE_TO_PREFIX = 'u=';
 
 // Supports negative term IDs (boolean NOT operator, e.g. t=51,-221) without catastrophic backtracking.
 const TERMS_REGEX_POSTFIX = TERMS_PREFIX + '(-?[0-9]+(?:,-?[0-9]+)*)?';
 const OFFSET_REGEX_POSTFIX = OFFSET_PREFIX + '([0-9]+)';
 const ALIKE_REGEX_POSTFIX = ALIKE_PREFIX + '([0-9]+)';
 const SIMILAR_REGEX_POSTFIX = SIMILAR_PREFIX + '([0-9]+)';
+const DATE_FROM_REGEX_POSTFIX = DATE_FROM_PREFIX + '([0-9]{4}-[0-9]{2}-[0-9]{2})';
+const DATE_TO_REGEX_POSTFIX = DATE_TO_PREFIX + '([0-9]{4}-[0-9]{2}-[0-9]{2})';
 
 
 function replaceHash(newhash) {
@@ -79,6 +83,18 @@ export function setSimilar(dataMartId, similarId) {
 }
 
 
+export function setDateRangeHash(dataMartId, dateFrom = '', dateTo = '', offset = 0) {
+  let hash = (typeof window !== 'undefined' && window.location && window.location.hash) || '';
+  const hashHead = `${DM_PREFIX}${dataMartId}`;
+  const cleanFrom = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(dateFrom || '') ? `${DATE_FROM_PREFIX}${dateFrom}` : '';
+  const cleanTo = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(dateTo || '') ? `${DATE_TO_PREFIX}${dateTo}` : '';
+  hash = setHash(hash, hashHead, DATE_FROM_REGEX_POSTFIX, cleanFrom);
+  hash = setHash(hash, hashHead, DATE_TO_REGEX_POSTFIX, cleanTo);
+  hash = setHash(hash, hashHead, OFFSET_REGEX_POSTFIX, OFFSET_PREFIX + (offset || 0));
+  replaceHash(hash);
+}
+
+
 function setData(dataMarts, postfix, key, func) {
   const rawHash = (typeof window !== 'undefined' && window.location && window.location.hash) || '';
   if (!rawHash)
@@ -101,6 +117,8 @@ export function getDatamartsData() {
   setData(dataMarts, ALIKE_REGEX_POSTFIX, 'alike', (m) => parseInt(m[2], 10));
   setData(dataMarts, SIMILAR_REGEX_POSTFIX, 'similar_to', (m) => parseInt(m[2], 10));
   setData(dataMarts, OFFSET_REGEX_POSTFIX, 'offset', (m) => parseInt(m[2], 10));
+  setData(dataMarts, DATE_FROM_REGEX_POSTFIX, 'date_from', (m) => m[2] || undefined);
+  setData(dataMarts, DATE_TO_REGEX_POSTFIX, 'date_to', (m) => m[2] || undefined);
   setData(dataMarts, TERMS_REGEX_POSTFIX, 'terms', (m) => {
     if (!m[2])
       return [];

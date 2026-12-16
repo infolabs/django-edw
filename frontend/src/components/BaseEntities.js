@@ -100,8 +100,28 @@ class BaseEntities extends Component {
     this.props.actions.notifyLoadingEntities();
 
     const dataMartHashData = getDatamartsData()[entry_point_id];
+    const hasHashDate = Boolean(dataMartHashData && (dataMartHashData.date_from || dataMartHashData.date_to));
+    if (hasHashDate) {
+      if (dataMartHashData.date_from)
+        request_options.date_from = dataMartHashData.date_from;
+      if (dataMartHashData.date_to)
+        request_options.date_to = dataMartHashData.date_to;
+    }
+
     if (dataMartHashData?.similar_to) {
       request_options.similar_to = dataMartHashData.similar_to;
+      this.props.actions.getEntities({
+        mart_id: entry_point_id,
+        options_obj: request_options,
+        subj_ids,
+        options_arr,
+      });
+      return;
+    }
+
+    if (hasHashDate) {
+      if (dataMartHashData?.offset)
+        request_options.offset = dataMartHashData.offset;
       this.props.actions.getEntities({
         mart_id: entry_point_id,
         options_obj: request_options,

@@ -3,6 +3,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { bindActionCreators } from 'redux';
 import BtnGroup from './BtnGroup';
 import Actions from '../actions/index';
+import tr from '../utils/i18n';
 
 
 const ViewComponents = React.memo(function ViewComponents({ entry_point_id, entry_points }) {
@@ -28,7 +29,7 @@ const ViewComponents = React.memo(function ViewComponents({ entry_point_id, entr
   return (
     <ul className="ex-inline">
       <li>
-        <span>{gettext('View as')} &nbsp; </span>
+        <span>{tr('View as')} &nbsp; </span>
       </li>
       <li>
         <BtnGroup

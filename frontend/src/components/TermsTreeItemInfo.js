@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect } from 'react';
+import tr from '../utils/i18n';
 
 
 const TermsTreeItemInfo = React.memo(function TermsTreeItemInfo({
@@ -83,7 +84,7 @@ const TermsTreeItemInfo = React.memo(function TermsTreeItemInfo({
             type="button"
             className="ex-close dm-info-popover-close"
             onClick={handleCloseClick}
-            aria-label="Закрыть"
+            aria-label={tr('Close')}
           >
             ×
           </button>

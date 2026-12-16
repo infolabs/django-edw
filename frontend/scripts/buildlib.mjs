@@ -16,9 +16,12 @@ export const REPO_DIR = path.resolve(FRONTEND_DIR, '..');
 export const SRC_DIR = path.join(FRONTEND_DIR, 'src');
 export const VENDOR_DIR = path.join(SRC_DIR, 'vendor');
 
+const LOCAL_NODE_MODULES = path.join(FRONTEND_DIR, 'node_modules');
 export const NODE_MODULES = process.env.EDW_NODE_MODULES
   || process.env.NODE_PATH
-  || '/home/agent/workspace/venvs/edw-frontend/node_modules';
+  || (fs.existsSync(LOCAL_NODE_MODULES)
+    ? LOCAL_NODE_MODULES
+    : '/home/agent/workspace/venvs/edw-frontend/node_modules');
 
 export const BUNDLE_DIR = path.join(REPO_DIR, 'backend', 'edw', 'static', 'edw', 'js');
 export const BUNDLE_FILE = path.join(BUNDLE_DIR, 'bundle.js');
@@ -65,7 +68,11 @@ function styleInjectionModule(css, filename) {
     var style = document.createElement('style');
     style.setAttribute(attr, id);
     style.appendChild(document.createTextNode(css));
-    document.head.appendChild(style);
+    var firstSiteSheet = document.head.querySelector('link[rel="stylesheet"], style:not([' + attr + '])');
+    if (firstSiteSheet)
+      document.head.insertBefore(style, firstSiteSheet);
+    else
+      document.head.appendChild(style);
   }
 })();
 `;
@@ -95,6 +102,9 @@ export const lessPlugin = {
 };
 
 
+// Always use React 18/19-compatible vendor map adapters; legacy npm react-google-maps@6 uses removed React.PropTypes.
+const ALWAYS_VENDOR = new Set(['react-google-maps', 'react-yandex-maps']);
+
 export const optionalVendorPlugin = {
   name: 'edw-optional-vendor',
   setup(build) {
@@ -102,7 +112,7 @@ export const optionalVendorPlugin = {
       const fallback = OPTIONAL_PACKAGES[args.path];
       if (!fallback)
         return null;
-      if (isInstalled(args.path))
+      if (!ALWAYS_VENDOR.has(args.path) && isInstalled(args.path))
         return null;
       return {path: fallback};
     });

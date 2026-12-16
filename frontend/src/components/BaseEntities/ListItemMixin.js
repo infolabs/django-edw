@@ -3,6 +3,21 @@ import marked from 'utils/marked';
 import { addTargetBlankForHtml } from '../../utils/htmlChanger';
 
 
+function formatListAttrUrl(rawValue) {
+  const s = String(rawValue || '').trim();
+  if (!/^https?:\/\//i.test(s))
+    return null;
+  try {
+    const u = new URL(s);
+    const host = (u.hostname || s).replace(/^www\./i, '');
+    const tail = u.pathname && u.pathname !== '/' ? u.pathname.replace(/\/$/, '') : '';
+    return { href: s, label: tail && tail.length <= 18 ? `${host}${tail}` : host };
+  } catch (_e) {
+    return { href: s, label: s.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '') };
+  }
+}
+
+
 const TOGGLE_DESCRIPTION_DELAY = 100;
 
 const ListItemMixin = (Base) => class extends Base {
@@ -30,6 +45,14 @@ const ListItemMixin = (Base) => class extends Base {
     }
   }
 
+  handleMouseEnter = () => {
+    this.setHoverState(true);
+  };
+
+  handleMouseLeave = () => {
+    this.setHoverState(false);
+  };
+
   handleMouseOver = (e) => {
     this.toggleDescription(e);
   };
@@ -53,41 +76,47 @@ const ListItemMixin = (Base) => class extends Base {
       this.setState({ minHeight: 'auto' });
   }
 
-  toggleDescription(e) {
-    const { data, meta, actions, descriptions } = this.props,
-      id = data.id,
-      lastIsHover = this.getIsHover(e.clientX, e.clientY);
+  setHoverState(nextIsHover) {
+    const { data, meta, actions, descriptions } = this.props;
+    const id = data.id;
 
-    this.setState({ isHover: lastIsHover });
+    if (this.state.isHover === nextIsHover && !this._hoverTimer)
+      return;
+
+    this.setState({ isHover: nextIsHover });
 
     if (this._hoverTimer)
       clearTimeout(this._hoverTimer);
 
     this._hoverTimer = setTimeout(() => {
       this._hoverTimer = null;
-      const { isHover } = this.state;
+      if (this.state.isHover !== nextIsHover)
+        return;
 
-      if (lastIsHover === isHover) {
-        if (isHover) {
-          const area = this.getAreaNode();
-          if (area && typeof area.getBoundingClientRect === 'function') {
-            const areaRect = area.getBoundingClientRect();
-            this.setState({ minHeight: areaRect.height });
-          }
-
-          actions.showDescription(id);
-
-          if (data.extra && data.extra.group_size && !meta.alike && !descriptions.groups[id])
-            actions.getEntityInfo(data, meta);
-
-          if ((!data.extra || !data.extra.group_size) && !descriptions[id])
-            actions.getEntityInfo(data);
-        } else {
-          this.setState({ minHeight: 'auto' });
-          actions.hideDescription(id);
+      if (nextIsHover) {
+        const area = this.getAreaNode();
+        if (area && typeof area.getBoundingClientRect === 'function') {
+          const areaRect = area.getBoundingClientRect();
+          this.setState({ minHeight: areaRect.height });
         }
+
+        actions.showDescription(id);
+
+        if (data.extra && data.extra.group_size && !meta.alike && !descriptions.groups[id])
+          actions.getEntityInfo(data, meta);
+
+        if ((!data.extra || !data.extra.group_size) && !descriptions[id])
+          actions.getEntityInfo(data);
+      } else {
+        this.setState({ minHeight: 'auto' });
+        actions.hideDescription(id);
       }
     }, TOGGLE_DESCRIPTION_DELAY);
+  }
+
+  toggleDescription(e) {
+    const lastIsHover = this.getIsHover(e.clientX, e.clientY);
+    this.setHoverState(lastIsHover);
   }
 
   getIsHover(clientX, clientY) {
@@ -129,24 +158,51 @@ const ListItemMixin = (Base) => class extends Base {
             ))}
           </li>
         )}
-        {characteristics.map((child, i) => (
-          <li
-            data-path={child.path}
-            key={child.path || i}
-            data-view-class={(child.view_class || []).join(' ')}
-          >
-            <strong>{child.name}:&nbsp;</strong>
-            {(child.values || []).join('; ')}
-          </li>
-        ))}
+        {characteristics.map((child, i) => {
+          const vals = Array.isArray(child.values) ? child.values : [];
+          const urlInfo = vals.length === 1 ? formatListAttrUrl(vals[0]) : null;
+          return (
+            <li
+              className={`ex-attr-chip${urlInfo ? ' is-url-chip' : ''}`}
+              data-path={child.path}
+              key={child.path || i}
+              data-view-class={(child.view_class || []).join(' ')}
+            >
+              {!urlInfo && <strong className="ex-attr-key">{child.name}:&nbsp;</strong>}
+              {urlInfo ? (
+                <a
+                  href={urlInfo.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="ex-attr-link"
+                  title={urlInfo.href}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <span>{urlInfo.label}</span>
+                  <span className="ex-attr-ext" aria-hidden="true">&nbsp;↗</span>
+                </a>
+              ) : (
+                <span className="ex-attr-val">{vals.join('; ')}</span>
+              )}
+            </li>
+          );
+        })}
       </ul>
     );
   }
 
   getExTags(marks = []) {
+    if (!Array.isArray(marks) || !marks.length)
+      return null;
+    const visibleMarks = marks.filter((child) => {
+      const classes = Array.isArray(child && child.view_class) ? child.view_class : [];
+      return !classes.includes('hidden') && !classes.includes('hide-in-tags');
+    });
+    if (!visibleMarks.length)
+      return null;
     return (
       <ul className="ex-tags">
-        {marks.map((child, i) => (
+        {visibleMarks.map((child, i) => (
           <li
             className="ex-tag"
             key={child.path || i}

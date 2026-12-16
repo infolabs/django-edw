@@ -2,21 +2,36 @@ import React from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import {
   resetAllTerms,
+  setDateRange,
   toggleExcludeTerm,
   toggleTerm,
 } from '../actions/TermsTreeActions';
+import { formatRuDate } from './DateRangeFilter';
+import tr from '../utils/i18n';
 
 
 const ActiveFilterChips = React.memo(function ActiveFilterChips() {
   const dispatch = useDispatch();
   const tagged = useSelector((state) => state.terms && state.terms.tagged);
+  const dateRange = useSelector((state) => (state.terms && state.terms.dateRange) || {});
   const treeHash = useSelector((state) => (state.terms && state.terms.tree && state.terms.tree.hash) || {});
 
-  if (!tagged)
+  if (!tagged && !dateRange.dateFrom && !dateRange.dateTo)
     return null;
 
   const chips = [];
-  const items = Array.isArray(tagged.items) ? tagged.items : [];
+  const hasDateRange = Boolean(dateRange.dateFrom || dateRange.dateTo);
+  let dateLabel = '';
+  if (hasDateRange) {
+    if (dateRange.dateFrom && dateRange.dateTo)
+      dateLabel = `${tr('Period')}: ${formatRuDate(dateRange.dateFrom)} — ${formatRuDate(dateRange.dateTo)}`;
+    else if (dateRange.dateFrom)
+      dateLabel = `${tr('Period')}: ${tr('From').toLowerCase()} ${formatRuDate(dateRange.dateFrom)}`;
+    else
+      dateLabel = `${tr('Period')}: ${tr('To').toLowerCase()} ${formatRuDate(dateRange.dateTo)}`;
+  }
+
+  const items = (tagged && Array.isArray(tagged.items)) ? tagged.items : [];
   for (const signedId of items) {
     const absId = Math.abs(Number(signedId));
     if (!absId)
@@ -46,7 +61,7 @@ const ActiveFilterChips = React.memo(function ActiveFilterChips() {
     }
   }
 
-  if (!chips.length)
+  if (!chips.length && !hasDateRange)
     return null;
 
   const handleFlip = (chip) => {
@@ -75,12 +90,23 @@ const ActiveFilterChips = React.memo(function ActiveFilterChips() {
     dispatch(resetAllTerms());
   };
 
-  const resetLabel = typeof gettext === 'function'
-    ? gettext('Reset all filters')
-    : 'Сбросить все фильтры';
+  const resetLabel = tr('Reset all filters');
 
   return (
-    <div className="dm-active-bar" aria-label={typeof gettext === 'function' ? gettext('Active filters') : 'Активные фильтры'}>
+    <div className="dm-active-bar" aria-label={tr('Active filters')}>
+      {hasDateRange && (
+        <span className="dm-chip is-date-chip">
+          <span className="dm-chip-label">{dateLabel}</span>
+          <button
+            type="button"
+            className="dm-chip-rm"
+            onClick={() => dispatch(setDateRange('', ''))}
+            aria-label={`${tr('Reset')}: ${dateLabel}`}
+          >
+            ×
+          </button>
+        </span>
+      )}
       {chips.map((ch) => (
         <span
           key={`${ch.excluded ? 'neg' : 'pos'}-${ch.id}`}
@@ -90,7 +116,7 @@ const ActiveFilterChips = React.memo(function ActiveFilterChips() {
             type="button"
             className={`dm-chip-polarity ${ch.excluded ? 'is-exclude' : 'is-include'}`}
             onClick={() => handleFlip(ch)}
-            title={ch.excluded ? 'Исключено — нажмите, чтобы включить (✓)' : 'Включено — нажмите, чтобы исключить (−)'}
+            title={ch.excluded ? tr('Excluded — click to include (✓)') : tr('Included — click to exclude (−)')}
           >
             {ch.excluded ? '−' : '✓'}
           </button>

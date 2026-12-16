@@ -10,6 +10,7 @@ import {
   RESET_BRANCH,
   RESET_ALL_TERMS,
   SET_TREE_FILTER_QUERY,
+  SET_DATE_RANGE,
   SHOW_INFO,
   HIDE_INFO,
   NOTIFY_LOADING_TERMS,
@@ -145,6 +146,15 @@ export const resetAllTerms = () => (dispatch) => {
 
 export const setTreeFilterQuery = (query = '') => (dispatch) => {
   dispatch({type: SET_TREE_FILTER_QUERY, query});
+};
+
+
+export const setDateRange = (dateFrom = '', dateTo = '') => (dispatch) => {
+  dispatch({
+    type: SET_DATE_RANGE,
+    dateFrom: String(dateFrom || '').trim(),
+    dateTo: String(dateTo || '').trim(),
+  });
 };
 
 

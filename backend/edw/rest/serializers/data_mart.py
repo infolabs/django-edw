@@ -9,8 +9,10 @@ from django.core.exceptions import (
     ImproperlyConfigured
 )
 from django.db import models
+from django.db.models.functions import Coalesce
 from django.template import TemplateDoesNotExist
 from django.template.loader import select_template
+from django.utils import timezone
 from django.utils.functional import cached_property
 from django.utils.html import strip_spaces_between_tags
 from django.utils.safestring import mark_safe, SafeText
@@ -475,6 +477,7 @@ class DataMartDetailSerializerBase(DataMartDynamicMetaMixin,
     relations_detail = serializers.SerializerMethodField()
     limit = DataMartLimitField()
     max_limit = serializers.SerializerMethodField()
+    date_bounds = serializers.SerializerMethodField()
 
     def __init__(self, *args, **kwargs):
         kwargs.setdefault('label', 'detail')
@@ -529,6 +532,76 @@ class DataMartDetailSerializerBase(DataMartDynamicMetaMixin,
 
     def get_max_limit(self, instance):
         return edw_settings.REST_PAGINATION['entity_max_limit']
+
+    def get_date_bounds(self, instance):
+        cache_key = f'edw:dm:date_bounds:v1:{instance.pk}'
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        dm_model = instance.entities_model
+        base_qs = self.context.get('initial_queryset')
+        if base_qs is None:
+            base_qs = EntityModel.objects.active()
+            if dm_model != DataMartModel.get_base_entity_model():
+                base_qs = base_qs.instance_of(dm_model)
+            base_qs = base_qs.semantic_filter(
+                instance.active_terms_ids,
+                fix_it=True,
+                exclude_value=getattr(instance, 'active_exclude_terms_ids', None) or None,
+            )
+
+        custom_field = getattr(dm_model, 'EDW_DATE_FILTER_FIELD', None)
+        field_name = 'created_at'
+        expr = models.F('created_at')
+        if custom_field and custom_field != 'created_at':
+            try:
+                field_obj = dm_model._meta.get_field(custom_field)
+            except Exception:
+                field_obj = None
+            if field_obj is not None:
+                field_name = custom_field
+                orm_path = (
+                    f'{dm_model._meta.model_name}__{custom_field}'
+                    if dm_model != base_qs.model and issubclass(dm_model, base_qs.model)
+                    else custom_field
+                )
+                expr = (
+                    Coalesce(orm_path, 'created_at')
+                    if getattr(field_obj, 'null', False) or orm_path != custom_field
+                    else models.F(orm_path)
+                )
+
+        try:
+            agg = base_qs.order_by().aggregate(
+                min_dt=models.Min(expr),
+                max_dt=models.Max(expr),
+            )
+        except Exception:
+            agg = {'min_dt': None, 'max_dt': None}
+
+        def _fmt_dt(dt_obj):
+            if dt_obj is None:
+                return None
+            if isinstance(dt_obj, datetime_date_only_types):
+                if hasattr(dt_obj, 'tzinfo') and dt_obj.tzinfo is not None:
+                    dt_obj = timezone.localtime(dt_obj)
+                if hasattr(dt_obj, 'date'):
+                    return dt_obj.date().isoformat()
+                return dt_obj.isoformat()[:10]
+            return str(dt_obj)[:10]
+
+        import datetime as _dt
+        datetime_date_only_types = (_dt.date, _dt.datetime)
+        label = str(getattr(dm_model, 'EDW_DATE_FILTER_LABEL', _('Период')))
+        payload = {
+            'min': _fmt_dt(agg.get('min_dt')),
+            'max': _fmt_dt(agg.get('max_dt')),
+            'field': field_name,
+            'label': label,
+        }
+        cache.set(cache_key, payload, 300)
+        return payload
 
 
 class DataMartDetailSerializer(DataMartDetailSerializerBase):

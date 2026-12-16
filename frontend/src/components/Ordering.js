@@ -3,6 +3,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { bindActionCreators } from 'redux';
 import Dropdown from './Dropdown';
 import Actions from '../actions/index';
+import tr from '../utils/i18n';
 
 
 const Ordering = React.memo(function Ordering({ entry_points, entry_point_id }) {
@@ -24,7 +25,7 @@ const Ordering = React.memo(function Ordering({ entry_points, entry_point_id }) 
     <div className="maincol-top__col ex-order-by ex-dropdown ex-state-closed">
       <ul className="ex-inline">
         <li>
-          <span>{gettext('Sort by')} &nbsp; </span>
+          <span>{tr('Sort by')} &nbsp; </span>
         </li>
         <li>
           <Dropdown

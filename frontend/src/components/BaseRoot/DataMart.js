@@ -96,7 +96,7 @@ export class DataMart extends Component {
           </div>
         )}
         <div className="ex-datamart__col ex-datamart__col--small sidebar-filter">
-          <Filters entry_points={entry_points} entry_point_id={entry_point_id}/>
+          <Filters entry_points={entry_points} entry_point_id={entry_point_id} component_attrs={component_attrs}/>
         </div>
         <div className="ex-datamart__col ex-datamart__col--big main-col">
           <div className="main-col__top maincol-top">
@@ -109,7 +109,7 @@ export class DataMart extends Component {
               <Statistics entry_points={entry_points} entry_point_id={entry_point_id}/>
             </div>
           </div>
-          <div className="maincol-top">
+          <div className="maincol-top maincol-top--group">
             <div className="ex-datamart__col ex-group-title">
               <GroupTitle/>
             </div>

@@ -3,6 +3,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { bindActionCreators } from 'redux';
 import Dropdown from './Dropdown';
 import Actions from '../actions/index';
+import tr from '../utils/i18n';
 
 
 const Limits = React.memo(function Limits({ entry_point_id, entry_points }) {
@@ -34,18 +35,18 @@ const Limits = React.memo(function Limits({ entry_point_id, entry_points }) {
   }
 
   if (max_value < count && count < max_opt_value)
-    limit_options[max_opt_value] = gettext('All');
+    limit_options[max_opt_value] = tr('All');
 
   if (Object.keys(limit_options).length <= 1)
     return <div/>;
 
-  const selectedLabel = limits.selected >= max_opt_value ? gettext('All') : limits.selected;
+  const selectedLabel = limits.selected >= max_opt_value ? tr('All') : limits.selected;
 
   return (
     <div className="maincol-top__col ex-howmany-items ex-dropdown ex-state-closed">
       <ul className="ex-inline">
         <li>
-          <span>{gettext('Quantity')} &nbsp; </span>
+          <span>{tr('Quantity')} &nbsp; </span>
         </li>
         <li>
           <Dropdown

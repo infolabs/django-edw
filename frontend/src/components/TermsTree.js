@@ -3,8 +3,22 @@ import {bindActionCreators} from 'redux';
 import React, {PureComponent} from 'react';
 import Actions from '../actions/index';
 import TermsTreeItem from './TermsTreeItem';
+import DateRangeFilter from './DateRangeFilter';
 import parseRequestParams from 'utils/parseRequestParams';
-import {setDatamartHash, getDatamartsData} from '../utils/locationHash';
+import {setDatamartHash, setDateRangeHash, getDatamartsData} from '../utils/locationHash';
+import {CALENDAR_TERM_SLUGS} from '../constants/TermsTree';
+import tr from '../utils/i18n';
+
+
+const CALENDAR_SLUG_SET = new Set(CALENDAR_TERM_SLUGS || ['added-year', 'added-month', 'added-day']);
+
+export function treeHasCalendarTerms(node) {
+  if (!node)
+    return false;
+  if (node.isVisible && node.isVisible() && CALENDAR_SLUG_SET.has(String(node.slug || '')))
+    return true;
+  return Array.isArray(node.children) && node.children.some((ch) => treeHasCalendarTerms(ch));
+}
 
 
 function isArraysEqual(a, b) {
@@ -30,6 +44,11 @@ class TermsTree extends PureComponent {
     const {term_ids} = parseRequestParams(entry.request_params || []);
     const posIds = (term_ids || []).filter((id) => Number(id) > 0);
 
+    const datamartData = getDatamartsData()[entry_point_id];
+    if (datamartData && (datamartData.date_from || datamartData.date_to) && this.props.actions.setDateRange) {
+      this.props.actions.setDateRange(datamartData.date_from || '', datamartData.date_to || '');
+    }
+
     this.props.actions.notifyLoadingTerms();
     this.props.actions.readTree(entry_point_id, posIds);
   }
@@ -38,14 +57,20 @@ class TermsTree extends PureComponent {
     const {entry_points, entry_point_id, terms, metaRequestOptions, metaSubjIds} = this.props;
     const tagged_current = prevProps.terms.tagged;
     const tagged_next = terms.tagged;
+    const prevDateRange = (prevProps.terms && prevProps.terms.dateRange) || {dateFrom: '', dateTo: ''};
+    const nextDateRange = (terms && terms.dateRange) || {dateFrom: '', dateTo: ''};
 
-    if (!isArraysEqual(tagged_current.items, tagged_next.items)) {
+    const termsChanged = !isArraysEqual(tagged_current.items, tagged_next.items);
+    const dateChanged = prevDateRange.dateFrom !== nextDateRange.dateFrom || prevDateRange.dateTo !== nextDateRange.dateTo;
+
+    if (termsChanged || dateChanged) {
       const entry = (entry_points && entry_points[String(entry_point_id)]) || {};
       const {subj_ids: subj_req_ids, options_arr} = parseRequestParams(entry.request_params || []);
       const subj_ids = metaSubjIds || subj_req_ids;
 
       const datamartData = getDatamartsData()[entry_point_id];
       const fromHash = Boolean(
+        termsChanged &&
         !tagged_current.items.length &&
         datamartData &&
         Array.isArray(datamartData.terms) &&
@@ -58,16 +83,29 @@ class TermsTree extends PureComponent {
         .map((id) => Math.abs(Number(id)));
       const baseRequestOptions = {...(metaRequestOptions || {})};
 
-      if (tagged_current.items.length)
-        setDatamartHash(entry_point_id, effectiveItems, baseRequestOptions.offset);
+      const effDateFrom = fromHash && datamartData.date_from ? datamartData.date_from : nextDateRange.dateFrom;
+      const effDateTo = fromHash && datamartData.date_to ? datamartData.date_to : nextDateRange.dateTo;
+      if (effDateFrom)
+        baseRequestOptions.date_from = effDateFrom;
+      else
+        delete baseRequestOptions.date_from;
+      if (effDateTo)
+        baseRequestOptions.date_to = effDateTo;
+      else
+        delete baseRequestOptions.date_to;
 
-      if (!tagged_next.isInCache() || fromHash) {
+      if (termsChanged && tagged_current.items.length)
+        setDatamartHash(entry_point_id, effectiveItems, baseRequestOptions.offset);
+      if (dateChanged)
+        setDateRangeHash(entry_point_id, nextDateRange.dateFrom, nextDateRange.dateTo, 0);
+
+      if (termsChanged && (!tagged_next.isInCache() || fromHash)) {
         this.props.actions.notifyLoadingTerms();
         const func = fromHash ? this.props.actions.loadTree : this.props.actions.reloadTree;
         func(entry_point_id, positiveTreeItems, excludedTreeItems);
       }
 
-      if (!tagged_next.entities_ignore || fromHash) {
+      if ((termsChanged && (!tagged_next.entities_ignore || fromHash)) || dateChanged) {
         delete baseRequestOptions.alike;
         baseRequestOptions.terms = effectiveItems;
         baseRequestOptions.offset = fromHash ? (datamartData.offset || 0) : 0;
@@ -91,14 +129,71 @@ class TermsTree extends PureComponent {
     this.props.actions.setTreeFilterQuery('');
   };
 
+  handleResetAll = () => {
+    if (this.props.actions && this.props.actions.resetAllTerms) {
+      this.props.actions.resetAllTerms();
+    }
+  };
+
+  handleDateRangeChange = (nextFrom, nextTo) => {
+    if (this.props.actions && this.props.actions.setDateRange) {
+      this.props.actions.setDateRange(nextFrom, nextTo);
+    }
+  };
+
+  isDateFilterEnabled() {
+    const {terms, component_attrs, dataMartMeta} = this.props;
+    const rawAttr = component_attrs && component_attrs['data-date-filter'];
+    if (rawAttr === 'false' || rawAttr === false)
+      return false;
+    const viewClsTokens = String((dataMartMeta && dataMartMeta.view_class) || '').split(/\s+/);
+    if (viewClsTokens.includes('no-date-filter'))
+      return false;
+    if (rawAttr === 'true' || rawAttr === true || viewClsTokens.includes('date-range-filter'))
+      return true;
+    return treeHasCalendarTerms(terms && terms.tree && terms.tree.root);
+  }
+
+  getActiveFilterCount() {
+    const {terms} = this.props;
+    const tagged = terms && terms.tagged;
+    const dateRange = (terms && terms.dateRange) || {};
+    const hash = (terms && terms.tree && terms.tree.hash) || {};
+    let count = (dateRange.dateFrom || dateRange.dateTo) ? 1 : 0;
+    if (!tagged || !Array.isArray(tagged.items))
+      return count;
+    for (const signedId of tagged.items) {
+      const absId = Math.abs(Number(signedId));
+      if (!absId) continue;
+      if (signedId < 0) {
+        count += 1;
+      } else {
+        const node = hash[absId];
+        if (
+          node &&
+          node.isVisible &&
+          node.isVisible() &&
+          !node.isLimbOrAnd() &&
+          !(tagged.baseline && tagged.baseline[absId]) &&
+          Boolean(tagged[absId])
+        ) {
+          count += 1;
+        }
+      }
+    }
+    return count;
+  }
+
   render() {
-    const {terms, actions} = this.props,
+    const {terms, actions, dataMartMeta} = this.props,
       term = terms.tree.root,
-      {details, tagged, expanded, infoExpanded, realPotential, filterQuery = ''} = terms,
+      {details, tagged, expanded, infoExpanded, realPotential, filterQuery = '', dateRange = {}} = terms,
       {loading} = terms.tree;
 
     const hasTerms = Boolean(term && Array.isArray(term.children) && term.children.length > 0);
     const isColdLoading = Boolean(loading && !hasTerms);
+    const activeFilterCount = this.getActiveFilterCount();
+    const showDateFilter = this.isDateFilterEnabled();
 
     let tree = null;
     if (isColdLoading) {
@@ -120,6 +215,7 @@ class TermsTree extends PureComponent {
           infoExpanded={infoExpanded}
           realPotential={realPotential}
           filterQuery={filterQuery}
+          hideCalendarTerms={showDateFilter}
           actions={actions}
         />
       );
@@ -129,12 +225,29 @@ class TermsTree extends PureComponent {
       ? (isColdLoading ? 'terms-tree ex-state-loading ex-state-skeleton' : 'terms-tree ex-state-loading')
       : 'terms-tree';
 
-    const searchPlaceholder = typeof gettext === 'function'
-      ? gettext('Search rubrics...')
-      : 'Поиск по рубрикам…';
+    const searchPlaceholder = tr('Search rubrics...');
+    const clearSearchLabel = tr('Clear search');
 
     return (
-      <aside className="dm-sidebar" aria-label={typeof gettext === 'function' ? gettext('Rubricator') : 'Рубрикатор'}>
+      <aside className="dm-sidebar" aria-label={tr('Rubricator')}>
+        {activeFilterCount > 0 && (
+          <div className="dm-sidebar-reset-row">
+            <span className="dm-sidebar-reset-count">
+              {tr('Selected')}: <strong>{activeFilterCount}</strong>
+            </span>
+            <button type="button" className="dm-sidebar-reset-btn" onClick={this.handleResetAll}>
+              {tr('Reset')}
+            </button>
+          </div>
+        )}
+        {showDateFilter && (
+          <DateRangeFilter
+            dateBounds={dataMartMeta && dataMartMeta.date_bounds}
+            dateFrom={dateRange.dateFrom || ''}
+            dateTo={dateRange.dateTo || ''}
+            onChange={this.handleDateRangeChange}
+          />
+        )}
         {hasTerms && (
           <div className="dm-facet-search-wrap">
             <div className="dm-facet-search-box">
@@ -152,8 +265,8 @@ class TermsTree extends PureComponent {
                   type="button"
                   className="dm-facet-search-clear"
                   onClick={this.handleSearchClear}
-                  title={typeof gettext === 'function' ? gettext('Reset') : 'Очистить'}
-                  aria-label={typeof gettext === 'function' ? gettext('Reset') : 'Очистить'}
+                  title={clearSearchLabel}
+                  aria-label={clearSearchLabel}
                 >
                   ×
                 </button>
@@ -180,6 +293,7 @@ function mapState(state) {
     terms: state.terms,
     metaRequestOptions: meta ? meta.request_options : undefined,
     metaSubjIds: meta ? meta.subj_ids : undefined,
+    dataMartMeta: meta ? meta.data_mart : undefined,
   };
 }
 

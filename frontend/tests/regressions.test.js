@@ -16,14 +16,19 @@ import rootReducer from 'reducers';
 import Root from 'components/Root';
 import DataMartsList from 'components/DataMartsList';
 import List from 'components/BaseEntities/List';
+import Tile from 'components/BaseEntities/Tile';
 import Table from 'components/BaseEntities/Table';
+import TermsTreeItem from 'components/TermsTreeItem';
+import DateRangeFilter from 'components/DateRangeFilter';
+import { treeHasCalendarTerms } from 'components/TermsTree';
+import tr from 'utils/i18n';
 import AbstractMap from 'components/BaseEntities/AbstractMap';
 import compareArrays from 'utils/compareArrays';
 import parseRequestParams from 'utils/parseRequestParams';
 import { addTargetBlankForHtml } from 'utils/htmlChanger';
 import GroupTitle from 'components/GroupTitle';
-import { setDatamartHash, setSimilar, getDatamartsData } from 'utils/locationHash';
-import { optArrToObj, opts2gets } from 'actions/EntitiesActions';
+import { setDatamartHash, setDateRangeHash, setSimilar, getDatamartsData } from 'utils/locationHash';
+import { optArrToObj, opts2gets, resolveEntityDetailUrl } from 'actions/EntitiesActions';
 import {
   NOTIFY_LOADING_TERMS,
   FAIL_LOADING_TERMS,
@@ -145,6 +150,15 @@ export default function regressionsTest() {
     assert.strictEqual(getDatamartsData()['1']?.similar_to, 27241);
     setSimilar(1, '');
     assert.strictEqual(getDatamartsData()['1']?.similar_to, undefined);
+
+    setDateRangeHash(68, '2021-01-01', '2024-12-31', 0);
+    const parsedDateHash = getDatamartsData()['68'] || {};
+    assert.strictEqual(parsedDateHash.date_from, '2021-01-01');
+    assert.strictEqual(parsedDateHash.date_to, '2024-12-31');
+    assert.strictEqual(getDatamartsData()['68d'], undefined);
+    setDateRangeHash(68, '', '', 0);
+    assert.strictEqual(getDatamartsData()['68']?.date_from, undefined);
+    assert.strictEqual(getDatamartsData()['68']?.date_to, undefined);
   } finally {
     globalThis.window.location.hash = '';
     globalThis.window.history = prevHistory;
@@ -306,6 +320,178 @@ export default function regressionsTest() {
   assert.doesNotMatch(warmLoadingHtml, /ex-state-skeleton/, 'Повторная загрузка поверх готовых данных сбросилась в skeleton');
   assert.ok(warmLoadingHtml.includes(ENTITY_NAMES.first));
   store.dispatch({ type: FAIL_LOADING_ENTITIES });
+
+  // 8. Tile .ex-media-stage, clean domain URL chips (belnovosti.ru ↗), and suppression of empty .ex-empty wrappers.
+  const urlEntity = {
+    ...state.entities.items.objects[0],
+    id: 99999,
+    short_characteristics: [
+      { name: 'Тематика', path: 'publication-subject/smi', values: ['СМИ'], view_class: [] },
+      { name: 'Адрес сайта', path: 'adres-sajta', values: ['https://www.belnovosti.ru/'], view_class: [] },
+    ],
+  };
+  const tileUrlHtml = renderWithStore(
+    store,
+    React.createElement(Tile, {
+      items: [urlEntity],
+      actions: {},
+      loading: false,
+      descriptions: state.entities.descriptions,
+      meta: state.entities.items.meta,
+    })
+  );
+  assert.match(tileUrlHtml, /class="ex-media-stage"/, 'Tile не обернул медиа и шторку в .ex-media-stage');
+  assert.match(tileUrlHtml, /is-url-chip/, 'URL-атрибут не помечен классом .is-url-chip');
+  assert.ok(tileUrlHtml.includes('>belnovosti.ru<'), 'Домен URL-атрибута не сокращён до belnovosti.ru');
+
+  const hiddenOnlyWrapper = {
+    id: 999,
+    isVisible: () => false,
+    view_class: '',
+    children: [
+      { id: 1001, name: 'Служебный', slug: 'sys', view_class: 'hide-in-tree', isVisible: () => true, children: [] },
+    ],
+  };
+  const hiddenWrapperHtml = renderToStaticMarkup(
+    React.createElement(TermsTreeItem, {
+      term: hiddenOnlyWrapper,
+      details: {},
+      tagged: { items: [], excluded: {}, isAnyTagged: () => false, isAncestorTagged: () => false },
+      expanded: {},
+      infoExpanded: {},
+      realPotential: { has_metadata: false, rils: {}, pots: {} },
+      filterQuery: '',
+      actions: {},
+    })
+  );
+  assert.strictEqual(hiddenWrapperHtml, '', 'Невидимая обёртка только со скрытыми детьми отрисовала лишний <li class="ex-empty">');
+
+  // 9. XOR unselected radio siblings must never receive .is-descendant-included (square inside circle),
+  // and centralized Russian i18n tr() must translate all UI strings under <html lang="ru"> even with identity gettext.
+  const xorSibling = {
+    id: 2001,
+    name: 'ОСК',
+    slug: 'osk',
+    semantic_rule: 10,
+    parent: { semantic_rule: 20 }, // parent limb is SEMANTIC_RULE_XOR
+    structure: 'branch',
+    view_class: '',
+    is_leaf: true,
+    children: [],
+    isVisible: () => true,
+    isLimbOrAnd: () => false,
+  };
+  const xorSiblingHtml = renderToStaticMarkup(
+    React.createElement(TermsTreeItem, {
+      term: xorSibling,
+      details: {},
+      tagged: {
+        items: [62, 112],
+        excluded: {},
+        isAnyTagged: () => false,
+        isAncestorTagged: () => true,
+        hasTaggedDescendant: () => false,
+      },
+      expanded: {},
+      infoExpanded: {},
+      realPotential: { has_metadata: false, rils: {}, pots: {} },
+      filterQuery: '',
+      actions: {},
+    })
+  );
+  assert.match(xorSiblingHtml, /is-radio/, 'XOR-элемент не отрисован как radio');
+  assert.doesNotMatch(xorSiblingHtml, /is-descendant-included/, 'Невыбранный XOR-элемент получил квадратный маркер .is-descendant-included');
+
+  const prevDoc = global.document;
+  try {
+    global.document = { documentElement: { lang: 'ru' } };
+    assert.strictEqual(tr('Selected'), 'Выбрано');
+    assert.strictEqual(tr('Loading...'), 'Загрузка…');
+    assert.strictEqual(tr('Search rubrics...'), 'Поиск по рубрикам…');
+    assert.strictEqual(tr('Reset'), 'Сбросить');
+    assert.strictEqual(tr('Reset all filters'), 'Сбросить все фильтры');
+    assert.strictEqual(tr('Clear search'), 'Очистить поиск');
+    assert.strictEqual(tr('Reset section filter'), 'Сбросить фильтр раздела');
+    assert.strictEqual(tr('from'), 'из');
+    assert.strictEqual(tr('All'), 'Все');
+  } finally {
+    if (prevDoc === undefined) {
+      delete global.document;
+    } else {
+      global.document = prevDoc;
+    }
+  }
+
+  // 10. List hover stability: empty short_marks must NEVER inject <ul class="ex-tags"> when descriptions.opened[id]=true,
+  // and resolveEntityDetailUrl must map non-API frontend entity_url (.html) to /edw/api/entities/{id}.json (avoiding 404 on hover).
+  const marklessEntity = {
+    ...urlEntity,
+    id: 890,
+    entity_name: 'Белновости',
+    entity_url: 'http://127.0.0.1:8010/sozdaem/smi/890.html',
+    short_marks: [],
+  };
+  const openedDescriptions = {
+    ...state.entities.descriptions,
+    opened: { 890: true },
+  };
+  const hoveredListHtml = renderWithStore(
+    store,
+    React.createElement(List, {
+      items: [marklessEntity],
+      actions: {},
+      loading: false,
+      descriptions: openedDescriptions,
+      meta: state.entities.items.meta,
+    })
+  );
+  assert.doesNotMatch(hoveredListHtml, /class="ex-tags"/, 'Пустой short_marks отрисовал <ul class="ex-tags"> и вызвал скачок текста при hover');
+  assert.strictEqual(
+    resolveEntityDetailUrl(marklessEntity),
+    '/edw/api/entities/890.json',
+    'resolveEntityDetailUrl не направил frontend .html ссылку на /edw/api/entities/890.json'
+  );
+
+  // 11. GoGen DateRangeFilter: auto-detection & hiding of added-year/added-month/added-day branches,
+  // URL hash df=/dt= serialization, and rendering of presets + non-linear dual-thumb slider + date inputs.
+  const calendarRoot = {
+    id: null,
+    isVisible: () => false,
+    children: [
+      { id: 1, slug: 'added-year', name: 'Год', view_class: '', isVisible: () => true, isLimbOrAnd: () => true, children: [] },
+      { id: 2, slug: 'added-month', name: 'Месяц', view_class: '', isVisible: () => true, isLimbOrAnd: () => true, children: [] },
+      { id: 15, slug: 'added-day', name: 'День', view_class: '', isVisible: () => true, isLimbOrAnd: () => true, children: [] },
+      { id: 136, slug: 'publication-subject', name: 'Тематика', view_class: '', isVisible: () => true, isLimbOrAnd: () => true, children: [] },
+    ],
+  };
+  assert.strictEqual(treeHasCalendarTerms(calendarRoot), true, 'treeHasCalendarTerms не обнаружил ветки added-year/month/day');
+  const hiddenCalTreeHtml = renderToStaticMarkup(
+    React.createElement(TermsTreeItem, {
+      term: calendarRoot,
+      details: {},
+      tagged: { items: [], excluded: {}, isAnyTagged: () => false, isAncestorTagged: () => false },
+      expanded: {},
+      infoExpanded: {},
+      realPotential: { has_metadata: false, rils: {}, pots: {} },
+      filterQuery: '',
+      hideCalendarTerms: true,
+      actions: {},
+    })
+  );
+  assert.doesNotMatch(hiddenCalTreeHtml, /added-year|added-month|added-day/, 'Ветки Год/Месяц/День не скрылись при hideCalendarTerms=true');
+  assert.match(hiddenCalTreeHtml, /Тематика/, 'Некалендарная ветка Тематика пропала при hideCalendarTerms=true');
+
+  const dateFilterHtml = renderToStaticMarkup(
+    React.createElement(DateRangeFilter, {
+      dateBounds: { min: '2017-05-12', max: '2026-12-16', label: 'Период публикации' },
+      dateFrom: '2021-01-01',
+      dateTo: '2024-12-31',
+      onChange: () => {},
+    })
+  );
+  assert.match(dateFilterHtml, /dm-date-filter/, 'DateRangeFilter не отрендерил контейнер .dm-date-filter');
+  assert.match(dateFilterHtml, /Период публикации/, 'DateRangeFilter не вывел заголовок Период публикации');
+  assert.match(dateFilterHtml, /dm-range-input is-min/, 'DateRangeFilter не отрендерил dual-thumb слайдер');
 
   return 'regressions';
 }

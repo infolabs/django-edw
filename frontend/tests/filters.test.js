@@ -20,12 +20,12 @@ export default function filtersTest() {
     entry_point_id: ENTRY_POINT_ID,
   }));
 
-  // Кнопка-переключатель фасетов.
-  assert.match(markup, /class="ex-btn-group visible-xs"/, 'панель фасетов не отрисовалась');
+  // Кнопка-переключатель фасетов (совместима с Bootstrap 3 и Bootstrap 5).
+  assert.match(markup, /class="ex-btn-group visible-xs[^"]*"/, 'панель фасетов не отрисовалась');
   assert.match(markup, /class="fa fa-filter"/, 'иконка фильтра не отрисовалась');
 
   // В свернутом состоянии дерево скрыто CSS-классом, но остаётся в разметке.
-  assert.match(markup, /class="hidden-xs"/, 'свернутые фасеты потеряли класс hidden-xs');
+  assert.match(markup, /class="hidden-xs[^"]*"/, 'свернутые фасеты потеряли класс hidden-xs');
   assert.match(markup, /class="terms-tree"/, 'дерево терминов внутри фасетов не отрисовалось');
   assert.ok(
     markup.includes(TERM_NAMES.it),

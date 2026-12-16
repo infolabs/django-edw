@@ -1,5 +1,6 @@
 import React from 'react';
 import { useSelector } from 'react-redux';
+import tr from '../utils/i18n';
 
 
 const Statistics = React.memo(function Statistics() {
@@ -13,7 +14,7 @@ const Statistics = React.memo(function Statistics() {
       return (
         <span className="ex-statistic-loading" role="status" aria-live="polite">
           <span className="ex-spinner" aria-hidden="true" />
-          <span>{typeof gettext === 'function' ? gettext('Loading...') : 'Loading...'}</span>
+          <span>{tr('Loading...')}</span>
         </span>
       );
     }
@@ -26,7 +27,7 @@ const Statistics = React.memo(function Statistics() {
   return (
     <span>
       {loading && <span className="ex-spinner" aria-hidden="true" style={{ marginRight: 6 }} />}
-      {start} - {to} {gettext('from')} {total}
+      {start} - {to} {tr('from')} {total}
     </span>
   );
 });

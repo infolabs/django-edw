@@ -82,8 +82,30 @@ function checkJsonResponse(response) {
 }
 
 
+export function resolveEntityDetailUrl(data) {
+  if (data && data.url)
+    return String(data.url);
+  const rawEntityUrl = data && data.entity_url ? String(data.entity_url) : '';
+  if (rawEntityUrl && /\/api\//i.test(rawEntityUrl))
+    return rawEntityUrl.replace(/\.html$/, '.json');
+  if (data && data.id != null) {
+    try {
+      const named = getUrl('edw:entity-detail', [data.id, 'json']);
+      if (named)
+        return named;
+    } catch (_e) {
+      // Fallback to canonical EDW REST detail path when reverse map omits edw:entity-detail
+    }
+    return `/edw/api/entities/${encodeURIComponent(data.id)}.json`;
+  }
+  return rawEntityUrl.replace(/\.html$/, '.json');
+}
+
+
 export function getEntityInfo(data, meta = false) {
-  const rawUrl = (data && data.entity_url ? String(data.entity_url) : '').replace(/\.html$/, '.json');
+  const rawUrl = resolveEntityDetailUrl(data);
+  if (!rawUrl)
+    return () => Promise.resolve();
   let url = reCache(rawUrl);
 
   if (meta && meta.data_mart) {

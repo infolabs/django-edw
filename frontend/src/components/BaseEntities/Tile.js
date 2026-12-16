@@ -70,7 +70,7 @@ class TileItem extends TileItemMixin(Component) {
 
     const descriptionBaloon = this.getDescriptionBaloon(data, characteristics),
       title = groupSize && !meta.alike ? data.extra.group_name : data.entity_name,
-      itemContent = this.getItemContent(data, title, marks),
+      itemContent = this.getItemContent(data, title, marks, groupSize ? null : descriptionBaloon),
       itemBlock = this.getItemBlock(descriptionBaloon, itemContent, groupDigit, groupSize);
 
     return (
@@ -80,8 +80,8 @@ class TileItem extends TileItemMixin(Component) {
         data-horizontal-position={this.state.h_pos}
         data-vertical-position="center"
         data-index={index}
-        onMouseOver={this.handleMouseOver}
-        onMouseOut={this.handleMouseOut}
+        onMouseEnter={this.handleMouseEnter}
+        onMouseLeave={this.handleMouseLeave}
       >
         {itemBlock}
       </li>

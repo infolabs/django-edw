@@ -1,13 +1,16 @@
 
 from collections import OrderedDict
+import datetime
 
 from django_filters import rest_framework as filters
 
 from django.apps import apps
+from django.conf import settings as django_settings
 from django.db.models.expressions import BaseExpression
-from django.db.models import F
+from django.db.models import F, Q
 from django.db.models.query import QuerySet as DjangoQuerySet
 from django.template import loader
+from django.utils import timezone
 from django.utils.functional import cached_property
 from django.utils.module_loading import import_string
 from django.utils.translation import gettext_lazy as _
@@ -206,6 +209,8 @@ class EntityFilter(BaseEntityFilter):
         _FIELDS_LABELS['updated_at'], _COMPARISONS_LABELS['gt']))
     updated_at__gte = filters.IsoDateTimeFilter(field_name='updated_at', lookup_expr='gte', label=_format_label(
         _FIELDS_LABELS['updated_at'], _COMPARISONS_LABELS['gte']))
+    date_from = MethodFilter(label=_("Date from"))
+    date_to = MethodFilter(label=_("Date to"))
 
     class Meta:
         model = BaseEntity
@@ -241,6 +246,56 @@ class EntityFilter(BaseEntityFilter):
             self.data['_initial_queryset'] = self.data['_initial_queryset'].unactive()
             queryset = queryset.unactive()
         return queryset
+
+    @staticmethod
+    def _parse_iso_date_bound(value, param_name, is_end=False):
+        if value in (None, ''):
+            return None
+        token = str(value).strip()[:10]
+        try:
+            parsed_date = datetime.date.fromisoformat(token)
+        except ValueError:
+            raise serializers.ValidationError({param_name: _('Enter a valid date (YYYY-MM-DD).')})
+        dt_val = datetime.datetime.combine(
+            parsed_date,
+            datetime.time.max if is_end else datetime.time.min,
+        )
+        if getattr(django_settings, 'USE_TZ', False):
+            dt_val = timezone.make_aware(dt_val, timezone.get_current_timezone())
+        return dt_val
+
+    def _apply_date_bound(self, queryset, dt_val, lookup):
+        if dt_val is None:
+            return queryset
+        dm = getattr(self, 'data_mart', None)
+        target_model = dm.entities_model if dm is not None else queryset.model
+        custom_field = getattr(target_model, 'EDW_DATE_FILTER_FIELD', None)
+        if custom_field and custom_field != 'created_at':
+            try:
+                field_obj = target_model._meta.get_field(custom_field)
+            except Exception:
+                field_obj = None
+            if field_obj is not None:
+                orm_path = (
+                    f'{target_model._meta.model_name}__{custom_field}'
+                    if target_model != queryset.model and issubclass(target_model, queryset.model)
+                    else custom_field
+                )
+                if getattr(field_obj, 'null', False) or orm_path != custom_field:
+                    return queryset.filter(
+                        Q(**{f'{orm_path}__isnull': False, f'{orm_path}__{lookup}': dt_val})
+                        | Q(**{f'{orm_path}__isnull': True, f'created_at__{lookup}': dt_val})
+                    )
+                return queryset.filter(**{f'{orm_path}__{lookup}': dt_val})
+        return queryset.filter(**{f'created_at__{lookup}': dt_val})
+
+    def filter_date_from(self, name, queryset, value):
+        dt_val = self._parse_iso_date_bound(value, 'date_from', is_end=False)
+        return self._apply_date_bound(queryset, dt_val, 'gte')
+
+    def filter_date_to(self, name, queryset, value):
+        dt_val = self._parse_iso_date_bound(value, 'date_to', is_end=True)
+        return self._apply_date_bound(queryset, dt_val, 'lte')
 
     @cached_property
     @get_from_underscore_or_data('entity_model', None)

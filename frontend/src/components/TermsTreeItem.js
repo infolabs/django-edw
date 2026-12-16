@@ -1,6 +1,7 @@
 import React, { PureComponent } from 'react';
 import * as consts from '../constants/TermsTree';
 import TermsTreeItemInfo from './TermsTreeItemInfo';
+import tr from '../utils/i18n';
 
 
 const TRIANGLE_SVG = (
@@ -16,23 +17,40 @@ const CLEAR_X_SVG = (
 );
 
 
-function hasHideInTree(viewClass) {
-  if (!viewClass)
+const CALENDAR_SLUG_SET = new Set(consts.CALENDAR_TERM_SLUGS || ['added-year', 'added-month', 'added-day']);
+
+function isHiddenInTree(node, hideCalendarTerms = false) {
+  if (!node)
+    return true;
+  if (hideCalendarTerms && CALENDAR_SLUG_SET.has(String(node.slug || '')))
+    return true;
+  if (!node.view_class)
     return false;
-  return String(viewClass).split(/\s+/).includes('hide-in-tree');
+  return String(node.view_class).split(/\s+/).includes('hide-in-tree');
 }
 
 
-function nodeMatchesQuery(node, qFold) {
+function nodeMatchesQuery(node, qFold, hideCalendarTerms = false) {
   if (!qFold)
     return true;
-  if (hasHideInTree(node.view_class))
+  if (isHiddenInTree(node, hideCalendarTerms))
     return false;
   const name = (node.name || '').toLowerCase();
   const slug = (node.slug || '').toLowerCase();
   if (node.isVisible && node.isVisible() && (name.includes(qFold) || slug.includes(qFold)))
     return true;
-  return Array.isArray(node.children) && node.children.some((ch) => nodeMatchesQuery(ch, qFold));
+  return Array.isArray(node.children) && node.children.some((ch) => nodeMatchesQuery(ch, qFold, hideCalendarTerms));
+}
+
+
+function hasRenderableNode(node, qFold, hideCalendarTerms = false) {
+  if (!node || isHiddenInTree(node, hideCalendarTerms))
+    return false;
+  if (qFold && !nodeMatchesQuery(node, qFold, hideCalendarTerms))
+    return false;
+  if (node.isVisible && node.isVisible())
+    return true;
+  return Array.isArray(node.children) && node.children.some((ch) => hasRenderableNode(ch, qFold, hideCalendarTerms));
 }
 
 
@@ -83,38 +101,65 @@ export default class TermsTreeItem extends PureComponent {
   };
 
   renderChildrenList() {
-    const { term, details, actions, tagged, expanded, infoExpanded, realPotential, filterQuery } = this.props;
-    return term.children.map((child) => (
-      <TermsTreeItem
-        key={child.id}
-        term={child}
-        details={details}
-        tagged={tagged}
-        expanded={expanded}
-        infoExpanded={infoExpanded}
-        realPotential={realPotential}
-        filterQuery={filterQuery}
-        actions={actions}
-      />
-    ));
+    const {
+      term,
+      details,
+      actions,
+      tagged,
+      expanded,
+      infoExpanded,
+      realPotential,
+      filterQuery,
+      hideCalendarTerms = false,
+    } = this.props;
+    const qFold = String(filterQuery || '').trim().toLowerCase();
+    return term.children
+      .filter((child) => hasRenderableNode(child, qFold, hideCalendarTerms))
+      .map((child) => (
+        <TermsTreeItem
+          key={child.id}
+          term={child}
+          details={details}
+          tagged={tagged}
+          expanded={expanded}
+          infoExpanded={infoExpanded}
+          realPotential={realPotential}
+          filterQuery={filterQuery}
+          hideCalendarTerms={hideCalendarTerms}
+          actions={actions}
+        />
+      ));
   }
 
   render() {
-    const { term, details, actions, tagged, expanded, infoExpanded, realPotential, filterQuery = '' } = this.props;
+    const {
+      term,
+      details,
+      actions,
+      tagged,
+      expanded,
+      infoExpanded,
+      realPotential,
+      filterQuery = '',
+      hideCalendarTerms = false,
+    } = this.props;
     const { children, parent } = term;
     const qFold = String(filterQuery || '').trim().toLowerCase();
 
     const isVisible = term.isVisible();
     if (!isVisible) {
-      if (qFold && !nodeMatchesQuery(term, qFold))
+      if (qFold && !nodeMatchesQuery(term, qFold, hideCalendarTerms))
         return null;
-      return <li className="ex-empty"><ul>{this.renderChildrenList()}</ul></li>;
+      const childItems = this.renderChildrenList();
+      if (!childItems.length)
+        return null;
+      return <li className="ex-empty"><ul>{childItems}</ul></li>;
     }
 
-    if (hasHideInTree(term.view_class))
+    if (isHiddenInTree(term, hideCalendarTerms))
       return null;
 
-    if (qFold && !nodeMatchesQuery(term, qFold))
+    if (qFold && !nodeMatchesQuery(term, qFold, hideCalendarTerms))
       return null;
 
     let reset_icon = null,
@@ -181,7 +226,7 @@ export default class TermsTreeItem extends PureComponent {
               <span className="dm-control is-radio" aria-hidden="true">
                 <i className="ex-icon-slug" />
               </span>
-              <span className="dm-facet-text">{gettext('All')}</span>
+              <span className="dm-facet-text">{tr('All')}</span>
             </span>
           </div>
         </li>
@@ -199,8 +244,8 @@ export default class TermsTreeItem extends PureComponent {
           type="button"
           onClick={this.handleResetBranchClick}
           className="dm-facet-clear ex-icon-reset"
-          title={typeof gettext === 'function' ? gettext('Reset') : 'Сбросить фильтр раздела'}
-          aria-label={typeof gettext === 'function' ? gettext('Reset') : 'Сбросить фильтр раздела'}
+          title={tr('Reset section filter')}
+          aria-label={tr('Reset section filter')}
         >
           {CLEAR_X_SVG}
         </button>
@@ -254,7 +299,7 @@ export default class TermsTreeItem extends PureComponent {
     const isAncestorPath = !is_tagged && !is_excluded && !is_inherited_excluded && Boolean(
       tagged.hasTaggedDescendant && tagged.hasTaggedDescendant(term)
     );
-    const isDescendantIncluded = !is_tagged && !is_excluded && !is_inherited_excluded && !isAncestorPath && Boolean(
+    const isDescendantIncluded = !isXor && !is_tagged && !is_excluded && !is_inherited_excluded && !isAncestorPath && Boolean(
       tagged.isAncestorTagged && tagged.isAncestorTagged(term)
     );
     const hasExpandableKids = !term.is_leaf && Array.isArray(children) && children.length > 0;
@@ -291,7 +336,7 @@ export default class TermsTreeItem extends PureComponent {
               type="button"
               className={`dm-branch-toggle${show_children ? '' : ' is-closed'}`}
               onClick={this.handleExpandClick}
-              aria-label={show_children ? 'Свернуть ветку' : 'Раскрыть ветку'}
+              aria-label={show_children ? tr('Collapse branch') : tr('Expand branch')}
             >
               {TRIANGLE_SVG}
             </button>
@@ -304,8 +349,8 @@ export default class TermsTreeItem extends PureComponent {
             onClick={this.handleItemClick}
             title={
               is_excluded
-                ? 'Исключено — нажмите, чтобы снять исключение'
-                : 'Alt + клик или [−] — исключить из выборки'
+                ? tr('Excluded — click to remove exclusion')
+                : tr('Alt + click or [−] — exclude from selection')
             }
           >
             <span className={`dm-control ${isXor ? 'is-radio' : 'is-checkbox'}`} aria-hidden="true">
@@ -319,7 +364,7 @@ export default class TermsTreeItem extends PureComponent {
               type="button"
               className="dm-facet-excl-btn"
               onClick={this.handleExcludeClick}
-              title="Исключить из выборки (Alt + клик)"
+              title={tr('Exclude from selection (Alt + click)')}
               aria-label={`Исключить ${term.name}`}
             >
               −
