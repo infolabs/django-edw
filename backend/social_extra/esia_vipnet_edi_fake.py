@@ -11,8 +11,9 @@ getPerson, getOrganization, extendToken модуля ЕСИА — с теми ж
 (по умолчанию trusted).
 
 Включается SOCIAL_AUTH_ESIA_VIPNET_EDI_FAKE (в settings.py по умолчанию равна DEBUG) и работает только
-при DEBUG. Бэкенд обращается к шлюзу без сети, через fake_gateway_session(); те же ответы отдают view
-по адресу /esia-vipnet-edi-fake/ для проверки curl. Состояние — в кэше Django.
+при DEBUG. При True бэкенд обращается к шлюзу без сети, через fake_gateway_session(); при 'http' — по HTTP
+на SOCIAL_AUTH_ESIA_VIPNET_EDI_URL, то есть на view /esia-vipnet-edi-fake/ этого же портала (под runserver;
+сервер с одним синхронным воркером зависнет на запросе к самому себе). Состояние — в кэше Django.
 """
 import base64
 import json
@@ -41,6 +42,7 @@ FAKE_BASE_URL = 'http://vipnet-edi.fake'
 FAKE_LOGIN = 'fake'
 FAKE_PASSWORD = 'fake'
 FAKE_PROFILE = 'trusted'
+FAKE_HTTP = 'http'
 URL_NAMESPACE = 'esia_vipnet_edi_fake'
 
 CACHE_PREFIX = 'esia_vipnet_edi_fake:'

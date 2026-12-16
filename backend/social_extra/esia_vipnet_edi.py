@@ -31,12 +31,8 @@ class EsiaVipnetEdiOAuth2(EsiaOAuth2):
     DEFAULT_SCOPE_MAP = {'contacts': 'addresses'}
 
     def client(self):
-        if self.setting('VIPNET_EDI_FAKE', False):
-            from social_extra import esia_vipnet_edi_fake as fake
-            login, password = fake.fake_credentials()
-            return VipnetEdiClient(base_url=fake.FAKE_BASE_URL, login=login, password=password,
-                                   token_cache_key='esia_vipnet_edi:fake:jwt', session=fake.fake_gateway_session())
-        return VipnetEdiClient(
+        fake_mode = self.setting('VIPNET_EDI_FAKE', False)
+        params = dict(
             base_url=self.setting('VIPNET_EDI_URL'),
             login=self.setting('VIPNET_EDI_LOGIN'),
             password=self.setting('VIPNET_EDI_PASSWORD'),
@@ -46,6 +42,13 @@ class EsiaVipnetEdiOAuth2(EsiaOAuth2):
             token_cache_key=self.setting('VIPNET_EDI_TOKEN_CACHE_KEY', 'esia_vipnet_edi:jwt'),
             ttl_gap=self.setting('VIPNET_EDI_TTL_GAP', 60),
         )
+        if fake_mode:
+            from social_extra import esia_vipnet_edi_fake as fake
+            params['login'], params['password'] = fake.fake_credentials()
+            params['token_cache_key'] = 'esia_vipnet_edi:fake:jwt'
+            if fake_mode != fake.FAKE_HTTP:
+                params.update(base_url=fake.FAKE_BASE_URL, session=fake.fake_gateway_session())
+        return VipnetEdiClient(**params)
 
     def get_redirect_uri(self, state=None):
         # Шлюз может требовать свой callback (…/g2g/esia_callback) вместо /oauth/complete/esia/.
