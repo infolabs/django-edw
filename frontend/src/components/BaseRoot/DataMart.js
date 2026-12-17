@@ -60,9 +60,26 @@ export class DataMart extends Component {
     };
   }
 
+  _shouldHideSidebar() {
+    if (this.props.hide_sidebar)
+      return true;
+    const {entry_points, entry_point_id, data_mart} = this.props;
+    const ep = (entry_points && entry_points[entry_point_id]) || {};
+    if (ep.show_tree === false || ep.show_tree === 'false' || ep.show_tree === 'False')
+      return true;
+    if (ep.template_name === 'data_mart_no_tree')
+      return true;
+    const vc = String((data_mart && data_mart.view_class) || '').trim();
+    if (!vc)
+      return false;
+    const tokens = vc.split(/\s+/);
+    return tokens.some((c) => c === 'hide-sidebar' || c === 'no-sidebar' || c === 'no-tree' || c === 'no-rubricator');
+  }
+
   componentDidUpdate(prevProps) {
     const {count, entry_point_id} = this.props;
-    syncDataMartContainerAttributes(entry_point_id, count, prevProps.count, 'with-tree');
+    const tplAttr = this._shouldHideSidebar() ? 'without-tree' : 'with-tree';
+    syncDataMartContainerAttributes(entry_point_id, count, prevProps.count, tplAttr);
 
     if (count !== undefined && this.state.wasEmptyOnInit === null) {
       this.setState({wasEmptyOnInit: count === 0});
@@ -72,6 +89,7 @@ export class DataMart extends Component {
   render() {
     const {entry_point_id, entry_points, actions, component_attrs, loading, count} = this.props;
     const {wasEmptyOnInit} = this.state;
+    const hideSidebar = this._shouldHideSidebar();
     const hasNoData = !loading && count === 0;
     const rawShowNoDataInBlock = entry_points[entry_point_id]?.show_no_data_in_block;
     const showNoDataInBlock =
@@ -85,7 +103,7 @@ export class DataMart extends Component {
     }
 
     return (
-      <div className="row ex-datamart">
+      <div className={`row ex-datamart${hideSidebar ? ' ex-datamart--no-sidebar' : ''}`}>
         {Object.keys(entry_points).length > 1 && (
           <div className="ex-datamart__col ex-datamart__datamarts">
             <DataMartsList
@@ -95,10 +113,12 @@ export class DataMart extends Component {
             />
           </div>
         )}
-        <div className="ex-datamart__col ex-datamart__col--small sidebar-filter">
-          <Filters entry_points={entry_points} entry_point_id={entry_point_id} component_attrs={component_attrs}/>
-        </div>
-        <div className="ex-datamart__col ex-datamart__col--big main-col">
+        {!hideSidebar && (
+          <div className="ex-datamart__col ex-datamart__col--small sidebar-filter">
+            <Filters entry_points={entry_points} entry_point_id={entry_point_id} component_attrs={component_attrs}/>
+          </div>
+        )}
+        <div className={`ex-datamart__col ${hideSidebar ? 'ex-datamart__col--full' : 'ex-datamart__col--big'} main-col`}>
           <div className="main-col__top maincol-top">
             <div className="maincol-top__col ex-view-as">
               <ViewComponents entry_points={entry_points} entry_point_id={entry_point_id}/>
@@ -114,7 +134,7 @@ export class DataMart extends Component {
               <GroupTitle/>
             </div>
           </div>
-          <ActiveFilterChips />
+          {!hideSidebar && <ActiveFilterChips />}
           {hasNoData && showNoDataInBlock && <NoDataTemplate />}
           {!hasNoData && (
             <Entities
@@ -137,6 +157,7 @@ function mapState(state) {
   return {
     loading: Boolean(items && items.loading),
     count: items && items.meta ? items.meta.count : undefined,
+    data_mart: items && items.meta ? items.meta.data_mart : undefined,
   };
 }
 

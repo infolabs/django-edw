@@ -64,5 +64,24 @@ export default function dataMartTest() {
   // Фасеты витрины.
   assert.match(markup, /class="terms-tree"/, 'фасеты витрины не отрисовались');
 
+  // Режим витрины без бокового рубрикатора (data_mart_no_tree / show_tree=false).
+  const noTreeEntryPoints = {
+    [ENTRY_POINT_ID]: Object.assign({}, entryPoints[ENTRY_POINT_ID], {
+      template_name: 'data_mart_no_tree',
+      show_tree: false,
+    }),
+  };
+  const noTreeMarkup = renderWithStore(store, React.createElement(BaseRoot, {
+    store,
+    dom_attrs: fakeDomAttrs({
+      'data-entry-points': JSON.stringify(noTreeEntryPoints),
+      'data-selected-entry-point-id': String(ENTRY_POINT_ID),
+    }),
+  }));
+  assert.match(noTreeMarkup, /ex-datamart--no-sidebar/, 'флаг отсутствия сайдбара не выставился');
+  assert.doesNotMatch(noTreeMarkup, /sidebar-filter/, 'боковой рубрикатор не скрылся в data_mart_no_tree');
+  assert.match(noTreeMarkup, /main-col__top maincol-top/, 'панель управления витрины должна оставаться в data_mart_no_tree');
+  assert.ok(noTreeMarkup.includes(ENTITY_NAMES.first), 'карточки сущностей должны рендериться в data_mart_no_tree');
+
   return 'datamart';
 }

@@ -892,10 +892,22 @@ class EntityOrderingFilter(OrderingFilter):
                 result.append(('group_size', _('Group size')))
         return result
 
+    def _translate_child_ordering_field(self, field_name, request, queryset):
+        base_fields = {f.name for f in queryset.model._meta.get_fields()}
+        annotations = set(getattr(queryset.query, "annotations", {}).keys())
+        if "__" in field_name or field_name in base_fields or field_name in annotations:
+            return field_name
+        data_mart = request.GET.get("_data_mart") if hasattr(request, "GET") else None
+        dm_model = getattr(data_mart, "entities_model", None) if data_mart is not None else None
+        if dm_model is not None and dm_model != queryset.model and issubclass(dm_model, queryset.model):
+            child_fields = {f.name for f in dm_model._meta.get_fields()}
+            if field_name in child_fields:
+                return f"{dm_model._meta.model_name}__{field_name}"
+        return field_name
+
     def filter_queryset(self, request, queryset, view):
         if view.action in ("bulk_update", "partial_bulk_update"):
             return queryset
-        queryset = super().filter_queryset(request, queryset, view)
         ordering = self.get_ordering(request, queryset, view)
         if not ordering:
             return queryset
@@ -903,8 +915,11 @@ class EntityOrderingFilter(OrderingFilter):
         for o in ordering:
             if not o:
                 continue
-            if o[0] == '-':
-                f_ordering.append(F(o[1:]).desc(nulls_last=True))
+            desc = o[0] == '-'
+            raw_field = o[1:] if desc else o
+            target = self._translate_child_ordering_field(raw_field, request, queryset)
+            if desc:
+                f_ordering.append(F(target).desc(nulls_last=True))
             else:
-                f_ordering.append(F(o).asc(nulls_last=True))
+                f_ordering.append(F(target).asc(nulls_last=True))
         return queryset.order_by(*f_ordering)

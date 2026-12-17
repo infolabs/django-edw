@@ -205,8 +205,13 @@ const TileItemMixin = (Base) => class extends Base {
     const chars = data.short_characteristics || [];
     const isRedirect = Boolean(chars.find((char) => char.path === 'entity/publication_wrapper/redirect-url'));
     const media = isRedirect ? addTargetBlankForHtml(data.media) : (data.media || '');
+    const isPerson = data.entity_model === 'person';
+    const position = data.extra && data.extra.position ? String(data.extra.position).trim() : '';
+    const shortBio = isPerson && data.extra && data.extra.short_bio
+      ? String(data.extra.short_bio).trim()
+      : '';
     return (
-      <div className="ex-wrap-action">
+      <div className={`ex-wrap-action${isPerson ? ' ex-wrap-action--person' : ''}`}>
         <div className="ex-media-stage">
           <div className="ex-media" dangerouslySetInnerHTML={{ __html: marked(media, { sanitize: false }) }}/>
           {descriptionBalloon}
@@ -238,6 +243,13 @@ const TileItemMixin = (Base) => class extends Base {
               )}
             </a>
           </h4>
+          {position && <div className="ex-person-position">{position}</div>}
+          {shortBio && <p className="ex-person-bio">{shortBio}</p>}
+          {isPerson && url && (
+            <div className="ex-person-cta">
+              <a href={url}>Профиль и CV <span aria-hidden="true">→</span></a>
+            </div>
+          )}
         </div>
       </div>
     );

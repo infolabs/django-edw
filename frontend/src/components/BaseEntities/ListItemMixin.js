@@ -237,6 +237,11 @@ const ListItemMixin = (Base) => class extends Base {
 
   getItemBlock(url, data, title, descriptionBaloon) {
     const isRedirect = this._isRedirectEntity(data);
+    const isPerson = data && data.entity_model === 'person';
+    const position = data && data.extra && data.extra.position ? String(data.extra.position).trim() : '';
+    const shortBio = isPerson && data.extra && data.extra.short_bio
+      ? String(data.extra.short_bio).trim()
+      : '';
     const simPct = data && data.similarity && data.similarity.score_pct != null
       ? Math.round(Number(data.similarity.score_pct))
       : null;
@@ -254,6 +259,8 @@ const ListItemMixin = (Base) => class extends Base {
             )}
           </h4>
         </a>
+        {position && <div className="ex-person-position">{position}</div>}
+        {shortBio && <p className="ex-person-bio">{shortBio}</p>}
         {descriptionBaloon}
       </div>
     );

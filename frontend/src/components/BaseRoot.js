@@ -105,10 +105,14 @@ function mapDispatch(dispatch) {
 const ConnectedBaseRootInner = connect(mapState, mapDispatch)(BaseRootInner);
 
 
+const DataMartNoTree = (props) => <DataMart {...props} hide_sidebar={true} />;
+
+
 export default class BaseRoot extends Component {
   static getTemplates() {
     return {
       data_mart: DataMart,
+      data_mart_no_tree: DataMartNoTree,
       related: Related,
     };
   }
