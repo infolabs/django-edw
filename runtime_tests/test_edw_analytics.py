@@ -841,4 +841,94 @@ def test_semantic_similarity_entity_relations_and_axis_scoped_excess(api_client,
         assert sym_by_id[p_verified_twin.pk]['score'] < 1.0
 
 
+@pytest.mark.django_db
+def test_semantic_similarity_cross_tree_relation_comorbidity_penalty_and_source_extra_terms(api_client, entity_types):
+    from edw.models.related import EntityRelationModel
+
+    RelModel = EntityRelationModel.materialized
+    orphan_root = Term.objects.create(
+        name='Orphan diseases', slug='cx-orphan-root', semantic_rule=Term.OR_RULE, active=True,
+    )
+    clin_sec_root = Term.objects.create(
+        name='Clinical sections', slug='cx-clin-sec-root', semantic_rule=Term.OR_RULE, active=True,
+    )
+    grp_myo = Term.objects.create(name='Myopathy group', slug='cx-grp-myo', parent=orphan_root, active=True)
+    sec_neuro = Term.objects.create(name='Neurology section', slug='cx-sec-neuro', parent=clin_sec_root, active=True)
+    grp_cardio = Term.objects.create(name='Cardio group', slug='cx-grp-cardio', parent=orphan_root, active=True)
+    sec_cardio = Term.objects.create(name='Cardiology section', slug='cx-sec-cardio', parent=clin_sec_root, active=True)
+
+    # Give sec_neuro higher df (lower IC) than grp_myo so BIO-MYOPATHY's primary_p is under orphan_root,
+    # while sec_cardio has lower df (higher IC) than grp_cardio so BIO-CARDIO's primary_p is under clin_sec_root!
+    for idx in range(4):
+        bg_n = ContractEntity.objects.create(name='CX Neuro BG {}'.format(idx), active=True)
+        bg_n.terms.add(sec_neuro)
+        bg_c = ContractEntity.objects.create(name='CX Cardio BG {}'.format(idx), active=True)
+        bg_c.terms.add(grp_cardio)
+
+    rel_dx = Term.objects.create(
+        name='Established diagnosis',
+        slug='cx-diagnosed-disease',
+        attributes=Term.attributes.is_relation,
+        active=True,
+    )
+    hpo_axis = Term.objects.create(
+        name='HPO phenotypes', slug='cx-hpo-axis', semantic_rule=Term.OR_RULE, active=True,
+    )
+    hp_weakness = Term.objects.create(name='Muscle weakness', slug='cx-hp-weakness', parent=hpo_axis, active=True)
+    hp_hypotonia = Term.objects.create(name='Hypotonia', slug='cx-hp-hypotonia', parent=hpo_axis, active=True)
+
+    d_myo = ContractEntity.objects.create(name='BIO-MYOPATHY', active=True)
+    d_myo.terms.add(grp_myo, sec_neuro)
+    d_cardio = ContractEntity.objects.create(name='BIO-CARDIO', active=True)
+    d_cardio.terms.add(grp_cardio, sec_cardio)
+
+    q_myo = ContractEntity.objects.create(name='Query Myopathy Only', active=True)
+    q_myo.terms.add(grp_myo, sec_neuro)
+    RelModel.objects.create(term=rel_dx, from_entity=q_myo, to_entity=d_myo)
+
+    cand_pure = ContractEntity.objects.create(name='Candidate Pure Myopathy', active=True)
+    cand_pure.terms.add(grp_myo, sec_neuro, hp_weakness)
+    RelModel.objects.create(term=rel_dx, from_entity=cand_pure, to_entity=d_myo)
+
+    cand_comorbid = ContractEntity.objects.create(name='Candidate Myopathy + Cardio', active=True)
+    cand_comorbid.terms.add(grp_myo, sec_neuro, grp_cardio, sec_cardio, hp_weakness, hp_hypotonia)
+    RelModel.objects.create(term=rel_dx, from_entity=cand_comorbid, to_entity=d_myo)
+    RelModel.objects.create(term=rel_dx, from_entity=cand_comorbid, to_entity=d_cardio)
+
+    mart = DataMart.objects.create(name='CX Sim Mart', slug='cx-sim-mart', active=True)
+    mart.terms.add(entity_types['root'], orphan_root, clin_sec_root, hpo_axis)
+
+    # 1) Without extra source terms: cand_comorbid MUST be penalized (< 1.0) by BIO-CARDIO despite cross-tree parents!
+    with override_settings(EDW_REST={'similarity_relation_terms': ('cx-diagnosed-disease',)}):
+        resp = api_client.get(
+            '/edw/api/data-marts/{}/entities/similar/'.format(mart.pk),
+            {'similar_to': str(q_myo.pk), 'mode': 'similarity', 'limit': '10'},
+        )
+        assert resp.status_code == 200
+        by_id = {r['entity']['id']: r['similarity'] for r in resp.json()['results']}
+        assert by_id[cand_pure.pk]['score'] == 1.0
+        assert by_id[cand_comorbid.pk]['score'] < 0.85
+        assert by_id[cand_pure.pk]['score'] > by_id[cand_comorbid.pk]['score']
+
+    # 2) With similarity_source_extra_terms hook supplying AI-extracted HPO slots without mutating q_myo.terms:
+    def extra_ai_terms(source_ent, raw_ids, request=None, view=None):
+        if int(source_ent.pk) == int(q_myo.pk):
+            return [hp_weakness.pk, hp_hypotonia.pk]
+        return []
+
+    with override_settings(EDW_REST={
+        'similarity_relation_terms': ('cx-diagnosed-disease',),
+        'similarity_source_extra_terms': extra_ai_terms,
+    }):
+        resp2 = api_client.get(
+            '/edw/api/data-marts/{}/entities/similar/'.format(mart.pk),
+            {'similar_to': str(q_myo.pk), 'mode': 'similarity', 'limit': '10'},
+        )
+        assert resp2.status_code == 200
+        body2 = resp2.json()
+        assert body2['query_profile']['slots_count'] == 3
+        assert q_myo.terms.filter(pk__in=[hp_weakness.pk, hp_hypotonia.pk]).count() == 0
+
+
+
 

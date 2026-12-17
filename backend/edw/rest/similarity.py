@@ -509,7 +509,10 @@ class TermICTable:
                             self.parent_id[v_id] = primary_p
                             self.mptt_chain[v_id] = self.mptt_chain[primary_p] + (v_id,)
                             self.root_id[v_id] = self.root_id[primary_p]
-                            self.axis_id[v_id] = self.axis_id[primary_p]
+                            # All virtual targets of one relation term (e.g. diagnosed-disease)
+                            # belong to the same semantic relation axis regardless of which
+                            # multi-parent taxonomic folder happened to have the highest IC.
+                            self.axis_id[v_id] = rel_tid
                             self.tree_id[v_id] = self.tree_id[primary_p]
                             self.lft[v_id] = self.lft[primary_p]
                             self.rght[v_id] = self.rght[primary_p]
@@ -1458,6 +1461,19 @@ def _execute_similarity_pipeline(
                     if v_id is not None and v_id in auth_term_ids:
                         raw_source_term_ids.add(v_id)
 
+        extra_source_hook = edw_settings.resolve_rest_callable('similarity_source_extra_terms')
+        if extra_source_hook is not None:
+            extra_tids = extra_source_hook(
+                source_entity,
+                set(raw_source_term_ids),
+                request=request,
+                view=view,
+            ) or ()
+            for etid in extra_tids:
+                etid_int = int(etid)
+                if etid_int in auth_term_ids and etid_int in ic_table.ic:
+                    raw_source_term_ids.add(etid_int)
+
         for tid in sorted(raw_source_term_ids):
             if tid in profile_term_ids and ic_table.ic.get(tid, 0.0) > 0.0:
                 seed_term_ids.append(tid)
@@ -1689,6 +1705,12 @@ def _execute_similarity_pipeline(
     s_query = sum(w_i for _s_idx, _q_tid, _ax_id, w_i in sorted(slots, key=lambda x: x[0]))
     axis_scoped_excess = bool(cfg.get('axis_scoped_excess', True)) and mode != 'symmetric'
     query_axes_set = set(distinct_axes)
+    for q_tid in slot_term_ids:
+        if q_tid < 0:
+            for p_tid in ic_table.rel_parent_tids.get(q_tid, ()):
+                p_ax = ic_table.axis_id.get(p_tid)
+                if p_ax is not None:
+                    query_axes_set.add(p_ax)
 
     ranked_entries = []
     for eid in pool_ids:

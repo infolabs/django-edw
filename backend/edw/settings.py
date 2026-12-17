@@ -44,6 +44,7 @@ REST_DEFAULTS = {
     'term_queryset_filter': None,
     'entity_queryset_filter': None,
     'similarity_source_queryset_filter': None,
+    'similarity_source_extra_terms': None,
     'similarity_profile_term_filter': None,
     'similarity_ancestor_closure': None,
     'similarity_conflict_terms': None,
