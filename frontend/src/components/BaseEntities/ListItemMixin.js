@@ -78,6 +78,8 @@ const ListItemMixin = (Base) => class extends Base {
 
   setHoverState(nextIsHover) {
     const { data, meta, actions, descriptions } = this.props;
+    if (data && data.entity_model === 'person')
+      return;
     const id = data.id;
 
     if (this.state.isHover === nextIsHover && !this._hoverTimer)

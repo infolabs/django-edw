@@ -86,6 +86,8 @@ const TileItemMixin = (Base) => class extends Base {
 
   handleMouseEnter = () => {
     const { data, actions, meta, descriptions } = this.props;
+    if (data && data.entity_model === 'person')
+      return;
     const id = data.id;
     if (!descriptions.opened[id])
       actions.showDescription(id);
@@ -99,6 +101,8 @@ const TileItemMixin = (Base) => class extends Base {
 
   handleMouseLeave = () => {
     const { data, actions, descriptions } = this.props;
+    if (data && data.entity_model === 'person')
+      return;
     const id = data.id;
     if (descriptions.opened[id])
       actions.hideDescription(id);
@@ -125,6 +129,8 @@ const TileItemMixin = (Base) => class extends Base {
   toggleDescription(e) {
     const { data, actions, meta, descriptions } = this.props,
       id = data.id;
+    if (data && data.entity_model === 'person')
+      return;
 
     if (this.getIsHover(e.clientX, e.clientY)) {
       actions.showDescription(id);
