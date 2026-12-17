@@ -36,22 +36,28 @@ function renderAttrValue(child) {
   return <span className="ex-attr-val">{vals.join('; ')}</span>;
 }
 
-function extractPersonCompetencies(data) {
-  const fromExtra = data && data.extra && Array.isArray(data.extra.competencies)
-    ? data.extra.competencies.filter(Boolean)
-    : [];
-  if (fromExtra.length)
-    return fromExtra;
-  const chars = (data && data.short_characteristics) || [];
+function extractPersonCompetencies(data, marks = []) {
   const out = [];
+  const pushUnique = (raw) => {
+    const v = String(raw || '').trim();
+    if (v && out.indexOf(v) === -1)
+      out.push(v);
+  };
+  if (data && data.extra && Array.isArray(data.extra.competencies)) {
+    data.extra.competencies.forEach(pushUnique);
+  }
+  const chars = (data && data.short_characteristics) || [];
   for (let i = 0; i < chars.length; i++) {
     const ch = chars[i];
-    if (ch && Array.isArray(ch.values)) {
-      for (let j = 0; j < ch.values.length; j++) {
-        const v = String(ch.values[j] || '').trim();
-        if (v && out.indexOf(v) === -1)
-          out.push(v);
-      }
+    if (ch && Array.isArray(ch.values))
+      ch.values.forEach(pushUnique);
+  }
+  if (Array.isArray(marks)) {
+    for (let i = 0; i < marks.length; i++) {
+      const mk = marks[i];
+      const vcls = (mk && Array.isArray(mk.view_class)) ? mk.view_class : [];
+      if (mk && Array.isArray(mk.values) && vcls.indexOf('hidden') === -1)
+        mk.values.forEach(pushUnique);
     }
   }
   return out;
@@ -237,28 +243,51 @@ const TileItemMixin = (Base) => class extends Base {
     const shortBio = isPerson && data.extra && data.extra.short_bio
       ? String(data.extra.short_bio).trim()
       : '';
-    const competencies = isPerson ? extractPersonCompetencies(data) : [];
+    const competencies = isPerson ? extractPersonCompetencies(data, marks) : [];
     const visibleTags = competencies.slice(0, 3);
     const hiddenTags = competencies.slice(3);
+    const hasStageTags = isPerson && visibleTags.length > 0;
     return (
       <div className={`ex-wrap-action${isPerson ? ' ex-wrap-action--person' : ''}`}>
-        <div className="ex-media-stage">
+        <div className={`ex-media-stage${hasStageTags ? ' has-person-tags' : ''}`}>
           <div className="ex-media" dangerouslySetInnerHTML={{ __html: marked(media, { sanitize: false }) }}/>
+          {hasStageTags && (
+            <a
+              href={url}
+              tabIndex={-1}
+              className="ex-person-stage-tags"
+              aria-label={`Компетенции: ${competencies.join(', ')}`}
+            >
+              <span className="ex-person-stage-tags__label">Компетенции</span>
+              <ul className="ex-person-stage-tags__list">
+                {visibleTags.map((tag, idx) => (
+                  <li className="ex-person-stage-tag" key={idx}>{tag}</li>
+                ))}
+                {hiddenTags.length > 0 && (
+                  <li className="ex-person-stage-tag ex-person-stage-tag--more" title={hiddenTags.join(', ')}>
+                    {`+${hiddenTags.length}`}
+                  </li>
+                )}
+              </ul>
+            </a>
+          )}
           {!isPerson && descriptionBalloon}
         </div>
-        <ul className="ex-ribbons">
-          {marks.map((child, i) => (
-            <li
-              className="ex-wrap-ribbon"
-              key={child.path || i}
-              data-name={child.name}
-              data-path={child.path}
-              data-view-class={(child.view_class || []).join(' ')}
-            >
-              <div className="ex-ribbon">{(child.values || []).join(', ')}</div>
-            </li>
-          ))}
-        </ul>
+        {!isPerson && (
+          <ul className="ex-ribbons">
+            {marks.map((child, i) => (
+              <li
+                className="ex-wrap-ribbon"
+                key={child.path || i}
+                data-name={child.name}
+                data-path={child.path}
+                data-view-class={(child.view_class || []).join(' ')}
+              >
+                <div className="ex-ribbon">{(child.values || []).join(', ')}</div>
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="ex-wrap-title">
           <h4 className="ex-title">
             <a
@@ -275,18 +304,6 @@ const TileItemMixin = (Base) => class extends Base {
           </h4>
           {position && <div className="ex-person-position">{position}</div>}
           {shortBio && <p className="ex-person-bio">{shortBio}</p>}
-          {visibleTags.length > 0 && (
-            <ul className="ex-person-tags" aria-label="Компетенции">
-              {visibleTags.map((tag, idx) => (
-                <li className="ex-person-tag" key={idx}>{tag}</li>
-              ))}
-              {hiddenTags.length > 0 && (
-                <li className="ex-person-tag ex-person-tag--more" title={hiddenTags.join(', ')}>
-                  {`+${hiddenTags.length}`}
-                </li>
-              )}
-            </ul>
-          )}
           {isPerson && url && (
             <div className="ex-person-cta">
               <a href={url}>Профиль и CV <span className="ex-person-cta__arrow" aria-hidden="true">→</span></a>

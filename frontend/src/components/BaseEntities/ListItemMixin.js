@@ -267,7 +267,7 @@ const ListItemMixin = (Base) => class extends Base {
         {position && <div className="ex-person-position">{position}</div>}
         {shortBio && <p className="ex-person-bio">{shortBio}</p>}
         {isPerson && competencies.length > 0 ? (
-          <ul className="ex-person-tags" aria-label="Компетенции">
+          <ul className="ex-person-tags ex-person-tags--hover-reveal" aria-label="Компетенции">
             {competencies.map((tag, idx) => (
               <li className="ex-person-tag" key={idx}>{tag}</li>
             ))}
