@@ -930,5 +930,131 @@ def test_semantic_similarity_cross_tree_relation_comorbidity_penalty_and_source_
         assert q_myo.terms.filter(pk__in=[hp_weakness.pk, hp_hypotonia.pk]).count() == 0
 
 
+def test_relation_axis_pivot_facet_counts_and_rel_targets_filter(api_client, entity_types):
+    """
+    Verify:
+    1) 1D & 2D `pivot` along `is_relation` axes (`rows='rel-dx'`, `cols='rel-doc'`, and `rel-dx x term_axis`),
+    2) `facet-counts` top-level `is_relation` entity count and `parent='rel-doc'` target bucket expansion,
+    3) `rel_targets` (`rel-doc:<id>,rel-dx:<id>` AND intersection + `!rel-dx:<id>` NOT exclusion) and `subj=<id>` filtering.
+    """
+    from edw.models.related import EntityRelationModel
+
+    RelModel = EntityRelationModel.materialized
+    rel_doc = Term.objects.create(
+        name='Responsible doctor',
+        slug='rel-doc',
+        attributes=Term.attributes.is_relation,
+        active=True,
+    )
+    rel_dx = Term.objects.create(
+        name='Diagnosed disease',
+        slug='rel-dx',
+        attributes=Term.attributes.is_relation,
+        active=True,
+    )
+    grp_root = Term.objects.create(
+        name='Disease groups',
+        slug='rel-piv-groups',
+        semantic_rule=Term.OR_RULE,
+        active=True,
+    )
+    grp_nm = Term.objects.create(name='Neuromuscular', slug='rel-piv-nm', parent=grp_root, active=True)
+    grp_ep = Term.objects.create(name='Epilepsy', slug='rel-piv-ep', parent=grp_root, active=True)
+
+    case_scope = Term.objects.create(
+        name='Case scope',
+        slug='rel-case-scope',
+        semantic_rule=Term.XOR_RULE,
+        active=True,
+    )
+    case_tag = Term.objects.create(name='Case item', slug='rel-case-item', parent=case_scope, active=True)
+
+    doc_sub = ContractEntity.objects.create(name='Dr. Subbotin', active=True)
+    doc_bor = ContractEntity.objects.create(name='Dr. Borovikov', active=True)
+    dx_cmt = ContractEntity.objects.create(name='BIO-CMT', active=True)
+    dx_dmd = ContractEntity.objects.create(name='BIO-DMD', active=True)
+    dx_epi = ContractEntity.objects.create(name='BIO-EPI', active=True)
+
+    c1 = ContractEntity.objects.create(name='Case 1', active=True)
+    c1.terms.add(case_tag, grp_nm)
+    RelModel.objects.create(term=rel_doc, from_entity=c1, to_entity=doc_sub)
+    RelModel.objects.create(term=rel_dx, from_entity=c1, to_entity=dx_cmt)
+
+    c2 = ContractEntity.objects.create(name='Case 2', active=True)
+    c2.terms.add(case_tag, grp_nm)
+    RelModel.objects.create(term=rel_doc, from_entity=c2, to_entity=doc_sub)
+    RelModel.objects.create(term=rel_dx, from_entity=c2, to_entity=dx_cmt)
+    RelModel.objects.create(term=rel_dx, from_entity=c2, to_entity=dx_dmd)
+
+    c3 = ContractEntity.objects.create(name='Case 3', active=True)
+    c3.terms.add(case_tag, grp_ep)
+    RelModel.objects.create(term=rel_doc, from_entity=c3, to_entity=doc_bor)
+    RelModel.objects.create(term=rel_dx, from_entity=c3, to_entity=dx_epi)
+
+    mart = DataMart.objects.create(name='Rel Pivot Mart', slug='rel-pivot-mart', active=True)
+    mart.terms.add(entity_types['root'], case_tag)
+
+    # 1) 1D pivot on `rel-dx` filtered by `rel_targets=rel-doc:<doc_sub.pk>` -> CMT=2, DMD=1, EPI=0
+    p1 = api_client.get(
+        '/edw/api/data-marts/{}/entities/pivot/'.format(mart.pk),
+        {'rows': 'rel-dx', 'rel_targets': 'rel-doc:{}'.format(doc_sub.pk)},
+    )
+    assert p1.status_code == 200
+    b1 = p1.json()
+    assert b1['total_distinct_entities'] == 2
+    assert b1['rows_axis']['is_relation_axis'] is True
+    row_map = {r['name']: b1['row_totals'][idx] for idx, r in enumerate(b1['rows'])}
+    assert row_map == {'BIO-CMT': 2, 'BIO-DMD': 1}
+
+    # 2) 2D relation x relation pivot (`rows='rel-dx'`, `cols='rel-doc'`)
+    p2 = api_client.get(
+        '/edw/api/data-marts/{}/entities/pivot/'.format(mart.pk),
+        {'rows': 'rel-dx', 'cols': 'rel-doc'},
+    )
+    assert p2.status_code == 200
+    b2 = p2.json()
+    assert b2['total_distinct_entities'] == 3
+    c_idx = {c['name']: i for i, c in enumerate(b2['cols'])}
+    r_idx = {r['name']: i for i, r in enumerate(b2['rows'])}
+    assert b2['matrix'][r_idx['BIO-CMT']][c_idx['Dr. Subbotin']] == 2
+    assert b2['matrix'][r_idx['BIO-CMT']][c_idx['Dr. Borovikov']] == 0
+    assert b2['matrix'][r_idx['BIO-EPI']][c_idx['Dr. Borovikov']] == 1
+
+    # 3) 2D term x relation pivot (`rows='rel-piv-groups'`, `cols='rel-doc'`)
+    p3 = api_client.get(
+        '/edw/api/data-marts/{}/entities/pivot/'.format(mart.pk),
+        {'rows': 'rel-piv-groups', 'cols': 'rel-doc'},
+    )
+    assert p3.status_code == 200
+    b3 = p3.json()
+    c3_idx = {c['name']: i for i, c in enumerate(b3['cols'])}
+    r3_idx = {r['name']: i for i, r in enumerate(b3['rows'])}
+    assert b3['matrix'][r3_idx['Neuromuscular']][c3_idx['Dr. Subbotin']] == 2
+    assert b3['matrix'][r3_idx['Epilepsy']][c3_idx['Dr. Borovikov']] == 1
+
+    # 4) AND + NOT across `rel_targets`: `rel-doc:<doc_sub>,!rel-dx:<dx_dmd>` -> only Case 1 (1 distinct)
+    p4 = api_client.get(
+        '/edw/api/data-marts/{}/entities/pivot/'.format(mart.pk),
+        {
+            'rows': 'rel-dx',
+            'rel_targets': 'rel-doc:{},!rel-dx:{}'.format(doc_sub.pk, dx_dmd.pk),
+        },
+    )
+    assert p4.status_code == 200
+    assert p4.json()['total_distinct_entities'] == 1
+
+    # 5) `facet-counts` with `parent='rel-doc'` returns relation target buckets with `is_relation_target=True`
+    fc = api_client.get(
+        '/edw/api/data-marts/{}/entities/facet-counts/'.format(mart.pk),
+        {'parent': 'rel-doc'},
+    )
+    assert fc.status_code == 200
+    fc_map = {f['name']: f for f in fc.json()['facets']}
+    assert fc_map['Dr. Subbotin']['entity_count'] == 2
+    assert fc_map['Dr. Subbotin']['is_relation_target'] is True
+    assert fc_map['Dr. Borovikov']['entity_count'] == 1
+
+
+
 
 

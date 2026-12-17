@@ -379,7 +379,109 @@ class EdwClient:
                 return out
             paths = ", ".join(str(t.get("path") or t.get("slug")) for t in slug_hits[:5])
             raise ValueError(f"Ambiguous term slug '{token}'; specify full path ({paths}).")
+
+        # Virtual EntityRelation target reference: `<relation_path_or_slug>/<entity_id>` or `<relation>:<entity_id>`
+        sep = ":" if ":" in norm else ("/" if "/" in norm else None)
+        if sep is not None:
+            rel_prefix, ent_part = norm.rsplit(sep, 1)
+            rel_prefix = rel_prefix.strip("/")
+            ent_part = ent_part.strip()
+            if rel_prefix and ent_part.isascii() and ent_part.isdigit() and int(ent_part) > 0:
+                try:
+                    rel_term = self.resolve_term_ref(rel_prefix)
+                except ValueError:
+                    rel_term = None
+                if rel_term and not rel_term.get("_rel_target_token"):
+                    ent_id = int(ent_part)
+                    r_path = str(rel_term.get("path") or rel_term.get("slug") or rel_prefix)
+                    prefix_sign = "-" if neg else ""
+                    return {
+                        "id": ent_id,
+                        "slug": f"{rel_term.get('slug') or rel_prefix}:{ent_id}",
+                        "path": f"{r_path}/{ent_id}",
+                        "name": f"{rel_term.get('name') or rel_prefix} #{ent_id}",
+                        "_negated": neg,
+                        "_rel_target_token": f"{prefix_sign}{rel_term['id']}:{ent_id}",
+                    }
+
         raise ValueError(f"Unknown or unauthorized term reference '{token}'.")
+
+    @staticmethod
+    def normalize_subj_csv(subj: list[int | str] | int | str | None) -> str | None:
+        if subj in (None, "", []):
+            return None
+        raw_items = [subj] if isinstance(subj, int) else (
+            [p.strip() for p in subj.split(",") if p.strip()] if isinstance(subj, str) else list(subj)
+        )
+        ids: list[str] = []
+        seen: set[int] = set()
+        for item in raw_items:
+            s = str(item).strip()
+            if not s:
+                continue
+            val = int(s)
+            if val <= 0:
+                raise ValueError(f"Subject entity id must be positive, got {item!r}.")
+            if val not in seen:
+                seen.add(val)
+                ids.append(str(val))
+        return ",".join(ids) if ids else None
+
+    def resolve_filter_clauses(
+        self,
+        terms: list[str | int] | str | None,
+        exclude_terms: list[str | int] | str | None = None,
+        rel_targets: list[str] | str | None = None,
+    ) -> tuple[str | None, str | None, list[dict[str, Any]]]:
+        def _split_items(val: list[str | int] | str | None) -> list[str]:
+            if not val:
+                return []
+            if isinstance(val, str):
+                return [p.strip() for p in val.split(",") if p.strip()]
+            return [str(p).strip() for p in val if str(p).strip()]
+
+        pos_or_signed = _split_items(terms) + _split_items(rel_targets)
+        explicit_excl = _split_items(exclude_terms)
+        if not pos_or_signed and not explicit_excl:
+            return None, None, []
+
+        resolved: list[dict[str, Any]] = []
+        ids: list[str] = []
+        rel_toks: list[str] = []
+        seen_signed: set[str] = set()
+        seen_rel: set[str] = set()
+
+        for item in pos_or_signed:
+            t = self.resolve_term_ref(item)
+            rt = t.get("_rel_target_token")
+            if rt:
+                if rt not in seen_rel:
+                    seen_rel.add(rt)
+                    rel_toks.append(str(rt))
+                    resolved.append(t)
+            else:
+                sid = f"-{t['id']}" if t.get("_negated") else str(t["id"])
+                if sid not in seen_signed:
+                    seen_signed.add(sid)
+                    ids.append(sid)
+                    resolved.append(t)
+
+        for item in explicit_excl:
+            t = self.resolve_term_ref(item, force_negated=True)
+            rt = t.get("_rel_target_token")
+            if rt:
+                if rt not in seen_rel:
+                    seen_rel.add(rt)
+                    rel_toks.append(str(rt))
+                    resolved.append(t)
+            else:
+                sid = f"-{t['id']}"
+                if sid not in seen_signed:
+                    seen_signed.add(sid)
+                    ids.append(sid)
+                    resolved.append(t)
+
+        return (",".join(ids) if ids else None), (",".join(rel_toks) if rel_toks else None), resolved
 
     def resolve_term_ids_csv(
         self,
@@ -432,6 +534,10 @@ class EdwClient:
         branch_limit: int = 25,
         scope: str = "authorized",
         terms_csv: str | None = None,
+        subj_csv: str | None = None,
+        rel_targets_csv: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
         search: str | None = None,
         group_by: str | None = None,
         alike: int | None = None,
@@ -448,6 +554,10 @@ class EdwClient:
                         "branch_limit": branch_limit,
                         "scope": scope,
                         "terms": terms_csv,
+                        "subj": subj_csv,
+                        "rel_targets": rel_targets_csv,
+                        "date_from": date_from,
+                        "date_to": date_to,
                         "search": search,
                         "group_by": group_by,
                         "alike": alike,
@@ -522,6 +632,10 @@ class EdwClient:
         rows: str | int,
         cols: str | int | None = None,
         terms_csv: str | None = None,
+        subj_csv: str | None = None,
+        rel_targets_csv: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
         search: str | None = None,
         group_by: str | None = None,
         alike: int | None = None,
@@ -542,6 +656,10 @@ class EdwClient:
                         "rows": rows,
                         "cols": cols,
                         "terms": terms_csv,
+                        "subj": subj_csv,
+                        "rel_targets": rel_targets_csv,
+                        "date_from": date_from,
+                        "date_to": date_to,
                         "search": search,
                         "group_by": group_by,
                         "alike": alike,

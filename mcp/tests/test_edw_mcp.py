@@ -130,6 +130,8 @@ class FakeEdwClient(EdwClient):
                 {"id": 101, "slug": "neuro", "path": "orphan-diseases/neuro", "name": "Нервно-мышечные", "semantic_rule": 10, "parent_id": 100},
                 {"id": 200, "slug": "added-year", "path": "added-year", "name": "Год", "semantic_rule": 20, "parent_id": None},
                 {"id": 201, "slug": "2025", "path": "added-year/2025", "name": "2025", "semantic_rule": 10, "parent_id": 200},
+                {"id": 254, "slug": "responsible-doctor", "path": "responsible-doctor", "name": "Ответственный врач", "semantic_rule": 10, "parent_id": None, "attributes": ["relation"]},
+                {"id": 255, "slug": "diagnosed-disease", "path": "diagnosed-disease", "name": "Установленный диагноз", "semantic_rule": 10, "parent_id": None, "attributes": ["relation"]},
             ]
             if params.get("path"):
                 terms = [t for t in terms if t["path"] == params["path"]]
@@ -617,6 +619,67 @@ class EdwMcpTests(unittest.TestCase):
         self.assertFalse(s0_res["isError"])
         self.assertEqual(s0_res["structuredContent"]["execution_mode"], "client_fallback_stage0")
         self.assertEqual(s0_res["structuredContent"]["count"], 1)
+
+    def test_relation_target_virtual_terms_and_subj_in_pivot_map_and_query(self):
+        fake = FakeEdwClient()
+        srv = create_server(client=fake)
+
+        # 1. edw_pivot with virtual relation path in `terms` + explicit `subj` + `date_from`
+        piv = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 450,
+            "method": "tools/call",
+            "params": {
+                "name": "edw_pivot",
+                "arguments": {
+                    "data_mart": "cases-biobank-registry",
+                    "rows": "diagnosed-disease",
+                    "terms": ["responsible-doctor/25870", "orphan-diseases/neuro"],
+                    "exclude_terms": ["diagnosed-disease:9999"],
+                    "subj": [25870],
+                    "date_from": "2025-01-01",
+                },
+            },
+        })["result"]
+        self.assertFalse(piv["isError"])
+        self.assertEqual(fake.last_pivot_params["rows"], "diagnosed-disease")
+        self.assertEqual(fake.last_pivot_params["terms"], "101")
+        self.assertEqual(fake.last_pivot_params["rel_targets"], "254:25870,-255:9999")
+        self.assertEqual(fake.last_pivot_params["subj"], "25870")
+        self.assertEqual(fake.last_pivot_params["date_from"], "2025-01-01")
+
+        # 2. edw_datamart_map & edw_query_entities forward `rel_targets` and `subj`
+        mp = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 451,
+            "method": "tools/call",
+            "params": {
+                "name": "edw_datamart_map",
+                "arguments": {
+                    "data_mart": "cases-biobank-registry",
+                    "parent": "responsible-doctor",
+                    "rel_targets": ["responsible-doctor:25870"],
+                },
+            },
+        })["result"]
+        self.assertFalse(mp["isError"])
+        self.assertEqual(fake.last_facet_params["parent"], "responsible-doctor")
+        self.assertEqual(fake.last_facet_params["rel_targets"], "254:25870")
+
+        qr = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 452,
+            "method": "tools/call",
+            "params": {
+                "name": "edw_query_entities",
+                "arguments": {
+                    "data_mart": "cases-biobank-registry",
+                    "subj": [25870],
+                },
+            },
+        })["result"]
+        self.assertFalse(qr["isError"])
+        self.assertEqual(fake.last_entities_params["subj"], "25870")
 
 
 if __name__ == "__main__":

@@ -117,10 +117,12 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
         max_depth = int(args.get("max_depth") or 2)
         branch_limit = int(args.get("branch_limit") or 25)
         scope = str(args.get("scope") or "authorized")
-        terms_csv, resolved_filter = client.resolve_term_ids_csv(
+        terms_csv, rel_targets_csv, resolved_filter = client.resolve_filter_clauses(
             args.get("terms"),
             args.get("exclude_terms"),
+            args.get("rel_targets"),
         )
+        subj_csv = client.normalize_subj_csv(args.get("subj"))
         payload = client.facet_counts(
             dm_ref,
             parent=parent,
@@ -128,6 +130,10 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
             branch_limit=branch_limit,
             scope=scope,
             terms_csv=terms_csv,
+            subj_csv=subj_csv,
+            rel_targets_csv=rel_targets_csv,
+            date_from=str(args.get("date_from") or "").strip() or None,
+            date_to=str(args.get("date_to") or "").strip() or None,
             search=args.get("search"),
             group_by=args.get("group_by"),
             alike=int(args["alike"]) if args.get("alike") not in (None, "") else None,
@@ -152,6 +158,8 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                     for t in resolved_filter
                 )
             )
+        if subj_csv:
+            lines.append(f"Фильтр субъектов связей (`subj`): `{subj_csv}`")
 
         def render_tree(nodes: list[dict[str, Any]], indent: int = 0) -> None:
             prefix = "  " * indent
@@ -159,7 +167,9 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                 cnt = n.get("entity_count")
                 cnt_str = f" [{cnt}]" if cnt is not None else ""
                 rule = n.get("semantic_rule", "OR")
-                exact = " · exact_match" if n.get("exact_match") else ""
+                exact = " · relation_target" if n.get("is_relation_target") else (
+                    " · relation_axis" if n.get("is_relation_axis") else (" · exact_match" if n.get("exact_match") else "")
+                )
                 trunc = n.get("truncated_children_count") or 0
                 trunc_str = f" (+ещё {trunc} ветвей)" if trunc else ""
                 lines.append(
@@ -196,20 +206,32 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                 "type": "object",
                 "properties": {
                     "data_mart": {"type": "string", "description": "Slug или id витрины данных."},
-                    "parent": {"type": "string", "description": "Необязательный путь (`path` или `slug`) ветки для детального раскрытия (например `stand-themes` или `hpo`)."},
+                    "parent": {"type": "string", "description": "Необязательный путь (`path` или `slug`) ветки или связи EntityRelation для детального раскрытия (например `stand-themes`, `hpo`, `responsible-doctor`, `diagnosed-disease`)."},
                     "max_depth": {"type": "integer", "description": "Глубина раскрытия дерева (1..4, по умолчанию 2)."},
                     "branch_limit": {"type": "integer", "description": "Максимум дочерних узлов на уровень (по умолчанию 25)."},
                     "scope": {"type": "string", "enum": ["authorized", "datamart"], "description": "'authorized' показывает все разрешённые классификаторы стенда (включая оси вне DataMart.terms)."},
                     "terms": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Необязательный предфильтр выборки (`path` или `slug` терминов; для отрицания NOT допустим префикс `!` или `-`).",
+                        "description": "Необязательный предфильтр выборки (`path` или `slug` терминов, либо виртуальный путь связи `<relation_slug>/<entity_id>`, например `responsible-doctor/25870`; для отрицания NOT префикс `!` или `-`).",
                     },
                     "exclude_terms": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Необязательный список исключаемых терминов (оператор NOT: исключает сам термин и его активных потомков, либо точный узел для `exact_match`).",
+                        "description": "Необязательный список исключаемых терминов или пар связей (оператор NOT).",
                     },
+                    "subj": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "Необязательный фильтр по ID связанных объектов EntityRelation (например ID ответственного врача `[25870]` или ID заболевания `[6627]`).",
+                    },
+                    "rel_targets": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Необязательный фильтр по точным парам связей `<relation_slug>:<entity_id>` (например `['responsible-doctor:25870', 'diagnosed-disease:6627']`; разные связи пересекаются по AND, префикс `!` исключает по NOT).",
+                    },
+                    "date_from": {"type": "string", "description": "Необязательная нижняя граница даты `YYYY-MM-DD`."},
+                    "date_to": {"type": "string", "description": "Необязательная верхняя граница даты `YYYY-MM-DD`."},
                     "search": {"type": "string", "description": "Необязательный текстовый фильтр по разрешённым кодам сущностей."},
                     "group_by": {"type": "string", "description": "Необязательный режим группировки объектов витрины (например `patient`, `case`, `family`)."},
                     "alike": {"type": "integer", "description": "Необязательный `id` эталонного объекта для расчёта карты фасетов внутри одной раскрытой группы."},
@@ -283,10 +305,12 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
         if not dm_ref:
             raise ValueError("Параметр 'data_mart' (slug витрины) обязателен.")
         dm = client.resolve_datamart(dm_ref)
-        terms_csv, resolved_terms = client.resolve_term_ids_csv(
+        terms_csv, rel_targets_csv, resolved_terms = client.resolve_filter_clauses(
             args.get("terms"),
             args.get("exclude_terms"),
+            args.get("rel_targets"),
         )
+        subj_csv = client.normalize_subj_csv(args.get("subj"))
         limit = min(50, max(1, int(args.get("limit") or 15)))
         offset = max(0, int(args.get("offset") or 0))
         req_group_by = str(args.get("group_by") or "").strip() or None
@@ -298,6 +322,10 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
             f"/edw/api/data-marts/{dm['id']}/entities/",
             {
                 "terms": terms_csv,
+                "subj": subj_csv,
+                "rel_targets": rel_targets_csv,
+                "date_from": str(args.get("date_from") or "").strip() or None,
+                "date_to": str(args.get("date_to") or "").strip() or None,
                 "search": args.get("search"),
                 "ordering": req_ordering,
                 "group_by": req_group_by,
@@ -341,6 +369,8 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                 for t in resolved_terms
             )
             lines.append(f"Семантический фильтр: {applied}")
+        if subj_csv:
+            lines.append(f"Фильтр субъектов связей (`subj`): `{subj_csv}`")
         search_txt = str(args.get("search") or "").strip()
         if search_txt:
             lines.append(f"Полнотекстовый фильтр: «{search_txt}»")
@@ -397,13 +427,25 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                     "terms": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Список включаемых `path` или `slug` терминов (поддерживается и префикс исключения `!` / `-`, например `['orphan-diseases/neuro', '!orphan-diseases/sma']`).",
+                        "description": "Список включаемых `path`/`slug` терминов или виртуальных путей связей `<relation_slug>/<entity_id>` (например `['responsible-doctor/25870', 'orphan-diseases/neuro', '!orphan-diseases/sma']`).",
                     },
                     "exclude_terms": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Список исключаемых `path` или `slug` терминов (оператор NOT: исключает объекты с этим термином или любым его активным потомком).",
+                        "description": "Список исключаемых `path`/`slug` терминов или пар связей (оператор NOT).",
                     },
+                    "subj": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "Необязательный фильтр по ID связанных объектов EntityRelation (например ID ответственного врача `[25870]` или ID заболевания `[6627]`).",
+                    },
+                    "rel_targets": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Необязательный фильтр по точным парам связей `<relation_slug>:<entity_id>` (например `['responsible-doctor:25870']`; разные связи объединяются по AND).",
+                    },
+                    "date_from": {"type": "string", "description": "Нижняя граница даты записи `YYYY-MM-DD`."},
+                    "date_to": {"type": "string", "description": "Верхняя граница даты записи `YYYY-MM-DD`."},
                     "search": {"type": "string", "description": "Полнотекстовый фильтр по обезличенным публичным полям, кодам, диагнозам и характеристикам объектов (RU/EN морфология, многословный AND, унификация ё/е)."},
                     "group_by": {"type": "string", "description": "Режим группировки похожих объектов: например `patient` (повторные приёмы одного пациента), `case` (версии случая) или `family` (участники одной семьи / семейного трио). По умолчанию сортирует группы по `-group_size,-created_at`."},
                     "alike": {"type": "integer", "description": "ID объекта-представителя группы для раскрытия всех объектов внутри этой группы (например, всех осмотров пациента или всех участников семейного трио; передаётся вместе с соответствующим `group_by`)."},
@@ -428,16 +470,22 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
         top_n = min(200, max(1, int(args.get("top_n") or 30)))
         include_empty = bool(args.get("include_empty", False))
         chart_type = str(args.get("chart_type") or "auto").strip().lower()
-        terms_csv, resolved_terms = client.resolve_term_ids_csv(
+        terms_csv, rel_targets_csv, resolved_terms = client.resolve_filter_clauses(
             args.get("terms"),
             args.get("exclude_terms"),
+            args.get("rel_targets"),
         )
+        subj_csv = client.normalize_subj_csv(args.get("subj"))
 
         payload = client.pivot(
             data_mart=dm_ref,
             rows=rows_ref,
             cols=cols_ref,
             terms_csv=terms_csv,
+            subj_csv=subj_csv,
+            rel_targets_csv=rel_targets_csv,
+            date_from=str(args.get("date_from") or "").strip() or None,
+            date_to=str(args.get("date_to") or "").strip() or None,
             search=args.get("search"),
             group_by=str(args.get("group_by") or "").strip() or None,
             alike=int(args["alike"]) if args.get("alike") not in (None, "") else None,
@@ -489,6 +537,8 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                     for t in resolved_terms
                 )
             )
+        if subj_csv:
+            lines.append(f"- Фильтр субъектов связей (`subj`): `{subj_csv}`")
         pivot_search_txt = str(args.get("search") or "").strip()
         if pivot_search_txt:
             lines.append(f"- Полнотекстовый фильтр: «{pivot_search_txt}»")
@@ -549,26 +599,39 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
             name="edw_pivot",
             title="Аналитический срез и график EDW (1D / 2D Pivot)",
             description=(
-                "Строит одномерный или двумерный кросс-срез `COUNT(DISTINCT entity_id)` по любым классификаторам EDW "
-                "(например группы заболеваний × годы, годы × месяцы, степень родства × тип наследования) и автоматически "
-                "рендерит интерактивный график/тепловую карту/таблицу в чате. Принимает `slug` или `path` веток."
+                "Строит одномерный или двумерный кросс-срез `COUNT(DISTINCT entity_id)` по любым классификаторам и осям связей EntityRelation в EDW "
+                "(включая конкретные диагнозы `rows='diagnosed-disease'`, ответственных врачей `rows='responsible-doctor'`, группы заболеваний `orphan-diseases`, "
+                "клинические разделы `stand-themes/clinical-sections`, годы/месяцы, степень родства × тип наследования) с фильтрацией по врачу/диагнозу (`subj` / `rel_targets` / `terms`) "
+                "и автоматически рендерит график/тепловую карту/таблицу."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "data_mart": {"type": "string", "description": "Slug или id витрины данных (рекомендуется всегда указывать)."},
-                    "rows": {"type": "string", "description": "Путь `path` или `slug` родительской ветки для строк/серий (например `orphan-diseases` или `added-year`)."},
-                    "cols": {"type": "string", "description": "Необязательный путь `path` или `slug` родительской ветки для столбцов/оси X (например `added-year` или `added-month`)."},
+                    "rows": {"type": "string", "description": "Путь `path` или `slug` родительской ветки или оси связи EntityRelation для строк (например `diagnosed-disease` — конкретные заболевания, `responsible-doctor` — врачи, `orphan-diseases` — группы заболеваний, `stand-themes/clinical-sections`, `added-year`)."},
+                    "cols": {"type": "string", "description": "Необязательный путь `path` или `slug` ветки или оси связи EntityRelation для столбцов (например `responsible-doctor`, `added-year`, `entity/clinicalcase_wrapper/case-status`)."},
                     "terms": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Необязательный предфильтр выборки (`path` или `slug` терминов; для отрицания NOT допустим префикс `!` или `-`).",
+                        "description": "Необязательный предфильтр выборки (`path`/`slug` терминов или путь связи `<relation_slug>/<entity_id>`, например `['responsible-doctor/25870']`; префикс `!` или `-` для NOT).",
                     },
                     "exclude_terms": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Необязательный список исключаемых терминов (оператор NOT: исключает ветку и её активных потомков из когорты перед построением среза).",
+                        "description": "Необязательный список исключаемых терминов или пар связей (оператор NOT).",
                     },
+                    "subj": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "Необязательный фильтр по ID связанных объектов EntityRelation (например `[25870]` — выборка только по врачу `id=25870`).",
+                    },
+                    "rel_targets": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Необязательный фильтр по точным парам связей `<relation_slug>:<entity_id>` (например `['responsible-doctor:25870']`; разные связи пересекаются по AND).",
+                    },
+                    "date_from": {"type": "string", "description": "Нижняя граница даты записи `YYYY-MM-DD`."},
+                    "date_to": {"type": "string", "description": "Верхняя граница даты записи `YYYY-MM-DD`."},
                     "search": {"type": "string", "description": "Необязательный полнотекстовый предфильтр когорты по кодам/диагнозам/характеристикам (RU/EN морфология, многословный AND)."},
                     "group_by": {"type": "string", "description": "Необязательный режим группировки перед подсчётом корзин: например `patient` (считать уникальных пациентов вместо повторных осмотров в витринах случаев) или `family` (считать уникальные семьи / трио в витринах пациентов)."},
                     "alike": {"type": "integer", "description": "Необязательный `id` представителя группы для построения среза только внутри этой раскрытой группы."},

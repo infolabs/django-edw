@@ -177,6 +177,7 @@ class EntityFilter(BaseEntityFilter):
     active = MethodFilter(label=_("Active"))
     subj = MethodFilter(widget=CSVWidget(), label=_("Subjects"))
     rel = MethodFilter(widget=CSVWidget(), label=_("Relations"))
+    rel_targets = MethodFilter(widget=CSVWidget(), label=_("Relation targets"))
     # Пример: created_at=2019-10-10T00:00:00Z
     created_at = filters.IsoDateTimeFilter(field_name='created_at', lookup_expr='exact', label=_format_label(
         _FIELDS_LABELS['created_at'], _COMPARISONS_LABELS['exact']))
@@ -577,6 +578,94 @@ class EntityFilter(BaseEntityFilter):
         else:
             self.data['_initial_queryset'] = self.data['_initial_queryset'].rel(*self.rel_ids)
             return queryset.rel(*self.rel_ids)
+
+    def filter_rel_targets(self, name, queryset, value):
+        """
+        Filter entities by forward ``EntityRelation(term=rel_term, to_entity=target_id)`` pairs.
+        Tokens: ``<rel_term_id_or_slug>:<target_entity_id>`` (prefix ``!`` or ``-`` for NOT).
+        Multiple targets under the same relation combine by OR; distinct relations combine by AND.
+        """
+        from django.db.models import Exists, OuterRef
+        from edw.models.related import EntityRelationModel
+        from edw.rest.analytics import authorized_active_terms, resolve_authorized_term
+
+        raw_items = value if isinstance(value, (list, tuple)) else parse_query(value)
+        if not raw_items:
+            return queryset
+
+        auth_terms = authorized_active_terms(request=getattr(self, 'request', None))
+        allowed_entities_qs = edw_settings.filter_rest_queryset(
+            'entity_queryset_filter',
+            EntityModel.objects.using(queryset.db).active(),
+            request=getattr(self, 'request', None),
+        )
+        pos_by_rel = {}
+        neg_by_rel = {}
+        all_target_ids = set()
+
+        for raw_tok in raw_items:
+            tok = str(raw_tok or '').strip()
+            if not tok:
+                continue
+            neg = False
+            if tok[0] in ('!', '-'):
+                neg = True
+                tok = tok[1:].strip()
+            sep = ':' if ':' in tok else ('/' if '/' in tok else None)
+            if sep is None:
+                raise serializers.ValidationError({'rel_targets': _("Expected '<relation>:<entity_id>' format.")})
+            rel_ref, ent_ref = tok.rsplit(sep, 1)
+            rel_ref = rel_ref.strip()
+            ent_ref = ent_ref.strip()
+            if not rel_ref or not ent_ref.isascii() or not ent_ref.isdigit():
+                raise serializers.ValidationError({'rel_targets': _("Expected positive integer target entity id.")})
+            target_id = int(ent_ref)
+            if target_id <= 0:
+                raise serializers.ValidationError({'rel_targets': _("Expected positive integer target entity id.")})
+            rel_term = resolve_authorized_term(rel_ref, auth_terms, 'rel_targets')
+            if not (rel_term.attributes and rel_term.attributes.is_relation):
+                raise serializers.ValidationError({
+                    'rel_targets': _("Term '%(ref)s' is not an EntityRelation term.") % {'ref': rel_ref}
+                })
+            all_target_ids.add(target_id)
+            bucket = neg_by_rel if neg else pos_by_rel
+            bucket.setdefault(rel_term.pk, set()).add(target_id)
+
+        if not pos_by_rel and not neg_by_rel:
+            return queryset
+
+        authorized_targets = set(
+            allowed_entities_qs.filter(pk__in=all_target_ids).values_list('pk', flat=True)
+        )
+        rel_cls = EntityRelationModel.materialized
+        for rel_tid, t_ids in sorted(pos_by_rel.items()):
+            valid_ids = sorted(t_ids & authorized_targets)
+            if not valid_ids:
+                self.data['_initial_queryset'] = self.data['_initial_queryset'].none()
+                return queryset.none()
+            sub_q = rel_cls.objects.using(queryset.db).filter(
+                from_entity=OuterRef('pk'),
+                term_id=rel_tid,
+                to_entity_id__in=valid_ids,
+            )
+            cond = Exists(sub_q)
+            self.data['_initial_queryset'] = self.data['_initial_queryset'].filter(cond)
+            queryset = queryset.filter(cond)
+
+        for rel_tid, t_ids in sorted(neg_by_rel.items()):
+            valid_ids = sorted(t_ids & authorized_targets)
+            if not valid_ids:
+                continue
+            sub_q = rel_cls.objects.using(queryset.db).filter(
+                from_entity=OuterRef('pk'),
+                term_id=rel_tid,
+                to_entity_id__in=valid_ids,
+            )
+            cond = ~Exists(sub_q)
+            self.data['_initial_queryset'] = self.data['_initial_queryset'].filter(cond)
+            queryset = queryset.filter(cond)
+
+        return queryset
 
 
 class EntityMetaFilter(BaseFilterBackend):
