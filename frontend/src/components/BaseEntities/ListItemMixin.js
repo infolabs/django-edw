@@ -241,6 +241,11 @@ const ListItemMixin = (Base) => class extends Base {
     const isRedirect = this._isRedirectEntity(data);
     const isPerson = data && data.entity_model === 'person';
     const position = data && data.extra && data.extra.position ? String(data.extra.position).trim() : '';
+    const expDisplay = isPerson && data && data.extra && data.extra.experience_years_display
+      ? String(data.extra.experience_years_display).trim()
+      : (isPerson && data && data.extra && data.extra.experience_years
+        ? String(data.extra.experience_years).trim()
+        : '');
     const shortBio = isPerson && data.extra && data.extra.short_bio
       ? String(data.extra.short_bio).trim()
       : '';
@@ -264,10 +269,15 @@ const ListItemMixin = (Base) => class extends Base {
             )}
           </h4>
         </a>
-        {position && <div className="ex-person-position">{position}</div>}
+        {(position || expDisplay) && (
+          <div className="ex-person-meta-row">
+            {position && <span className="ex-person-position">{position}</span>}
+            {expDisplay && <span className="ex-person-exp-inline">{`${expDisplay} в ИТ`}</span>}
+          </div>
+        )}
         {shortBio && <p className="ex-person-bio">{shortBio}</p>}
         {isPerson && competencies.length > 0 ? (
-          <ul className="ex-person-tags ex-person-tags--hover-reveal" aria-label="Компетенции">
+          <ul className="ex-person-tags ex-person-tags--list" aria-label="Компетенции">
             {competencies.map((tag, idx) => (
               <li className="ex-person-tag" key={idx}>{tag}</li>
             ))}
@@ -284,10 +294,12 @@ const ListItemMixin = (Base) => class extends Base {
 
   getItemContent(_url, data, itemBlock, marks = [], wrapperClassName = 'wrap-list-item') {
     const isRedirect = this._isRedirectEntity(data);
+    const isPerson = data && data.entity_model === 'person';
     const media = isRedirect ? addTargetBlankForHtml(data.media) : (data.media || '');
+    const itemWrapperClass = isPerson ? `${wrapperClassName} wrap-list-item--person` : wrapperClassName;
     return (
       <div
-        className={wrapperClassName}
+        className={itemWrapperClass}
         onClickCapture={this.handleMouseClick}
       >
         <div className="row wrap-list-item__content">
@@ -297,19 +309,21 @@ const ListItemMixin = (Base) => class extends Base {
           {itemBlock}
         </div>
 
-        <ul className="ex-ribbons">
-          {marks.map((child, i) => (
-            <li
-              className="ex-wrap-ribbon"
-              key={child.path || i}
-              data-name={child.name}
-              data-path={child.path}
-              data-view-class={(child.view_class || []).join(' ')}
-            >
-              <div className="ex-ribbon">{(child.values || []).join(', ')}</div>
-            </li>
-          ))}
-        </ul>
+        {!isPerson && (
+          <ul className="ex-ribbons">
+            {marks.map((child, i) => (
+              <li
+                className="ex-wrap-ribbon"
+                key={child.path || i}
+                data-name={child.name}
+                data-path={child.path}
+                data-view-class={(child.view_class || []).join(' ')}
+              >
+                <div className="ex-ribbon">{(child.values || []).join(', ')}</div>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     );
   }
