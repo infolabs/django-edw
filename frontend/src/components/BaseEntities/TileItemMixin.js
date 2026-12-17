@@ -35,6 +35,27 @@ function renderAttrValue(child) {
   }
   return <span className="ex-attr-val">{vals.join('; ')}</span>;
 }
+
+function extractPersonCompetencies(data) {
+  const fromExtra = data && data.extra && Array.isArray(data.extra.competencies)
+    ? data.extra.competencies.filter(Boolean)
+    : [];
+  if (fromExtra.length)
+    return fromExtra;
+  const chars = (data && data.short_characteristics) || [];
+  const out = [];
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    if (ch && Array.isArray(ch.values)) {
+      for (let j = 0; j < ch.values.length; j++) {
+        const v = String(ch.values[j] || '').trim();
+        if (v && out.indexOf(v) === -1)
+          out.push(v);
+      }
+    }
+  }
+  return out;
+}
 import marked from 'utils/marked';
 import { addTargetBlankForHtml } from '../../utils/htmlChanger';
 
@@ -210,11 +231,14 @@ const TileItemMixin = (Base) => class extends Base {
     const shortBio = isPerson && data.extra && data.extra.short_bio
       ? String(data.extra.short_bio).trim()
       : '';
+    const competencies = isPerson ? extractPersonCompetencies(data) : [];
+    const visibleTags = competencies.slice(0, 3);
+    const hiddenTags = competencies.slice(3);
     return (
       <div className={`ex-wrap-action${isPerson ? ' ex-wrap-action--person' : ''}`}>
         <div className="ex-media-stage">
           <div className="ex-media" dangerouslySetInnerHTML={{ __html: marked(media, { sanitize: false }) }}/>
-          {descriptionBalloon}
+          {!isPerson && descriptionBalloon}
         </div>
         <ul className="ex-ribbons">
           {marks.map((child, i) => (
@@ -245,9 +269,21 @@ const TileItemMixin = (Base) => class extends Base {
           </h4>
           {position && <div className="ex-person-position">{position}</div>}
           {shortBio && <p className="ex-person-bio">{shortBio}</p>}
+          {visibleTags.length > 0 && (
+            <ul className="ex-person-tags" aria-label="Компетенции">
+              {visibleTags.map((tag, idx) => (
+                <li className="ex-person-tag" key={idx}>{tag}</li>
+              ))}
+              {hiddenTags.length > 0 && (
+                <li className="ex-person-tag ex-person-tag--more" title={hiddenTags.join(', ')}>
+                  {`+${hiddenTags.length}`}
+                </li>
+              )}
+            </ul>
+          )}
           {isPerson && url && (
             <div className="ex-person-cta">
-              <a href={url}>Профиль и CV <span aria-hidden="true">→</span></a>
+              <a href={url}>Профиль и CV <span className="ex-person-cta__arrow" aria-hidden="true">→</span></a>
             </div>
           )}
         </div>

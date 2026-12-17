@@ -242,11 +242,14 @@ const ListItemMixin = (Base) => class extends Base {
     const shortBio = isPerson && data.extra && data.extra.short_bio
       ? String(data.extra.short_bio).trim()
       : '';
+    const competencies = isPerson && data && data.extra && Array.isArray(data.extra.competencies)
+      ? data.extra.competencies.filter(Boolean)
+      : [];
     const simPct = data && data.similarity && data.similarity.score_pct != null
       ? Math.round(Number(data.similarity.score_pct))
       : null;
     return (
-      <div className="wrap-list-item__description">
+      <div className={`wrap-list-item__description${isPerson ? ' wrap-list-item__description--person' : ''}`}>
         <a
           href={url}
           target={isRedirect ? '_blank' : '_self'}
@@ -261,7 +264,18 @@ const ListItemMixin = (Base) => class extends Base {
         </a>
         {position && <div className="ex-person-position">{position}</div>}
         {shortBio && <p className="ex-person-bio">{shortBio}</p>}
-        {descriptionBaloon}
+        {isPerson && competencies.length > 0 ? (
+          <ul className="ex-person-tags" aria-label="Компетенции">
+            {competencies.map((tag, idx) => (
+              <li className="ex-person-tag" key={idx}>{tag}</li>
+            ))}
+          </ul>
+        ) : descriptionBaloon}
+        {isPerson && url && (
+          <div className="ex-person-cta ex-person-cta--list">
+            <a href={url}>Профиль и CV <span className="ex-person-cta__arrow" aria-hidden="true">→</span></a>
+          </div>
+        )}
       </div>
     );
   }
