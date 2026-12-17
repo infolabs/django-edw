@@ -57,7 +57,14 @@ function extractPersonStageMeta(data, marks = []) {
     for (let i = 0; i < marks.length; i++) {
       const mk = marks[i];
       const vcls = (mk && Array.isArray(mk.view_class)) ? mk.view_class : [];
-      if (mk && Array.isArray(mk.values) && vcls.indexOf('hidden') === -1 && mk.values.length) {
+      const path = String((mk && mk.path) || '');
+      const isHiddenMark = (
+        vcls.indexOf('hidden') !== -1 ||
+        vcls.indexOf('hide-in-ribbon') !== -1 ||
+        vcls.indexOf('hide-in-tags') !== -1 ||
+        path.indexOf('entity/') === 0
+      );
+      if (mk && Array.isArray(mk.values) && !isHiddenMark && mk.values.length) {
         if (mk.name)
           pushLabel(mk.name);
         mk.values.forEach((v) => pushItem(v, 'mark'));
