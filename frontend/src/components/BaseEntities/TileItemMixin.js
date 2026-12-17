@@ -36,31 +36,54 @@ function renderAttrValue(child) {
   return <span className="ex-attr-val">{vals.join('; ')}</span>;
 }
 
-function extractPersonCompetencies(data, marks = []) {
-  const out = [];
-  const pushUnique = (raw) => {
-    const v = String(raw || '').trim();
-    if (v && out.indexOf(v) === -1)
-      out.push(v);
+function extractPersonStageMeta(data, marks = []) {
+  const items = [];
+  const seen = new Set();
+  const labelNames = [];
+  const pushItem = (raw, kind) => {
+    const text = String(raw || '').trim();
+    if (!text || seen.has(text))
+      return;
+    seen.add(text);
+    items.push({ text, kind });
   };
-  if (data && data.extra && Array.isArray(data.extra.competencies)) {
-    data.extra.competencies.forEach(pushUnique);
-  }
-  const chars = (data && data.short_characteristics) || [];
-  for (let i = 0; i < chars.length; i++) {
-    const ch = chars[i];
-    if (ch && Array.isArray(ch.values))
-      ch.values.forEach(pushUnique);
-  }
+  const pushLabel = (raw) => {
+    const name = String(raw || '').trim();
+    if (name && labelNames.indexOf(name) === -1)
+      labelNames.push(name);
+  };
+
   if (Array.isArray(marks)) {
     for (let i = 0; i < marks.length; i++) {
       const mk = marks[i];
       const vcls = (mk && Array.isArray(mk.view_class)) ? mk.view_class : [];
-      if (mk && Array.isArray(mk.values) && vcls.indexOf('hidden') === -1)
-        mk.values.forEach(pushUnique);
+      if (mk && Array.isArray(mk.values) && vcls.indexOf('hidden') === -1 && mk.values.length) {
+        if (mk.name)
+          pushLabel(mk.name);
+        mk.values.forEach((v) => pushItem(v, 'mark'));
+      }
     }
   }
-  return out;
+  if (data && data.extra && Array.isArray(data.extra.competencies)) {
+    data.extra.competencies.forEach((v) => pushItem(v, 'characteristic'));
+  }
+  const chars = (data && data.short_characteristics) || [];
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    if (ch && Array.isArray(ch.values) && ch.values.length) {
+      if (ch.name)
+        pushLabel(ch.name);
+      ch.values.forEach((v) => pushItem(v, 'characteristic'));
+    }
+  }
+
+  let label = 'Компетенции';
+  if (labelNames.length === 1) {
+    label = labelNames[0];
+  } else if (labelNames.length > 1) {
+    label = labelNames.slice(0, 2).join(' · ');
+  }
+  return { label, items };
 }
 import marked from 'utils/marked';
 import { addTargetBlankForHtml } from '../../utils/htmlChanger';
@@ -243,9 +266,9 @@ const TileItemMixin = (Base) => class extends Base {
     const shortBio = isPerson && data.extra && data.extra.short_bio
       ? String(data.extra.short_bio).trim()
       : '';
-    const competencies = isPerson ? extractPersonCompetencies(data, marks) : [];
-    const visibleTags = competencies.slice(0, 3);
-    const hiddenTags = competencies.slice(3);
+    const stageMeta = isPerson ? extractPersonStageMeta(data, marks) : { label: '', items: [] };
+    const visibleTags = stageMeta.items.slice(0, 3);
+    const hiddenTags = stageMeta.items.slice(3);
     const hasStageTags = isPerson && visibleTags.length > 0;
     return (
       <div className={`ex-wrap-action${isPerson ? ' ex-wrap-action--person' : ''}`}>
@@ -256,15 +279,23 @@ const TileItemMixin = (Base) => class extends Base {
               href={url}
               tabIndex={-1}
               className="ex-person-stage-tags"
-              aria-label={`Компетенции: ${competencies.join(', ')}`}
+              aria-label={`${stageMeta.label}: ${stageMeta.items.map((it) => it.text).join(', ')}`}
             >
-              <span className="ex-person-stage-tags__label">Компетенции</span>
+              <span className="ex-person-stage-tags__label">{stageMeta.label}</span>
               <ul className="ex-person-stage-tags__list">
-                {visibleTags.map((tag, idx) => (
-                  <li className="ex-person-stage-tag" key={idx}>{tag}</li>
+                {visibleTags.map((item, idx) => (
+                  <li
+                    className={`ex-person-stage-tag${item.kind === 'mark' ? ' ex-person-stage-tag--mark' : ''}`}
+                    key={idx}
+                  >
+                    {item.text}
+                  </li>
                 ))}
                 {hiddenTags.length > 0 && (
-                  <li className="ex-person-stage-tag ex-person-stage-tag--more" title={hiddenTags.join(', ')}>
+                  <li
+                    className="ex-person-stage-tag ex-person-stage-tag--more"
+                    title={hiddenTags.map((it) => it.text).join(', ')}
+                  >
                     {`+${hiddenTags.length}`}
                   </li>
                 )}
