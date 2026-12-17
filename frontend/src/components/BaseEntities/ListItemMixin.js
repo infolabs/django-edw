@@ -246,6 +246,9 @@ const ListItemMixin = (Base) => class extends Base {
       : (isPerson && data && data.extra && data.extra.experience_years
         ? String(data.extra.experience_years).trim()
         : '');
+    const stageBadge = isPerson && data && data.extra && data.extra.stage_badge_label
+      ? String(data.extra.stage_badge_label).trim()
+      : (expDisplay ? `${expDisplay} в ИТ` : '');
     const shortBio = isPerson && data.extra && data.extra.short_bio
       ? String(data.extra.short_bio).trim()
       : '';
@@ -269,10 +272,10 @@ const ListItemMixin = (Base) => class extends Base {
             )}
           </h4>
         </a>
-        {(position || expDisplay) && (
+        {(position || stageBadge) && (
           <div className="ex-person-meta-row">
             {position && <span className="ex-person-position">{position}</span>}
-            {expDisplay && <span className="ex-person-exp-inline">{`${expDisplay} в ИТ`}</span>}
+            {stageBadge && <span className="ex-person-exp-inline">{stageBadge}</span>}
           </div>
         )}
         {shortBio && <p className="ex-person-bio">{shortBio}</p>}
