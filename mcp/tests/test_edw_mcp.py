@@ -681,6 +681,23 @@ class EdwMcpTests(unittest.TestCase):
         self.assertFalse(qr["isError"])
         self.assertEqual(fake.last_entities_params["subj"], "25870")
 
+    def test_tool_result_supports_multimodal_image_content_blocks(self):
+        from edw_mcp.protocol import ToolResult
+
+        tr = ToolResult(
+            text="Desktop & Mobile snapshots",
+            images=[
+                {"data": "UklGRg==", "mimeType": "image/webp"},
+                {"data": "iVBORw==", "mimeType": "image/png"},
+            ],
+            structured_content={"ok": True},
+        )
+        d = tr.to_mcp_dict()
+        self.assertEqual(len(d["content"]), 3)
+        self.assertEqual(d["content"][0], {"type": "text", "text": "Desktop & Mobile snapshots"})
+        self.assertEqual(d["content"][1], {"type": "image", "data": "UklGRg==", "mimeType": "image/webp"})
+        self.assertEqual(d["content"][2], {"type": "image", "data": "iVBORw==", "mimeType": "image/png"})
+
 
 if __name__ == "__main__":
     unittest.main()

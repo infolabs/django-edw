@@ -52,10 +52,20 @@ class ToolResult:
     structured_content: dict[str, Any] | None = None
     is_error: bool = False
     meta: dict[str, Any] | None = None
+    images: list[dict[str, str]] | None = None
 
     def to_mcp_dict(self) -> dict[str, Any]:
+        content_blocks: list[dict[str, Any]] = [{"type": "text", "text": self.text}]
+        for img in self.images or ():
+            b64 = img.get("data")
+            if b64:
+                content_blocks.append({
+                    "type": "image",
+                    "data": b64,
+                    "mimeType": img.get("mimeType") or "image/webp",
+                })
         out: dict[str, Any] = {
-            "content": [{"type": "text", "text": self.text}],
+            "content": content_blocks,
             "isError": bool(self.is_error),
         }
         if self.structured_content is not None:
