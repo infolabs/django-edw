@@ -342,6 +342,26 @@ const TileItemMixin = (Base) => class extends Base {
           </h4>
           {position && <div className="ex-person-position">{position}</div>}
           {shortBio && <p className="ex-person-bio">{shortBio}</p>}
+          {hasStageTags && (
+            <ul className="ex-person-tags ex-person-tags--touch">
+              {visibleTags.map((item, idx) => (
+                <li
+                  className={`ex-person-tag${item.kind === 'mark' ? ' ex-person-tag--mark' : ''}`}
+                  key={idx}
+                >
+                  {item.text}
+                </li>
+              ))}
+              {hiddenTags.length > 0 && (
+                <li
+                  className="ex-person-tag ex-person-tag--more"
+                  title={hiddenTags.map((it) => it.text).join(', ')}
+                >
+                  {`+${hiddenTags.length}`}
+                </li>
+              )}
+            </ul>
+          )}
           {isPerson && url && (
             <div className="ex-person-cta">
               <a href={url}>Профиль и CV <span className="ex-person-cta__arrow" aria-hidden="true">→</span></a>
