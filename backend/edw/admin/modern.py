@@ -44,7 +44,7 @@ EXTERNAL_TAGGING_FLAG = 32  # TermModel.system_flags.external_tagging_restrictio
 ATTR_CHAR_OR_MARK = 3       # is_characteristic (1) | is_mark (2)
 ATTR_RELATION = 4           # is_relation (4)
 SAFE_VIEW_CLASS_RE = re.compile(r"^[A-Za-z0-9_-]+( [A-Za-z0-9_-]+){0,15}\Z")
-_ASSET_VERSION = "v=7"
+_ASSET_VERSION = "v=8"
 
 
 def _static_v(rel_path: str) -> str:
@@ -1698,7 +1698,7 @@ class ModernEntityChildAdmin(EntityBulkActionsMixin, PolymorphicChildModelAdmin)
             fieldsets.append(
                 (
                     "EDW — Характеристики, отношения и связанные витрины",
-                    {"fields": ("edw_attributes",)},
+                    {"fields": ("edw_attributes",), "classes": ("collapse",)},
                 )
             )
         return tuple(fieldsets)
