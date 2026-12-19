@@ -133,8 +133,25 @@ class ResourceSpec:
         return d
 
 
+@dataclass
+class PromptSpec:
+    name: str
+    title: str
+    description: str
+    renderer: Callable[[dict[str, Any]], str | list[dict[str, Any]]]
+    arguments: list[dict[str, Any]] = field(default_factory=list)
+
+    def to_mcp_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "title": self.title,
+            "description": self.description,
+            "arguments": list(self.arguments),
+        }
+
+
 class McpServer:
-    """Minimal, zero-external-dependency MCP stdio server supporting tools, resources & MCP Apps."""
+    """Minimal, zero-external-dependency MCP stdio server supporting tools, resources, prompts & MCP Apps."""
 
     SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -143,12 +160,16 @@ class McpServer:
         self.version = version
         self._tools: dict[str, ToolSpec] = {}
         self._resources: dict[str, ResourceSpec] = {}
+        self._prompts: dict[str, PromptSpec] = {}
 
     def register_tool(self, spec: ToolSpec) -> None:
         self._tools[spec.name] = spec
 
     def register_resource(self, spec: ResourceSpec) -> None:
         self._resources[spec.uri] = spec
+
+    def register_prompt(self, spec: PromptSpec) -> None:
+        self._prompts[spec.name] = spec
 
     def handle_message(self, msg: dict[str, Any]) -> dict[str, Any] | None:
         method = msg.get("method")
@@ -174,6 +195,7 @@ class McpServer:
                         "capabilities": {
                             "tools": {"listChanged": False},
                             "resources": {"subscribe": False, "listChanged": False},
+                            "prompts": {"listChanged": False},
                             "extensions": {
                                 "io.modelcontextprotocol/ui": {
                                     "mimeTypes": [MCP_APP_MIME_TYPE],
@@ -238,7 +260,34 @@ class McpServer:
                 return self._ok(msg_id, {"contents": [content_item]})
 
             if method == "prompts/list":
-                return self._ok(msg_id, {"prompts": []})
+                return self._ok(
+                    msg_id,
+                    {"prompts": [p.to_mcp_dict() for p in self._prompts.values()]},
+                )
+
+            if method == "prompts/get":
+                pname = str(params.get("name") or "")
+                pspec = self._prompts.get(pname)
+                if pspec is None:
+                    return self._err(msg_id, -32602, f"Unknown prompt: {pname}")
+                pargs = params.get("arguments") or {}
+                if not isinstance(pargs, dict):
+                    return self._err(msg_id, -32602, "Prompt arguments must be a JSON object.")
+                for arg_def in pspec.arguments:
+                    if arg_def.get("required") and not str(pargs.get(arg_def["name"]) or "").strip():
+                        return self._err(msg_id, -32602, f"Missing required prompt argument: {arg_def['name']}")
+                rendered = pspec.renderer(pargs)
+                if isinstance(rendered, str):
+                    messages = [{"role": "user", "content": {"type": "text", "text": rendered}}]
+                else:
+                    messages = rendered
+                return self._ok(
+                    msg_id,
+                    {
+                        "description": pspec.description,
+                        "messages": messages,
+                    },
+                )
 
             return self._err(msg_id, -32601, f"Method not found: {method}")
         except Exception as exc:

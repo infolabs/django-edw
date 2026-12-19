@@ -698,6 +698,48 @@ class EdwMcpTests(unittest.TestCase):
         self.assertEqual(d["content"][1], {"type": "image", "data": "UklGRg==", "mimeType": "image/webp"})
         self.assertEqual(d["content"][2], {"type": "image", "data": "iVBORw==", "mimeType": "image/png"})
 
+    def test_mcp_prompts_list_and_get_protocol(self):
+        from edw_mcp.protocol import McpServer, PromptSpec
+
+        srv = McpServer(name="edw-mcp-test", version="0.2.0")
+        srv.register_prompt(PromptSpec(
+            name="publisher_surgical_page_edit",
+            title="Точечная правка страницы",
+            description="Рецепт безопасной правки страницы через publisher_patch_block.",
+            arguments=[
+                {"name": "target_path", "description": "Путь страницы", "required": True},
+                {"name": "goal", "description": "Описание задачи", "required": False},
+            ],
+            renderer=lambda args: f"Правка {args['target_path']}: {args.get('goal') or 'обновление'}",
+        ))
+
+        init_res = srv.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})["result"]
+        self.assertIn("prompts", init_res["capabilities"])
+
+        plist = srv.handle_message({"jsonrpc": "2.0", "id": 2, "method": "prompts/list", "params": {}})["result"]
+        self.assertEqual(len(plist["prompts"]), 1)
+        self.assertEqual(plist["prompts"][0]["name"], "publisher_surgical_page_edit")
+
+        err_missing = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "prompts/get",
+            "params": {"name": "publisher_surgical_page_edit", "arguments": {}},
+        })
+        self.assertEqual(err_missing["error"]["code"], -32602)
+
+        pget = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "prompts/get",
+            "params": {
+                "name": "publisher_surgical_page_edit",
+                "arguments": {"target_path": "/sozdaem/smi/", "goal": "добавить видео"},
+            },
+        })["result"]
+        self.assertEqual(pget["messages"][0]["role"], "user")
+        self.assertIn("/sozdaem/smi/", pget["messages"][0]["content"]["text"])
+
 
 if __name__ == "__main__":
     unittest.main()
