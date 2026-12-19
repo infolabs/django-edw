@@ -26,7 +26,10 @@
   1. `EDW_PASSWORD` environment variable;
   2. macOS Keychain (`security find-generic-password -s $EDW_KEYCHAIN_SERVICE -a $EDW_USER`);
   3. `0600` credentials file (`$EDW_CREDENTIALS_FILE` or `$EDW_DATA_DIR/credentials`).
-- **Domain Extension Plugin Hook (`EDW_MCP_EXTENSIONS`)**: dynamically loads Tier-2 domain packages (`<pkg>.extension:register_extension(server, client)`).
+- **Domain Extension Plugin Hook (`EDW_MCP_EXTENSIONS`)**: dynamically loads Tier-2 domain packages (`<pkg>.extension:register_extension(server, client)` or `register_tools(server, client)`).
+- **Role-Scoped Tool Profiles & Harness Primitives**:
+  - `EDW_MCP_PROFILE` (`full` | `webmaster` | `journalist` | `analyst`) and `EDW_MCP_TOOLS_ALLOWLIST` filter `tools/list` and enforce capability boundaries on `tools/call` (`-32602`).
+  - First-class support for SEP-1865 **MCP Apps** (`io.modelcontextprotocol/ui`, `text/html;profile=mcp-app`), multimodal **`ImageContent`** (`ToolResult.images`), native **`MCP Prompts`** (`PromptSpec`, `prompts/list`, `prompts/get`), and server **`initialize.instructions`** (`set_instructions` / `append_instructions`) injected automatically into agent harness system prompts (DeepSeek Harness, Claude Code, Antigravity).
 - **Stage-0 Fallback**: transparently degrades to bounded `/entities/?limit=1` + `/terms/tree/` probes if connected to an older `django-edw` backend without `/pivot/` or `/facet-counts/`.
 
 ---
@@ -34,7 +37,7 @@
 ## Environment Variables & CLI
 
 ```bash
-edw-mcp [--data-dir /path/to/plugin_data] [--extensions pkg1,pkg2]
+edw-mcp [--data-dir /path/to/plugin_data] [--extensions pkg1,pkg2] [--profile full|webmaster|journalist|analyst]
 # or without installing console script:
 PYTHONPATH=/path/to/django-edw/mcp python3 -m edw_mcp.server
 ```
@@ -52,7 +55,9 @@ PYTHONPATH=/path/to/django-edw/mcp python3 -m edw_mcp.server
 | `EDW_TIMEOUT` | `10.0` | HTTP request timeout in seconds. |
 | `EDW_HEADLESS` | `0` | Set to `1` in chat/Telegram bots to hide IDE-only `edw_analytics_workspace` and inline UI metadata. |
 | `EDW_MCP_ALLOW_WRITES` | `1` | Set to `0` to omit the 4 mutating CRUD tools (`edw_save_datamart`, `edw_delete_datamart`, `edw_manage_term`, `edw_tag_entities`) from `tools/list` in strictly read-only client sessions. |
-| `EDW_MCP_EXTENSIONS` | *(empty)* | Comma-separated Tier-2 Python packages exposing `register_extension(server, client)`. |
+| `EDW_MCP_PROFILE` | `full` | Role-scoped tool projection (`full`, `webmaster`, `journalist`, `analyst`), enforced at both `tools/list` and `tools/call`. |
+| `EDW_MCP_TOOLS_ALLOWLIST` | *(empty)* | Optional explicit comma-separated tool allowlist overriding profile defaults. |
+| `EDW_MCP_EXTENSIONS` | *(empty)* | Comma-separated Tier-2 Python packages exposing `register_extension(server, client)` or `register_tools(server, client)`. |
 
 ---
 

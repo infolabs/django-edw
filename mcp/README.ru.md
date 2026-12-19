@@ -26,7 +26,10 @@
   1. переменная окружения `EDW_PASSWORD`;
   2. связка ключей macOS Keychain (`security find-generic-password -s $EDW_KEYCHAIN_SERVICE -a $EDW_USER`);
   3. защищённый файл с правами `0600` (`$EDW_CREDENTIALS_FILE` или `$EDW_DATA_DIR/credentials`).
-- **Плагинный механизм доменных расширений (`EDW_MCP_EXTENSIONS`)**: динамическая подгрузка пакетов Уровня 2 (`<pkg>.extension:register_extension(server, client)`).
+- **Плагинный механизм доменных расширений (`EDW_MCP_EXTENSIONS`)**: динамическая подгрузка пакетов Уровня 2 (`<pkg>.extension:register_extension(server, client)` или `register_tools(server, client)`).
+- **Ролевые профили и расширенные примитивы MCP для агентных харнесов**:
+  - `EDW_MCP_PROFILE` (`full` | `webmaster` | `journalist` | `analyst`) и `EDW_MCP_TOOLS_ALLOWLIST` фильтруют `tools/list` и жёстко контролируют границы вызовов на `tools/call` (`-32602`).
+  - Нативная поддержка интерактивных виджетов SEP-1865 **MCP Apps** (`io.modelcontextprotocol/ui`, `text/html;profile=mcp-app`), мультимодальных изображений **`ImageContent`** (`ToolResult.images`), шаблонов **`MCP Prompts`** (`PromptSpec`, `prompts/list`, `prompts/get`) и серверного регламента **`initialize.instructions`** (`set_instructions` / `append_instructions`), автоматически встраиваемого в системный промпт агентных харнесов (DeepSeek Harness, Claude Code, Antigravity).
 - **Stage-0 Fallback**: автоматический переход на клиентские запросы `/entities/?limit=1` + `/terms/tree/`, если целевой стенд работает на старой версии `django-edw` без `/pivot/` и `/facet-counts/`.
 
 ---
@@ -34,7 +37,7 @@
 ## Переменные окружения и CLI
 
 ```bash
-edw-mcp [--data-dir /path/to/plugin_data] [--extensions pkg1,pkg2]
+edw-mcp [--data-dir /path/to/plugin_data] [--extensions pkg1,pkg2] [--profile full|webmaster|journalist|analyst]
 # либо без установки консольного скрипта:
 PYTHONPATH=/path/to/django-edw/mcp python3 -m edw_mcp.server
 ```
@@ -52,7 +55,9 @@ PYTHONPATH=/path/to/django-edw/mcp python3 -m edw_mcp.server
 | `EDW_TIMEOUT` | `10.0` | Таймаут HTTP-запросов в секундах. |
 | `EDW_HEADLESS` | `0` | Значение `1` скрывает IDE-виджет `edw_analytics_workspace` и UI-метаданные (режим Telegram/чат-ботов). |
 | `EDW_MCP_ALLOW_WRITES` | `1` | Значение `0` исключает 4 мутирующих CRUD-тула (`edw_save_datamart`, `edw_delete_datamart`, `edw_manage_term`, `edw_tag_entities`) из `tools/list` для строго read-only сессий. |
-| `EDW_MCP_EXTENSIONS` | *(пусто)* | Список доменных Python-пакетов Уровня 2 через запятую. |
+| `EDW_MCP_PROFILE` | `full` | Ролевая проекция инструментов (`full`, `webmaster`, `journalist`, `analyst`), контролируемая на `tools/list` и `tools/call`. |
+| `EDW_MCP_TOOLS_ALLOWLIST` | *(пусто)* | Необязательный явный белый список имён инструментов через запятую. |
+| `EDW_MCP_EXTENSIONS` | *(пусто)* | Список доменных Python-пакетов Уровня 2 через запятую (`register_extension` / `register_tools`). |
 
 ---
 
