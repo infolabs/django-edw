@@ -593,11 +593,45 @@
     return { label: clean, badge: '' };
   }
 
+  const liveInstances = new WeakMap();
+
+  function isDynamicTemplateControl(elNode) {
+    if (!elNode) return true;
+    const id = elNode.id || '';
+    const name = elNode.name || '';
+    if (id.includes('__prefix__') || name.includes('__prefix__')) return true;
+    if (elNode.closest && elNode.closest('.empty-form')) return true;
+    return false;
+  }
+
+  function resetClonedSelect2Artifact(elNode) {
+    if (!elNode || liveInstances.has(elNode)) return;
+    if (elNode.dataset && elNode.dataset.gs2Ready === '1') {
+      delete elNode.dataset.gs2Ready;
+    }
+    elNode.classList.remove('gs2-native-sr');
+    if (elNode.getAttribute('tabindex') === '-1') {
+      elNode.removeAttribute('tabindex');
+    }
+    const next = elNode.nextElementSibling;
+    if (next && next.classList && next.classList.contains('gs2') && next.hasAttribute('data-gs2-id')) {
+      next.remove();
+    }
+    if (elNode.id) {
+      const lbl = document.querySelector('label[for="' + CSS.escape(elNode.id) + '"]');
+      if (lbl && lbl.dataset && lbl.dataset.gs2Bound) {
+        delete lbl.dataset.gs2Bound;
+      }
+    }
+  }
+
   /**
    * 1. Progressive enhancement for native <select>.
    */
   function enhanceSelect(selectEl, opts) {
-    if (!selectEl || selectEl.dataset.gs2Ready === '1' || selectEl.multiple) return null;
+    if (!selectEl || selectEl.multiple || isDynamicTemplateControl(selectEl)) return null;
+    if (liveInstances.has(selectEl)) return liveInstances.get(selectEl);
+    resetClonedSelect2Artifact(selectEl);
     selectEl.dataset.gs2Ready = '1';
     const options = opts || {};
 
@@ -722,20 +756,24 @@
     mo.observe(selectEl, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
 
     syncTrigger();
-    return {
+    const api = {
       refresh() {
         rebuildIndex();
         syncTrigger();
       },
       shell,
     };
+    liveInstances.set(selectEl, api);
+    return api;
   }
 
   /**
    * 2. Select2 combobox over <input type="text"> backed by a dynamic catalog.
    */
   function enhanceCatalogInput(inputEl, opts) {
-    if (!inputEl || inputEl.dataset.gs2Ready === '1') return null;
+    if (!inputEl || isDynamicTemplateControl(inputEl)) return null;
+    if (liveInstances.has(inputEl)) return liveInstances.get(inputEl);
+    resetClonedSelect2Artifact(inputEl);
     inputEl.dataset.gs2Ready = '1';
     const options = opts || {};
 
@@ -897,18 +935,22 @@
     inputEl.addEventListener('change', syncTrigger);
 
     setCatalog(options.items || [], options.secondaryItems || []);
-    return {
+    const api = {
       setCatalog,
       syncTrigger,
       shell,
     };
+    liveInstances.set(inputEl, api);
+    return api;
   }
 
   /**
    * 3. Remote Select2 combobox over <input type="text"> (e.g. 3,829+ HPO concepts).
    */
   function enhanceRemoteInput(inputEl, opts) {
-    if (!inputEl || inputEl.dataset.gs2Ready === '1') return null;
+    if (!inputEl || isDynamicTemplateControl(inputEl)) return null;
+    if (liveInstances.has(inputEl)) return liveInstances.get(inputEl);
+    resetClonedSelect2Artifact(inputEl);
     inputEl.dataset.gs2Ready = '1';
     const options = opts || {};
 
@@ -1114,7 +1156,7 @@
     inputEl.addEventListener('change', syncTrigger);
 
     syncTrigger();
-    return {
+    const api = {
       clearCache() {
         queryCache.clear();
         resolvedMeta.clear();
@@ -1123,11 +1165,14 @@
       syncTrigger,
       shell,
     };
+    liveInstances.set(inputEl, api);
+    return api;
   }
 
   function autoEnhanceMarkedSelects(rootNode) {
     const scope = rootNode || document;
     scope.querySelectorAll('select[data-gs2-select]').forEach((sel) => {
+      if (isDynamicTemplateControl(sel)) return;
       enhanceSelect(sel, {
         placeholder: sel.getAttribute('data-gs2-placeholder') || undefined,
         searchPlaceholder: sel.getAttribute('data-gs2-search-placeholder') || undefined,
@@ -1141,12 +1186,40 @@
     enhanceCatalogInput,
     enhanceRemoteInput,
     autoEnhanceMarkedSelects,
+    isDynamicTemplateControl,
   };
 
+  function bindDynamicFormsetAdded() {
+    document.addEventListener('formset:added', (ev) => {
+      const row = (ev && ev.detail && ev.detail.row) || (ev && ev.target);
+      if (row && row.querySelectorAll) {
+        autoEnhanceMarkedSelects(row);
+        if (typeof window.initEdwAdminSelect2 === 'function') {
+          window.initEdwAdminSelect2(row);
+        }
+      }
+    });
+    if (window.django && window.django.jQuery) {
+      window.django.jQuery(document).on('formset:added', function (_ev, $row) {
+        const row = $row && $row[0] ? $row[0] : null;
+        if (row && row.querySelectorAll) {
+          autoEnhanceMarkedSelects(row);
+          if (typeof window.initEdwAdminSelect2 === 'function') {
+            window.initEdwAdminSelect2(row);
+          }
+        }
+      });
+    }
+  }
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => autoEnhanceMarkedSelects(document));
+    document.addEventListener('DOMContentLoaded', () => {
+      autoEnhanceMarkedSelects(document);
+      bindDynamicFormsetAdded();
+    });
   } else {
     autoEnhanceMarkedSelects(document);
+    bindDynamicFormsetAdded();
   }
 })();
 
@@ -1170,7 +1243,7 @@
     ];
     EXPLICIT_SELECTORS.forEach((selQuery) => {
       (scopeRoot || document).querySelectorAll(selQuery).forEach((sel) => {
-        if (sel.dataset.gs2Ready === '1') return;
+        if (S2.isDynamicTemplateControl && S2.isDynamicTemplateControl(sel)) return;
         if (sel.options && sel.options.length >= 4) {
           S2.enhanceSelect(sel, {
             searchPlaceholder: 'Быстрый поиск по списку…',
@@ -1180,14 +1253,14 @@
     });
 
     const contentRoot = scopeRoot || document.getElementById('content') || document.body;
-    if (!contentRoot) return;
+    if (!contentRoot || !contentRoot.querySelectorAll) return;
     contentRoot.querySelectorAll('select').forEach((sel) => {
       if (
         sel.multiple ||
         sel.size > 1 ||
         sel.name === 'action' ||
         sel.hasAttribute('data-gs2-skip') ||
-        sel.dataset.gs2Ready === '1'
+        (S2.isDynamicTemplateControl && S2.isDynamicTemplateControl(sel))
       ) {
         return;
       }
