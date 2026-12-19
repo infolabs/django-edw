@@ -177,6 +177,20 @@ class McpServer:
         self._resources: dict[str, ResourceSpec] = {}
         self._prompts: dict[str, PromptSpec] = {}
         self._profile_tools: dict[str, set[str]] = {p: set() for p in self.VALID_PROFILES if p != "full"}
+        self._instructions: list[str] = []
+
+    @property
+    def instructions(self) -> str:
+        return "\n\n".join(part for part in self._instructions if part)
+
+    def set_instructions(self, text: str) -> None:
+        cleaned = (text or "").strip()
+        self._instructions = [cleaned] if cleaned else []
+
+    def append_instructions(self, text: str) -> None:
+        cleaned = (text or "").strip()
+        if cleaned and cleaned not in self._instructions:
+            self._instructions.append(cleaned)
 
     def register_tool(self, spec: ToolSpec) -> None:
         self._tools[spec.name] = spec
@@ -222,27 +236,27 @@ class McpServer:
                     if client_ver in self.SUPPORTED_PROTOCOL_VERSIONS
                     else self.SUPPORTED_PROTOCOL_VERSIONS[0]
                 )
-                return self._ok(
-                    msg_id,
-                    {
-                        "protocolVersion": negotiated,
-                        "capabilities": {
-                            "tools": {"listChanged": False},
-                            "resources": {"subscribe": False, "listChanged": False},
-                            "prompts": {"listChanged": False},
-                            "extensions": {
-                                "io.modelcontextprotocol/ui": {
-                                    "mimeTypes": [MCP_APP_MIME_TYPE],
-                                }
-                            },
-                        },
-                        "serverInfo": {
-                            "name": self.name,
-                            "version": self.version,
-                            "profile": self.profile,
+                init_payload: dict[str, Any] = {
+                    "protocolVersion": negotiated,
+                    "capabilities": {
+                        "tools": {"listChanged": False},
+                        "resources": {"subscribe": False, "listChanged": False},
+                        "prompts": {"listChanged": False},
+                        "extensions": {
+                            "io.modelcontextprotocol/ui": {
+                                "mimeTypes": [MCP_APP_MIME_TYPE],
+                            }
                         },
                     },
-                )
+                    "serverInfo": {
+                        "name": self.name,
+                        "version": self.version,
+                        "profile": self.profile,
+                    },
+                }
+                if self.instructions:
+                    init_payload["instructions"] = self.instructions
+                return self._ok(msg_id, init_payload)
 
             if method == "ping":
                 return self._ok(msg_id, {})

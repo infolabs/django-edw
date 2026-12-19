@@ -767,6 +767,17 @@ class EdwMcpTests(unittest.TestCase):
         j_names = {t.name for t in srv_journalist.visible_tools()}
         self.assertEqual(j_names, {"edw_search_terms"})
 
+    def test_mcp_initialize_exposes_server_instructions_for_agent_harnesses(self):
+        fake = FakeEdwClient()
+        srv = create_server(client=fake, profile="webmaster")
+        srv.append_instructions("Правило 1: используй хирургию блоков.")
+        srv.append_instructions("Правило 2: проверяй public_reachability.")
+        init_res = srv.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})["result"]
+        self.assertIn("instructions", init_res)
+        self.assertIn("Правило 1", init_res["instructions"])
+        self.assertIn("Правило 2", init_res["instructions"])
+        self.assertLess(len(init_res["instructions"].encode("utf-8")), 32768)
+
 
 if __name__ == "__main__":
     unittest.main()
