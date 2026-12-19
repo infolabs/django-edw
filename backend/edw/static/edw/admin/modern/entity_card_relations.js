@@ -200,10 +200,14 @@
     // -----------------------------------------------------------------------
     const marksTbody = root.querySelector('[data-role="marks-tbody"]');
     const addMarkBtn = root.querySelector('[data-role="add-mark"]');
+    const marksSection = marksTbody ? marksTbody.closest('.edw-card-subsection') : null;
 
     function renderMarks() {
       if (!marksTbody) return;
       marksTbody.replaceChildren();
+      if (marksSection) {
+        marksSection.classList.toggle('is-out-empty', !markRows.length);
+      }
       if (!markRows.length) {
         const tr = document.createElement('tr');
         const td = document.createElement('td');
@@ -296,6 +300,10 @@
     // -----------------------------------------------------------------------
     const relsTbody = root.querySelector('[data-role="relations-tbody"]');
     const addRelBtn = root.querySelector('[data-role="add-relation"]');
+    const relsSection = relsTbody ? relsTbody.closest('.edw-card-subsection') : null;
+    if (relsSection) {
+      relsSection.classList.toggle('has-backward-relations', !!relsSection.querySelector('[data-role="backward-box"]'));
+    }
     const outToolbar = root.querySelector('[data-role="out-rel-toolbar"]');
     const outSearch = root.querySelector('[data-role="out-rel-search"]');
     const outPageSizeSel = root.querySelector('[data-role="out-rel-pagesize"]');
@@ -317,6 +325,9 @@
     function renderRelations() {
       if (!relsTbody) return;
       relsTbody.replaceChildren();
+      if (relsSection) {
+        relsSection.classList.toggle('is-out-empty', !relRows.length);
+      }
       if (outToolbar) {
         outToolbar.hidden = !(relRows.length > 15 || outQuery.length > 0);
       }
@@ -720,6 +731,7 @@
     // -----------------------------------------------------------------------
     const dmsTbody = root.querySelector('[data-role="datamarts-tbody"]');
     const addDmBtn = root.querySelector('[data-role="add-datamart"]');
+    const dmsSection = dmsTbody ? dmsTbody.closest('.edw-card-subsection') : null;
     const dmById = new Map(
       (cfg.datamart_choices || []).map(function (d) {
         return [Number(d.id), d];
@@ -729,6 +741,9 @@
     function renderDataMarts() {
       if (!dmsTbody) return;
       dmsTbody.replaceChildren();
+      if (dmsSection) {
+        dmsSection.classList.toggle('is-out-empty', !dmRows.length);
+      }
       if (!dmRows.length) {
         const tr = document.createElement('tr');
         const td = document.createElement('td');

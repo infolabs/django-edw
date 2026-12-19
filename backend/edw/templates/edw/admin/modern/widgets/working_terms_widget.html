@@ -19,15 +19,17 @@
   {% if system_term_groups %}
   <div class="edw-sys-terms-box">
     <details open>
-      <summary style="cursor:pointer;font-weight:700;">Системные и проекционные термины объекта ({{ system_term_count }} — управляются автоматически)</summary>
-      {% for grp in system_term_groups %}
-      <div class="edw-sys-group">
-        <div class="edw-sys-group-title">{{ grp.root_name }} ({{ grp.items|length }})</div>
-        <div class="edw-sys-pills">
-          {% for t in grp.items %}<span class="edw-sys-pill" title="{{ t.path }}">{{ t.name }}</span>{% endfor %}
+      <summary class="edw-sys-summary">Системные и проекционные термины объекта ({{ system_term_count }} — управляются автоматически)</summary>
+      <div class="edw-sys-groups-row">
+        {% for grp in system_term_groups %}
+        <div class="edw-sys-group">
+          <span class="edw-sys-group-title">{{ grp.root_name }} ({{ grp.items|length }}):</span>
+          <div class="edw-sys-pills">
+            {% for t in grp.items %}<span class="edw-sys-pill" title="{{ t.path }}">{{ t.name }}</span>{% endfor %}
+          </div>
         </div>
+        {% endfor %}
       </div>
-      {% endfor %}
     </details>
   </div>
   {% endif %}
