@@ -1485,3 +1485,23 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
             annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
         )
     )
+
+    # Stage 3: Role-scoped profile projections for core django-edw tools
+    if hasattr(server, "register_profile_tools"):
+        server.register_profile_tools("journalist", ("edw_search_terms",))
+        server.register_profile_tools(
+            "webmaster",
+            ("edw_list_datamarts", "edw_datamart_map", "edw_search_terms", "edw_query_entities"),
+        )
+        server.register_profile_tools(
+            "analyst",
+            (
+                "edw_list_datamarts",
+                "edw_datamart_map",
+                "edw_search_terms",
+                "edw_query_entities",
+                "edw_pivot",
+                "edw_find_similar",
+                "edw_analytics_workspace",
+            ),
+        )

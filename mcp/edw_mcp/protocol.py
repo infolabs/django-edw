@@ -5,7 +5,7 @@ import json
 import sys
 import traceback
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 MAX_MODEL_TEXT_BYTES = 6000
 MAX_STRUCTURED_RESULT_BYTES = 950_000  # Safely under Antigravity's 1 MiB CallToolResult limit
@@ -154,16 +154,50 @@ class McpServer:
     """Minimal, zero-external-dependency MCP stdio server supporting tools, resources, prompts & MCP Apps."""
 
     SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
+    VALID_PROFILES = ("full", "journalist", "webmaster", "analyst")
 
-    def __init__(self, name: str = "edw-mcp", version: str = "0.2.0"):
+    def __init__(
+        self,
+        name: str = "edw-mcp",
+        version: str = "0.2.0",
+        *,
+        profile: str = "full",
+        explicit_allowlist: Iterable[str] | None = None,
+    ):
         self.name = name
         self.version = version
+        norm_prof = (profile or "full").strip().lower()
+        self.profile = norm_prof if norm_prof in self.VALID_PROFILES else "full"
+        self.explicit_allowlist: set[str] | None = (
+            {str(t).strip() for t in explicit_allowlist if str(t).strip()}
+            if explicit_allowlist is not None
+            else None
+        )
         self._tools: dict[str, ToolSpec] = {}
         self._resources: dict[str, ResourceSpec] = {}
         self._prompts: dict[str, PromptSpec] = {}
+        self._profile_tools: dict[str, set[str]] = {p: set() for p in self.VALID_PROFILES if p != "full"}
 
     def register_tool(self, spec: ToolSpec) -> None:
         self._tools[spec.name] = spec
+
+    def register_profile_tools(self, profile_name: str, tool_names: Iterable[str]) -> None:
+        key = (profile_name or "").strip().lower()
+        if key in self._profile_tools:
+            self._profile_tools[key].update(str(n).strip() for n in tool_names if str(n).strip())
+
+    def is_tool_enabled(self, tool_name: str) -> bool:
+        if tool_name not in self._tools:
+            return False
+        if self.explicit_allowlist is not None:
+            return tool_name in self.explicit_allowlist
+        if self.profile == "full":
+            return True
+        allowed = self._profile_tools.get(self.profile) or set()
+        return tool_name in allowed
+
+    def visible_tools(self) -> list[ToolSpec]:
+        return [t for name, t in self._tools.items() if self.is_tool_enabled(name)]
 
     def register_resource(self, spec: ResourceSpec) -> None:
         self._resources[spec.uri] = spec
@@ -205,6 +239,7 @@ class McpServer:
                         "serverInfo": {
                             "name": self.name,
                             "version": self.version,
+                            "profile": self.profile,
                         },
                     },
                 )
@@ -215,7 +250,7 @@ class McpServer:
             if method == "tools/list":
                 return self._ok(
                     msg_id,
-                    {"tools": [t.to_mcp_dict() for t in self._tools.values()]},
+                    {"tools": [t.to_mcp_dict() for t in self.visible_tools()]},
                 )
 
             if method == "tools/call":
@@ -223,6 +258,12 @@ class McpServer:
                 spec = self._tools.get(tname)
                 if spec is None:
                     return self._err(msg_id, -32602, f"Unknown tool: {tname}")
+                if not self.is_tool_enabled(tname):
+                    return self._err(
+                        msg_id,
+                        -32602,
+                        f"Tool '{tname}' is disabled in active EDW_MCP_PROFILE='{self.profile}'.",
+                    )
                 args = params.get("arguments") or {}
                 if not isinstance(args, dict):
                     return self._err(msg_id, -32602, "Tool arguments must be a JSON object.")

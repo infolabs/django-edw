@@ -740,6 +740,33 @@ class EdwMcpTests(unittest.TestCase):
         self.assertEqual(pget["messages"][0]["role"], "user")
         self.assertIn("/sozdaem/smi/", pget["messages"][0]["content"]["text"])
 
+    def test_edw_mcp_role_scoped_profiles_filter_list_and_enforce_calls(self):
+        fake = FakeEdwClient()
+        srv_analyst = create_server(client=fake, profile="analyst")
+        init_res = srv_analyst.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})["result"]
+        self.assertEqual(init_res["serverInfo"]["profile"], "analyst")
+
+        tlist = srv_analyst.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})["result"]["tools"]
+        names = {t["name"] for t in tlist}
+        self.assertIn("edw_pivot", names)
+        self.assertIn("edw_find_similar", names)
+        self.assertNotIn("edw_tag_entities", names)
+        self.assertNotIn("edw_delete_datamart", names)
+
+        # Calling a write tool filtered out by analyst profile returns -32602 capability error
+        blocked = srv_analyst.handle_message({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "edw_delete_datamart", "arguments": {"data_mart": "cases-biobank-registry"}},
+        })
+        self.assertEqual(blocked["error"]["code"], -32602)
+        self.assertIn("EDW_MCP_PROFILE='analyst'", blocked["error"]["message"])
+
+        srv_journalist = create_server(client=fake, profile="journalist")
+        j_names = {t.name for t in srv_journalist.visible_tools()}
+        self.assertEqual(j_names, {"edw_search_terms"})
+
 
 if __name__ == "__main__":
     unittest.main()
