@@ -1,7 +1,13 @@
 {% extends 'admin/base_site.html' %}{% load static %}
-{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'edw/admin/modern/theme_tree.css' %}?v=4"><link rel="stylesheet" href="{% static 'edw/admin/modern/edw_select2.css' %}?v=4">{% endblock %}
-{% block extrahead %}{{ block.super }}{% if form %}<script defer src="{% static 'edw/admin/modern/theme_parent.js' %}?v=4"></script><script defer src="{% static 'edw/admin/modern/edw_select2.js' %}?v=4"></script>{% endif %}{% endblock %}
-{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Начало</a> › <a href="{{ changelist_url }}">Тематическая модель</a> › {% if node %}{{ node.name }}{% else %}{{ title }}{% endif %}</div>{% endblock %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'edw/admin/modern/theme_tree.css' %}?v=9"><link rel="stylesheet" href="{% static 'edw/admin/modern/edw_select2.css' %}?v=9">{% endblock %}
+{% block extrahead %}{{ block.super }}{% if form %}<script defer src="{% static 'edw/admin/modern/theme_parent.js' %}?v=9"></script><script defer src="{% static 'edw/admin/modern/edw_select2.js' %}?v=9"></script>{% endif %}{% endblock %}
+{% block breadcrumbs %}
+<ol class="breadcrumbs">
+  <li><a href="{% url 'admin:index' %}">Начало</a></li>
+  <li><a href="{{ changelist_url }}">Тематическая модель</a></li>
+  <li aria-current="page">{% if node %}{{ node.name }}{% else %}{{ title }}{% endif %}</li>
+</ol>
+{% endblock %}
 {% block content %}<div id="theme-admin">
 <form method="post" action="{{ request.path }}" class="theme-editor" data-is-add="{{ node|yesno:'0,1' }}">
   {% csrf_token %}

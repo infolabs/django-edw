@@ -1,11 +1,30 @@
 {% extends 'admin/base_site.html' %}{% load static %}
-{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'edw/admin/modern/theme_tree.css' %}?v=4"><link rel="stylesheet" href="{% static 'edw/admin/modern/datamart_terms.css' %}?v=4">{% endblock %}
-{% block extrahead %}{{ block.super }}{% if mode == 'tree' and not rebuild_confirm %}<script defer src="{% static 'edw/admin/modern/theme_tree.js' %}?v=4"></script>{% endif %}{% endblock %}
-{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Начало</a> › {% if rebuild_confirm %}<a href="{{ changelist_url }}">Витрины данных</a> › Перестроить дерево{% else %}Витрины данных{% endif %}</div>{% endblock %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'edw/admin/modern/theme_tree.css' %}?v=9"><link rel="stylesheet" href="{% static 'edw/admin/modern/datamart_terms.css' %}?v=9">{% endblock %}
+{% block extrahead %}{{ block.super }}{% if mode == 'tree' and not rebuild_confirm %}<script defer src="{% static 'edw/admin/modern/theme_tree.js' %}?v=9"></script>{% endif %}{% endblock %}
+{% block breadcrumbs %}
+<ol class="breadcrumbs">
+  <li><a href="{% url 'admin:index' %}">Начало</a></li>
+  {% if rebuild_confirm %}
+    <li><a href="{{ changelist_url }}">Витрины данных</a></li>
+    <li aria-current="page">Перестроить дерево</li>
+  {% else %}
+    <li aria-current="page">Витрины данных</li>
+  {% endif %}
+</ol>
+{% endblock %}
+{% block object-tools %}
+  {% if not rebuild_confirm %}
+    <ul class="object-tools theme-tools" aria-label="Управление деревом витрин">
+      <li><a href="{{ add_url }}" class="addlink">Добавить витрину данных</a></li>
+      <li>{% if mode == 'tree' %}<a href="?view=grid{% if q %}&amp;q={{ q|urlencode }}{% endif %}">В виде сетки</a>{% else %}<a href="?view=tree{% if q %}&amp;q={{ q|urlencode }}{% endif %}">В виде дерева</a>{% endif %}</li>
+      <li><a href="{{ rebuild_url }}">Перестроить дерево</a></li>
+    </ul>
+  {% endif %}
+{% endblock %}
 {% block content %}
 <div id="theme-admin">
   {% if rebuild_confirm %}
-  <form method="post" action="{{ request.path }}" class="theme-editor">
+  <form method="post" action="{{ request.path }}" id="dm-rebuild-form" class="theme-editor">
     {% csrf_token %}
     <p>Пересчитать уровни, границы MPTT и пути <code>path</code> дерева витрин данных по текущим связям с родителями и сбросить кэш EDW?</p>
     {% if error %}<p class="errornote" role="alert">{{ error }}</p>{% endif %}
@@ -16,14 +35,6 @@
     </div>
   </form>
   {% else %}
-  <div class="theme-header-bar">
-    <nav class="theme-tools" aria-label="Управление деревом витрин">
-      <a href="{{ add_url }}">Добавить витрину данных ＋</a>
-      {% if mode == 'tree' %}<a href="?view=grid{% if q %}&amp;q={{ q|urlencode }}{% endif %}">В виде сетки</a>{% else %}<a href="?view=tree{% if q %}&amp;q={{ q|urlencode }}{% endif %}">В виде дерева</a>{% endif %}
-      <a href="{{ rebuild_url }}">Перестроить дерево</a>
-    </nav>
-  </div>
-
   <form method="get" class="theme-search">
     <input type="hidden" name="view" value="{{ mode }}">
     <label for="dm-query">Поиск по названию, синониму, пути или классу</label>

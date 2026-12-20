@@ -1,7 +1,26 @@
 {% extends 'admin/base_site.html' %}{% load static %}
-{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'edw/admin/modern/theme_tree.css' %}?v=4">{% endblock %}
-{% block extrahead %}{{ block.super }}{% if mode == 'tree' and not rebuild_confirm %}<script defer src="{% static 'edw/admin/modern/theme_tree.js' %}?v=4"></script>{% endif %}{% endblock %}
-{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Начало</a> › {% if rebuild_confirm %}<a href="{{ changelist_url }}">Тематическая модель</a> › Перестроить дерево{% else %}{{ title }}{% endif %}</div>{% endblock %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'edw/admin/modern/theme_tree.css' %}?v=9">{% endblock %}
+{% block extrahead %}{{ block.super }}{% if mode == 'tree' and not rebuild_confirm %}<script defer src="{% static 'edw/admin/modern/theme_tree.js' %}?v=9"></script>{% endif %}{% endblock %}
+{% block breadcrumbs %}
+<ol class="breadcrumbs">
+  <li><a href="{% url 'admin:index' %}">Начало</a></li>
+  {% if rebuild_confirm %}
+    <li><a href="{{ changelist_url }}">Тематическая модель</a></li>
+    <li aria-current="page">Перестроить дерево</li>
+  {% else %}
+    <li aria-current="page">{{ title }}</li>
+  {% endif %}
+</ol>
+{% endblock %}
+{% block object-tools %}
+  {% if not rebuild_confirm %}
+    <ul class="object-tools theme-tools" aria-label="Управление деревом">
+      <li><a href="{{ add_url }}" class="addlink">Добавить термин</a></li>
+      <li>{% if mode == 'tree' %}<a href="?view=grid{% if query %}&amp;q={{ query|urlencode }}{% endif %}">В виде сетки</a>{% else %}<a href="?view=tree{% if query %}&amp;q={{ query|urlencode }}{% endif %}">В виде дерева</a>{% endif %}</li>
+      <li><a href="{{ rebuild_url }}">Перестроить дерево</a></li>
+    </ul>
+  {% endif %}
+{% endblock %}
 {% block content %}<div id="theme-admin">
 {% if rebuild_confirm %}
   <form method="post" action="{{ request.path }}" class="theme-editor">
@@ -15,14 +34,6 @@
     </div>
   </form>
 {% else %}
-  <div class="theme-header-bar">
-    <nav class="theme-tools" aria-label="Управление деревом">
-      <a href="{{ add_url }}">Добавить термин ＋</a>
-      {% if mode == 'tree' %}<a href="?view=grid{% if query %}&amp;q={{ query|urlencode }}{% endif %}">В виде сетки</a>{% else %}<a href="?view=tree{% if query %}&amp;q={{ query|urlencode }}{% endif %}">В виде дерева</a>{% endif %}
-      <a href="{{ rebuild_url }}">Перестроить дерево</a>
-    </nav>
-  </div>
-
   <section id="class-validation" data-valid="{{ class_valid }}" data-total="{{ class_total }}"{% if not class_problems %} hidden{% else %} aria-labelledby="class-title"{% endif %}>
     {% if class_problems %}
     <h2 id="class-title">Требуется проверка классов модели Entity</h2>

@@ -10,11 +10,11 @@
 {% endblock %}
 
 {% block breadcrumbs %}
-<div class="breadcrumbs">
-  <a href="{% url 'admin:index' %}">Начало</a>
-  › <a href="{{ cancel_url }}">{{ model_plural_title }}</a>
-  › {{ title }}
-</div>
+<ol class="breadcrumbs">
+  <li><a href="{% url 'admin:index' %}">Начало</a></li>
+  <li><a href="{{ cancel_url }}">{{ model_plural_title }}</a></li>
+  <li aria-current="page">{{ title }}</li>
+</ol>
 {% endblock %}
 
 {% block content %}

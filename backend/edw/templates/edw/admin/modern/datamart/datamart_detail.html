@@ -1,7 +1,13 @@
 {% extends 'admin/base_site.html' %}{% load static %}
-{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'edw/admin/modern/datamart_terms.css' %}?v=4"><link rel="stylesheet" href="{% static 'edw/admin/modern/edw_select2.css' %}?v=4">{% endblock %}
-{% block extrahead %}{{ block.super }}<script defer src="{% static 'edw/admin/modern/datamart_terms.js' %}?v=4"></script><script defer src="{% static 'edw/admin/modern/edw_select2.js' %}?v=4"></script>{% endblock %}
-{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Начало</a> › <a href="{{ list_url }}">Витрины данных</a> › {{ title }}</div>{% endblock %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'edw/admin/modern/datamart_terms.css' %}?v=9"><link rel="stylesheet" href="{% static 'edw/admin/modern/edw_select2.css' %}?v=9">{% endblock %}
+{% block extrahead %}{{ block.super }}<script defer src="{% static 'edw/admin/modern/datamart_terms.js' %}?v=9"></script><script defer src="{% static 'edw/admin/modern/edw_select2.js' %}?v=9"></script>{% endblock %}
+{% block breadcrumbs %}
+<ol class="breadcrumbs">
+  <li><a href="{% url 'admin:index' %}">Начало</a></li>
+  <li><a href="{{ list_url }}">Витрины данных</a></li>
+  <li aria-current="page">{{ title }}</li>
+</ol>
+{% endblock %}
 {% block content %}
 <div id="content-main">
   {% if mart %}
