@@ -11,7 +11,7 @@ import YMap from 'components/BaseEntities/YMap';
 import EntitiesSkeleton from 'components/EntitiesSkeleton';
 import parseRequestParams from 'utils/parseRequestParams';
 import cookieKey from '../utils/hashUtils';
-import { getDatamartsData } from '../utils/locationHash';
+import { getDatamartsData, resolveInitialDateRange } from '../utils/locationHash';
 
 
 function safeDecodeCookie(raw) {
@@ -100,12 +100,13 @@ class BaseEntities extends Component {
     this.props.actions.notifyLoadingEntities();
 
     const dataMartHashData = getDatamartsData()[entry_point_id];
-    const hasHashDate = Boolean(dataMartHashData && (dataMartHashData.date_from || dataMartHashData.date_to));
+    const initDate = resolveInitialDateRange(entry_point_id);
+    const hasHashDate = Boolean(initDate && (initDate.date_from || initDate.date_to));
     if (hasHashDate) {
-      if (dataMartHashData.date_from)
-        request_options.date_from = dataMartHashData.date_from;
-      if (dataMartHashData.date_to)
-        request_options.date_to = dataMartHashData.date_to;
+      if (initDate.date_from)
+        request_options.date_from = initDate.date_from;
+      if (initDate.date_to)
+        request_options.date_to = initDate.date_to;
     }
 
     if (dataMartHashData?.similar_to) {

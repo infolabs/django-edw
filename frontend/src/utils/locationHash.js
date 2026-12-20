@@ -15,15 +15,32 @@ const DATE_FROM_REGEX_POSTFIX = DATE_FROM_PREFIX + '([0-9]{4}-[0-9]{2}-[0-9]{2})
 const DATE_TO_REGEX_POSTFIX = DATE_TO_PREFIX + '([0-9]{4}-[0-9]{2}-[0-9]{2})';
 
 
-function replaceHash(newhash) {
+function replaceHash(newhash, stripQueryDateParams = false) {
   if (typeof window === 'undefined' || !window.history || !window.history.replaceState)
     return;
+  const loc = window.location || {};
+  let search = loc.search || '';
+  let searchMutated = false;
+  if (stripQueryDateParams && search && typeof URLSearchParams === 'function') {
+    const params = new URLSearchParams(search);
+    for (const k of ['date_from', 'date_to', 'year']) {
+      if (params.has(k)) {
+        params.delete(k);
+        searchMutated = true;
+      }
+    }
+    if (searchMutated) {
+      const nextQs = params.toString();
+      search = nextQs ? `?${nextQs}` : '';
+    }
+  }
   let normalized = `${newhash || ''}`;
   if (normalized.length && normalized.charAt(0) !== '#')
     normalized = `#${normalized}`;
   if (!normalized.length || normalized === '#') {
-    const loc = window.location || {};
-    normalized = `${loc.pathname || '/'}${loc.search || ''}`;
+    normalized = `${loc.pathname || '/'}${search}`;
+  } else if (searchMutated) {
+    normalized = `${loc.pathname || '/'}${search}${normalized}`;
   }
   window.history.replaceState(undefined, undefined, normalized);
 }
@@ -91,7 +108,50 @@ export function setDateRangeHash(dataMartId, dateFrom = '', dateTo = '', offset 
   hash = setHash(hash, hashHead, DATE_FROM_REGEX_POSTFIX, cleanFrom);
   hash = setHash(hash, hashHead, DATE_TO_REGEX_POSTFIX, cleanTo);
   hash = setHash(hash, hashHead, OFFSET_REGEX_POSTFIX, OFFSET_PREFIX + (offset || 0));
-  replaceHash(hash);
+  replaceHash(hash, true);
+}
+
+
+export function getQueryDateRange(rawSearch) {
+  const search = typeof rawSearch === 'string'
+    ? rawSearch
+    : ((typeof window !== 'undefined' && window.location && window.location.search) || '');
+  if (!search || typeof URLSearchParams !== 'function')
+    return { date_from: '', date_to: '' };
+  const params = new URLSearchParams(search);
+  const rawFrom = (params.get('date_from') || '').trim();
+  const rawTo = (params.get('date_to') || '').trim();
+  const isoRe = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+  let date_from = isoRe.test(rawFrom) ? rawFrom : '';
+  let date_to = isoRe.test(rawTo) ? rawTo : '';
+  if (!date_from && !date_to) {
+    const rawYear = (params.get('year') || '').trim();
+    if (/^[0-9]{4}$/.test(rawYear)) {
+      const yr = parseInt(rawYear, 10);
+      if (yr >= 1900 && yr <= 2100) {
+        date_from = `${rawYear}-01-01`;
+        date_to = `${rawYear}-12-31`;
+      }
+    }
+  }
+  if (date_from && date_to && date_from > date_to) {
+    const tmp = date_from;
+    date_from = date_to;
+    date_to = tmp;
+  }
+  return { date_from, date_to };
+}
+
+
+export function resolveInitialDateRange(dataMartId, rawSearch) {
+  const hashData = getDatamartsData()[dataMartId];
+  if (hashData && (hashData.date_from || hashData.date_to)) {
+    return {
+      date_from: hashData.date_from || '',
+      date_to: hashData.date_to || '',
+    };
+  }
+  return getQueryDateRange(rawSearch);
 }
 
 

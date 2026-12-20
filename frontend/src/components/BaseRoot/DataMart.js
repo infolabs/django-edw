@@ -11,9 +11,13 @@ import Limits from 'components/Limits';
 import Statistics from 'components/Statistics';
 import Aggregation from 'components/Aggregation';
 import ActiveFilterChips from 'components/ActiveFilterChips';
+import DateRangeFilter, {resolveDateFilterMode} from 'components/DateRangeFilter';
+import {treeHasCalendarTerms} from 'components/TermsTree';
 import DataMartsList from 'components/DataMartsList';
 import GroupTitle from 'components/GroupTitle';
 import NoDataTemplate from '../NoDataTemplate';
+import parseRequestParams from 'utils/parseRequestParams';
+import {setDateRangeHash, resolveInitialDateRange} from '../../utils/locationHash';
 import {closest} from '../../utils/querySelector';
 
 
@@ -76,13 +80,78 @@ export class DataMart extends Component {
     return tokens.some((c) => c === 'hide-sidebar' || c === 'no-sidebar' || c === 'no-tree' || c === 'no-rubricator');
   }
 
+  _getDateFilterMode(hideSidebar) {
+    const {component_attrs, data_mart, termsRoot} = this.props;
+    return resolveDateFilterMode({
+      component_attrs,
+      dataMartMeta: data_mart,
+      hideSidebar,
+      treeHasCalendar: treeHasCalendarTerms(termsRoot),
+    });
+  }
+
+  handleDateRangeChange = (nextFrom, nextTo) => {
+    if (this.props.actions && this.props.actions.setDateRange) {
+      this.props.actions.setDateRange(nextFrom, nextTo);
+    }
+  };
+
+  componentDidMount() {
+    if (this._shouldHideSidebar()) {
+      const initDate = resolveInitialDateRange(this.props.entry_point_id);
+      const nextFrom = (initDate && initDate.date_from) || '';
+      const nextTo = (initDate && initDate.date_to) || '';
+      const curDR = this.props.dateRange || {dateFrom: '', dateTo: ''};
+      if ((nextFrom || nextTo) && (curDR.dateFrom !== nextFrom || curDR.dateTo !== nextTo) && this.props.actions && this.props.actions.setDateRange) {
+        this._hydratingInitialDate = true;
+        this.props.actions.setDateRange(nextFrom, nextTo);
+      }
+    }
+  }
+
   componentDidUpdate(prevProps) {
-    const {count, entry_point_id} = this.props;
-    const tplAttr = this._shouldHideSidebar() ? 'without-tree' : 'with-tree';
+    const {count, entry_point_id, entry_points, dateRange, metaRequestOptions, metaSubjIds} = this.props;
+    const hideSidebar = this._shouldHideSidebar();
+    const tplAttr = hideSidebar ? 'without-tree' : 'with-tree';
     syncDataMartContainerAttributes(entry_point_id, count, prevProps.count, tplAttr);
 
     if (count !== undefined && this.state.wasEmptyOnInit === null) {
       this.setState({wasEmptyOnInit: count === 0});
+    }
+
+    if (hideSidebar) {
+      const prevDR = prevProps.dateRange || {dateFrom: '', dateTo: ''};
+      const nextDR = dateRange || {dateFrom: '', dateTo: ''};
+      if (prevDR.dateFrom !== nextDR.dateFrom || prevDR.dateTo !== nextDR.dateTo) {
+        if (this._hydratingInitialDate) {
+          this._hydratingInitialDate = false;
+          return;
+        }
+        const entry = (entry_points && entry_points[String(entry_point_id)]) || {};
+        const {subj_ids: subj_req_ids, options_arr} = parseRequestParams(entry.request_params || []);
+        const subj_ids = metaSubjIds || subj_req_ids;
+        const baseRequestOptions = {...(metaRequestOptions || {})};
+        delete baseRequestOptions.alike;
+        baseRequestOptions.offset = 0;
+        if (nextDR.dateFrom)
+          baseRequestOptions.date_from = nextDR.dateFrom;
+        else
+          delete baseRequestOptions.date_from;
+        if (nextDR.dateTo)
+          baseRequestOptions.date_to = nextDR.dateTo;
+        else
+          delete baseRequestOptions.date_to;
+        setDateRangeHash(entry_point_id, nextDR.dateFrom, nextDR.dateTo, 0);
+        if (this.props.actions) {
+          this.props.actions.notifyLoadingEntities();
+          this.props.actions.getEntities({
+            mart_id: entry_point_id,
+            options_obj: baseRequestOptions,
+            options_arr,
+            subj_ids,
+          });
+        }
+      }
     }
   }
 
@@ -90,6 +159,12 @@ export class DataMart extends Component {
     const {entry_point_id, entry_points, actions, component_attrs, loading, count} = this.props;
     const {wasEmptyOnInit} = this.state;
     const hideSidebar = this._shouldHideSidebar();
+    const dateFilterMode = this._getDateFilterMode(hideSidebar);
+    const showToolbarDateFilter = dateFilterMode === 'toolbar';
+    const showActiveChips = !hideSidebar || dateFilterMode !== 'off';
+    const dateRange = this.props.dateRange || {dateFrom: '', dateTo: ''};
+    const labelOverride = (component_attrs && component_attrs['data-date-label']) || '';
+    const showHistogram = !(component_attrs && (component_attrs['data-date-histogram'] === 'false' || component_attrs['data-date-histogram'] === false));
     const hasNoData = !loading && count === 0;
     const rawShowNoDataInBlock = entry_points[entry_point_id]?.show_no_data_in_block;
     const showNoDataInBlock =
@@ -134,7 +209,18 @@ export class DataMart extends Component {
               <GroupTitle/>
             </div>
           </div>
-          {!hideSidebar && <ActiveFilterChips />}
+          {showToolbarDateFilter && (
+            <DateRangeFilter
+              layout="toolbar"
+              labelOverride={labelOverride}
+              showHistogram={showHistogram}
+              dateBounds={this.props.data_mart && this.props.data_mart.date_bounds}
+              dateFrom={dateRange.dateFrom || ''}
+              dateTo={dateRange.dateTo || ''}
+              onChange={this.handleDateRangeChange}
+            />
+          )}
+          {showActiveChips && <ActiveFilterChips />}
           {hasNoData && showNoDataInBlock && <NoDataTemplate />}
           {!hasNoData && (
             <Entities
@@ -154,10 +240,16 @@ export class DataMart extends Component {
 
 function mapState(state) {
   const items = state.entities && state.entities.items;
+  const meta = items && items.meta;
+  const termsState = state.terms;
   return {
     loading: Boolean(items && items.loading),
-    count: items && items.meta ? items.meta.count : undefined,
-    data_mart: items && items.meta ? items.meta.data_mart : undefined,
+    count: meta ? meta.count : undefined,
+    data_mart: meta ? meta.data_mart : undefined,
+    metaRequestOptions: meta ? meta.request_options : undefined,
+    metaSubjIds: meta ? meta.subj_ids : undefined,
+    dateRange: (termsState && termsState.dateRange) || {dateFrom: '', dateTo: ''},
+    termsRoot: termsState && termsState.tree && termsState.tree.root,
   };
 }
 

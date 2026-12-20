@@ -995,3 +995,130 @@
     }
   }
 }
+
+/* Chronological Year Chips & Density Histogram (v0.2 Temporal Facet) */
+.dm-date-years {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.dm-date-year-chip,
+.dm-date-year-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--edw-sidebar-border, #dce5ec);
+  background: #ffffff;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: all 0.14s ease;
+
+  &:hover {
+    border-color: var(--edw-accent, #12586b);
+    color: var(--edw-accent, #12586b);
+  }
+
+  &.is-active {
+    background: var(--edw-accent, #12586b);
+    border-color: var(--edw-accent, #12586b);
+    color: #ffffff;
+
+    .dm-date-year-count {
+      color: rgba(255, 255, 255, 0.85);
+    }
+  }
+}
+
+.dm-date-year-count {
+  font-size: 10px;
+  font-weight: 500;
+  color: #64748b;
+}
+
+.dm-date-histogram {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 26px;
+  margin: 0 2px 3px;
+  padding-top: 2px;
+}
+
+.dm-date-hist-bar {
+  flex: 1 1 0;
+  min-width: 3px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: flex-end;
+  cursor: pointer;
+
+  &.is-empty {
+    cursor: default;
+  }
+
+  .dm-date-hist-fill {
+    display: block;
+    width: 100%;
+    min-height: 2px;
+    border-radius: 2px 2px 0 0;
+    background: #dbe4ec;
+    transition: background-color 0.14s ease, transform 0.14s ease;
+  }
+
+  &.is-in-range .dm-date-hist-fill {
+    background: var(--edw-accent, #12586b);
+    opacity: 0.55;
+  }
+
+  &.is-exact .dm-date-hist-fill,
+  &:not(.is-empty):hover .dm-date-hist-fill {
+    background: var(--edw-accent, #12586b);
+    opacity: 1;
+  }
+}
+
+/* Horizontal Toolbar Variant (above cards / no-sidebar DataMarts) */
+.dm-date-filter--toolbar {
+  margin: 4px 0 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--edw-sidebar-border, #e2e8f0);
+  border-radius: 10px;
+  background: #ffffff;
+
+  .dm-date-controls-grid {
+    display: grid;
+    grid-template-columns: minmax(210px, 1.05fr) minmax(220px, 1.5fr) minmax(210px, 0.95fr);
+    gap: 14px;
+    align-items: end;
+  }
+
+  .dm-date-presets {
+    margin-bottom: 6px;
+  }
+
+  .dm-date-years {
+    margin-bottom: 0;
+  }
+
+  .dm-range-ticks {
+    margin-bottom: 2px;
+  }
+
+  @media (max-width: 991px) {
+    .dm-date-controls-grid {
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+  }
+}

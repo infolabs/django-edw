@@ -15,11 +15,44 @@ export function formatRuDate(iso) {
 }
 
 
+export function resolveDateFilterMode({
+  component_attrs,
+  dataMartMeta,
+  hideSidebar = false,
+  treeHasCalendar = false,
+} = {}) {
+  const rawVal = component_attrs && component_attrs['data-date-filter'];
+  const norm = rawVal === undefined || rawVal === null ? '' : String(rawVal).trim().toLowerCase();
+  const viewClsTokens = String((dataMartMeta && dataMartMeta.view_class) || '')
+    .split(/\s+/)
+    .filter(Boolean);
+
+  if (norm === 'false' || norm === 'off' || norm === 'none' || viewClsTokens.includes('no-date-filter'))
+    return 'off';
+  if (norm === 'toolbar' || viewClsTokens.includes('date-toolbar'))
+    return 'toolbar';
+  if (norm === 'sidebar' || viewClsTokens.includes('date-sidebar'))
+    return hideSidebar ? 'toolbar' : 'sidebar';
+  if (
+    norm === 'true' ||
+    norm === 'auto' ||
+    viewClsTokens.includes('date-range-filter') ||
+    Boolean(treeHasCalendar)
+  ) {
+    return hideSidebar ? 'toolbar' : 'sidebar';
+  }
+  return 'off';
+}
+
+
 const DateRangeFilter = React.memo(function DateRangeFilter({
   dateBounds,
   dateFrom = '',
   dateTo = '',
   onChange,
+  layout = 'sidebar',
+  labelOverride = '',
+  showHistogram = true,
 }) {
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const boundsMinIso = ISO_DATE_RE.test(dateBounds && dateBounds.min) ? dateBounds.min : '2017-01-01';
@@ -239,11 +272,95 @@ const DateRangeFilter = React.memo(function DateRangeFilter({
     ];
   }, [commitImmediate, computeDaysBackStart, effFrom, effTo, refEnd]);
 
-  const titleLabel = (dateBounds && dateBounds.label) ? dateBounds.label : tr('Period');
+  const [yearsExpanded, setYearsExpanded] = useState(false);
+
+  const titleLabel = (labelOverride && String(labelOverride).trim())
+    || (dateBounds && dateBounds.label)
+    || tr('Period');
   const hasSelection = Boolean(effFrom || effTo);
+  const isToolbar = layout === 'toolbar';
+
+  const yearItems = useMemo(() => {
+    const rawYears = (dateBounds && Array.isArray(dateBounds.years)) ? dateBounds.years : [];
+    if (rawYears.length < 2)
+      return [];
+    return rawYears
+      .filter((y) => y && Number.isFinite(Number(y.year)) && Number(y.count) > 0)
+      .map((y) => {
+        const yr = Number(y.year);
+        const fullFrom = `${yr}-01-01`;
+        const fullTo = `${yr}-12-31`;
+        const clampedFrom = fullFrom < boundsMinIso ? boundsMinIso : fullFrom;
+        const clampedTo = fullTo > boundsMaxIso ? boundsMaxIso : fullTo;
+        const isActive = Boolean(
+          effFrom && effTo && (
+            (effFrom === fullFrom && effTo === fullTo) ||
+            (effFrom === clampedFrom && effTo === clampedTo)
+          )
+        );
+        return {
+          year: yr,
+          count: Number(y.count),
+          isActive,
+          toggle: () => {
+            if (isActive)
+              commitImmediate('', '');
+            else
+              commitImmediate(fullFrom, fullTo);
+          },
+        };
+      });
+  }, [boundsMaxIso, boundsMinIso, commitImmediate, dateBounds, effFrom, effTo]);
+
+  const maxVisibleYears = isToolbar ? 8 : 5;
+  const visibleYears = yearsExpanded ? yearItems : yearItems.slice(0, maxVisibleYears);
+  const hiddenYearsCount = Math.max(0, yearItems.length - maxVisibleYears);
+
+  const histogramBars = useMemo(() => {
+    if (!showHistogram)
+      return [];
+    const rawHist = (dateBounds && Array.isArray(dateBounds.histogram)) ? dateBounds.histogram : [];
+    if (rawHist.length < 2)
+      return [];
+    let maxCnt = 0;
+    for (const b of rawHist) {
+      const c = Number(b && b.count) || 0;
+      if (c > maxCnt)
+        maxCnt = c;
+    }
+    if (maxCnt <= 0)
+      return [];
+    return rawHist.map((b, idx) => {
+      const cnt = Math.max(0, Number(b && b.count) || 0);
+      const bFrom = (b && b.from) || '';
+      const bTo = (b && b.to) || '';
+      const lbl = (b && b.label) || bFrom;
+      const heightPct = cnt > 0 ? Math.max(20, Math.round(Math.sqrt(cnt / maxCnt) * 100)) : 8;
+      const inRange = (!effFrom || !bTo || bTo >= effFrom) && (!effTo || !bFrom || bFrom <= effTo);
+      const isExact = Boolean(effFrom && effTo && effFrom === bFrom && effTo === bTo);
+      return {
+        key: `${bFrom}-${idx}`,
+        from: bFrom,
+        to: bTo,
+        label: lbl,
+        count: cnt,
+        heightPct,
+        inRange,
+        isExact,
+        onClick: () => {
+          if (cnt <= 0 || !bFrom || !bTo)
+            return;
+          if (isExact)
+            commitImmediate('', '');
+          else
+            commitImmediate(bFrom, bTo);
+        },
+      };
+    });
+  }, [commitImmediate, dateBounds, effFrom, effTo, showHistogram]);
 
   return (
-    <div className="dm-date-filter">
+    <div className={`dm-date-filter${isToolbar ? ' dm-date-filter--toolbar' : ''}`}>
       <div className="dm-date-head">
         <span className="dm-date-title">{titleLabel}</span>
         {hasSelection && (
@@ -257,85 +374,142 @@ const DateRangeFilter = React.memo(function DateRangeFilter({
         )}
       </div>
 
-      <div className="dm-date-presets" role="group" aria-label={titleLabel}>
-        {presets.map((p) => (
-          <button
-            key={p.key}
-            type="button"
-            className={`dm-date-preset${p.active ? ' is-active' : ''}`}
-            onClick={p.apply}
-          >
-            {p.label}
-          </button>
-        ))}
-      </div>
+      <div className="dm-date-controls-grid">
+        <div className="dm-date-quick-col">
+          <div className="dm-date-presets" role="group" aria-label={titleLabel}>
+            {presets.map((p) => (
+              <button
+                key={p.key}
+                type="button"
+                className={`dm-date-preset${p.active ? ' is-active' : ''}`}
+                onClick={p.apply}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
 
-      <div className="dm-range-slider">
-        <div className="dm-range-track" />
-        <div
-          className="dm-range-fill"
-          style={{
-            left: `calc(${(fMin * 100).toFixed(2)}% + ${leftShift}px)`,
-            right: `calc(${((1 - fMax) * 100).toFixed(2)}% + ${rightShift}px)`,
-          }}
-        />
-        <input
-          type="range"
-          className="dm-range-input is-min"
-          min="0"
-          max={String(SLIDER_STEPS)}
-          value={String(posLo)}
-          onChange={handleSliderMin}
-          style={{ zIndex: posLo > SLIDER_STEPS * 0.85 ? 4 : 2 }}
-          aria-label={tr('Period start')}
-          aria-valuetext={effFrom || boundsMinIso}
-          title={`${tr('Period start')}: ${formatRuDate(effFrom || boundsMinIso)}`}
-        />
-        <input
-          type="range"
-          className="dm-range-input is-max"
-          min="0"
-          max={String(SLIDER_STEPS)}
-          value={String(posHi)}
-          onChange={handleSliderMax}
-          style={{ zIndex: 3 }}
-          aria-label={tr('Period end')}
-          aria-valuetext={effTo || boundsMaxIso}
-          title={`${tr('Period end')}: ${formatRuDate(effTo || boundsMaxIso)}`}
-        />
-      </div>
+          {visibleYears.length > 0 && (
+            <div className="dm-date-years" role="group" aria-label={tr('By year')}>
+              {visibleYears.map((y) => (
+                <button
+                  key={y.year}
+                  type="button"
+                  className={`dm-date-year-chip${y.isActive ? ' is-active' : ''}`}
+                  onClick={y.toggle}
+                  title={`${y.year}: ${y.count}`}
+                >
+                  <span>{y.year}</span>
+                  <small className="dm-date-year-count">{y.count}</small>
+                </button>
+              ))}
+              {hiddenYearsCount > 0 && (
+                <button
+                  type="button"
+                  className="dm-date-year-more"
+                  onClick={() => setYearsExpanded((v) => !v)}
+                >
+                  {yearsExpanded ? tr('Collapse years') : `+${hiddenYearsCount}`}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
 
-      <div className="dm-range-ticks" aria-hidden="true">
-        <span className="dm-range-tick is-start">{scaleTicks.startLbl}</span>
-        {scaleTicks.interior.map((t) => (
-          <span key={t.key} className="dm-range-tick" style={{ left: t.left }}>
-            {t.label}
-          </span>
-        ))}
-        <span className="dm-range-tick is-end">{scaleTicks.endLbl}</span>
-      </div>
+        <div className="dm-date-timeline-col">
+          {histogramBars.length > 0 && (
+            <div className="dm-date-histogram" role="group" aria-label={tr('Timeline')}>
+              {histogramBars.map((bar) => (
+                <button
+                  key={bar.key}
+                  type="button"
+                  disabled={bar.count <= 0}
+                  className={
+                    `dm-date-hist-bar${bar.inRange ? ' is-in-range' : ''}` +
+                    `${bar.isExact ? ' is-exact' : ''}` +
+                    `${bar.count <= 0 ? ' is-empty' : ''}`
+                  }
+                  onClick={bar.onClick}
+                  title={`${bar.label}: ${bar.count}`}
+                  aria-label={`${bar.label}: ${bar.count}`}
+                >
+                  <span
+                    className="dm-date-hist-fill"
+                    style={{ height: `${bar.heightPct}%` }}
+                  />
+                </button>
+              ))}
+            </div>
+          )}
 
-      <div className="dm-date-inputs">
-        <label className="dm-date-field">
-          <span>{tr('From')}</span>
-          <input
-            type="date"
-            min={boundsMinIso}
-            max={boundsMaxIso}
-            value={effFrom}
-            onChange={handleFromInput}
-          />
-        </label>
-        <label className="dm-date-field">
-          <span>{tr('To')}</span>
-          <input
-            type="date"
-            min={boundsMinIso}
-            max={boundsMaxIso}
-            value={effTo}
-            onChange={handleToInput}
-          />
-        </label>
+          <div className="dm-range-slider">
+            <div className="dm-range-track" />
+            <div
+              className="dm-range-fill"
+              style={{
+                left: `calc(${(fMin * 100).toFixed(2)}% + ${leftShift}px)`,
+                right: `calc(${((1 - fMax) * 100).toFixed(2)}% + ${rightShift}px)`,
+              }}
+            />
+            <input
+              type="range"
+              className="dm-range-input is-min"
+              min="0"
+              max={String(SLIDER_STEPS)}
+              value={String(posLo)}
+              onChange={handleSliderMin}
+              style={{ zIndex: posLo > SLIDER_STEPS * 0.85 ? 4 : 2 }}
+              aria-label={tr('Period start')}
+              aria-valuetext={effFrom || boundsMinIso}
+              title={`${tr('Period start')}: ${formatRuDate(effFrom || boundsMinIso)}`}
+            />
+            <input
+              type="range"
+              className="dm-range-input is-max"
+              min="0"
+              max={String(SLIDER_STEPS)}
+              value={String(posHi)}
+              onChange={handleSliderMax}
+              style={{ zIndex: 3 }}
+              aria-label={tr('Period end')}
+              aria-valuetext={effTo || boundsMaxIso}
+              title={`${tr('Period end')}: ${formatRuDate(effTo || boundsMaxIso)}`}
+            />
+          </div>
+
+          <div className="dm-range-ticks" aria-hidden="true">
+            <span className="dm-range-tick is-start">{scaleTicks.startLbl}</span>
+            {scaleTicks.interior.map((t) => (
+              <span key={t.key} className="dm-range-tick" style={{ left: t.left }}>
+                {t.label}
+              </span>
+            ))}
+            <span className="dm-range-tick is-end">{scaleTicks.endLbl}</span>
+          </div>
+        </div>
+
+        <div className="dm-date-inputs">
+          <label className="dm-date-field">
+            <span>{tr('From')}</span>
+            <input
+              type="date"
+              min={boundsMinIso}
+              max={boundsMaxIso}
+              value={effFrom}
+              onChange={handleFromInput}
+            />
+          </label>
+          <label className="dm-date-field">
+            <span>{tr('To')}</span>
+            <input
+              type="date"
+              min={boundsMinIso}
+              max={boundsMaxIso}
+              value={effTo}
+              onChange={handleToInput}
+            />
+          </label>
+        </div>
       </div>
     </div>
   );

@@ -48,6 +48,10 @@ const RU_DICT = {
   '3 y.': '3 г.',
   '1 y.': '1 г.',
   '3 mo.': '3 мес.',
+  'By year': 'По годам',
+  'More years': 'Ещё',
+  'Collapse years': 'Свернуть',
+  'Timeline': 'Шкала периодов',
 };
 
 

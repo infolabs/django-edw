@@ -19,7 +19,7 @@ import List from 'components/BaseEntities/List';
 import Tile from 'components/BaseEntities/Tile';
 import Table from 'components/BaseEntities/Table';
 import TermsTreeItem from 'components/TermsTreeItem';
-import DateRangeFilter from 'components/DateRangeFilter';
+import DateRangeFilter, { resolveDateFilterMode } from 'components/DateRangeFilter';
 import { treeHasCalendarTerms } from 'components/TermsTree';
 import tr from 'utils/i18n';
 import AbstractMap from 'components/BaseEntities/AbstractMap';
@@ -27,7 +27,7 @@ import compareArrays from 'utils/compareArrays';
 import parseRequestParams from 'utils/parseRequestParams';
 import { addTargetBlankForHtml } from 'utils/htmlChanger';
 import GroupTitle from 'components/GroupTitle';
-import { setDatamartHash, setDateRangeHash, setSimilar, getDatamartsData } from 'utils/locationHash';
+import { setDatamartHash, setDateRangeHash, setSimilar, getDatamartsData, getQueryDateRange } from 'utils/locationHash';
 import { optArrToObj, opts2gets, resolveEntityDetailUrl } from 'actions/EntitiesActions';
 import {
   NOTIFY_LOADING_TERMS,
@@ -483,15 +483,49 @@ export default function regressionsTest() {
 
   const dateFilterHtml = renderToStaticMarkup(
     React.createElement(DateRangeFilter, {
-      dateBounds: { min: '2017-05-12', max: '2026-12-16', label: 'Период публикации' },
-      dateFrom: '2021-01-01',
-      dateTo: '2024-12-31',
+      dateBounds: {
+        min: '2021-05-12',
+        max: '2026-12-16',
+        label: 'Период публикации',
+        years: [
+          { year: 2026, count: 14, from: '2026-01-01', to: '2026-12-31' },
+          { year: 2025, count: 22, from: '2025-01-01', to: '2025-12-31' },
+          { year: 2024, count: 9, from: '2024-01-01', to: '2024-12-31' },
+        ],
+        histogram: [
+          { from: '2024-01-01', to: '2024-12-31', label: '2024', count: 9 },
+          { from: '2025-01-01', to: '2025-12-31', label: '2025', count: 22 },
+          { from: '2026-01-01', to: '2026-12-31', label: '2026', count: 14 },
+        ],
+      },
+      layout: 'toolbar',
+      labelOverride: 'Хронология публикаций',
+      dateFrom: '2025-01-01',
+      dateTo: '2025-12-31',
       onChange: () => {},
     })
   );
-  assert.match(dateFilterHtml, /dm-date-filter/, 'DateRangeFilter не отрендерил контейнер .dm-date-filter');
-  assert.match(dateFilterHtml, /Период публикации/, 'DateRangeFilter не вывел заголовок Период публикации');
+  assert.match(dateFilterHtml, /dm-date-filter--toolbar/, 'DateRangeFilter не применил модификатор .dm-date-filter--toolbar');
+  assert.match(dateFilterHtml, /Хронология публикаций/, 'DateRangeFilter не применил labelOverride');
+  assert.match(dateFilterHtml, /dm-date-year-chip is-active/, 'DateRangeFilter не подсветил активный чип 2025 года');
+  assert.match(dateFilterHtml, /dm-date-histogram/, 'DateRangeFilter не отрендерил шкалу плотности .dm-date-histogram');
   assert.match(dateFilterHtml, /dm-range-input is-min/, 'DateRangeFilter не отрендерил dual-thumb слайдер');
+
+  assert.strictEqual(
+    resolveDateFilterMode({ component_attrs: { 'data-date-filter': 'auto' }, hideSidebar: true }),
+    'toolbar',
+    'resolveDateFilterMode(auto, hideSidebar=true) должен повышать режим до toolbar'
+  );
+  assert.strictEqual(
+    resolveDateFilterMode({ component_attrs: { 'data-date-filter': 'sidebar' }, hideSidebar: false }),
+    'sidebar',
+    'resolveDateFilterMode(sidebar, hideSidebar=false) должен возвращать sidebar'
+  );
+  assert.deepStrictEqual(
+    getQueryDateRange('?year=2025'),
+    { date_from: '2025-01-01', date_to: '2025-12-31' },
+    'getQueryDateRange(?year=2025) должен разворачивать год в границы 01-01..12-31'
+  );
 
   return 'regressions';
 }

@@ -534,7 +534,14 @@ class DataMartDetailSerializerBase(DataMartDynamicMetaMixin,
         return edw_settings.REST_PAGINATION['entity_max_limit']
 
     def get_date_bounds(self, instance):
-        cache_key = f'edw:dm:date_bounds:v1:{instance.pk}'
+        import calendar
+        import datetime as _dt
+        from django.db.models.functions import TruncMonth
+
+        request = self.context.get('request')
+        view = self.context.get('view')
+        is_staff = bool(request and getattr(getattr(request, 'user', None), 'is_staff', False))
+        cache_key = f'edw:dm:date_bounds:v2:{instance.pk}:{"staff" if is_staff else "pub"}'
         cached = cache.get(cache_key)
         if cached is not None:
             return cached
@@ -549,6 +556,9 @@ class DataMartDetailSerializerBase(DataMartDynamicMetaMixin,
                 instance.active_terms_ids,
                 fix_it=True,
                 exclude_value=getattr(instance, 'active_exclude_terms_ids', None) or None,
+            )
+            base_qs = edw_settings.filter_rest_queryset(
+                'entity_queryset_filter', base_qs, request=request, view=view
             )
 
         custom_field = getattr(dm_model, 'EDW_DATE_FILTER_FIELD', None)
@@ -580,25 +590,119 @@ class DataMartDetailSerializerBase(DataMartDynamicMetaMixin,
         except Exception:
             agg = {'min_dt': None, 'max_dt': None}
 
-        def _fmt_dt(dt_obj):
+        datetime_date_only_types = (_dt.date, _dt.datetime)
+
+        def _to_local_date(dt_obj):
             if dt_obj is None:
                 return None
             if isinstance(dt_obj, datetime_date_only_types):
                 if hasattr(dt_obj, 'tzinfo') and dt_obj.tzinfo is not None:
                     dt_obj = timezone.localtime(dt_obj)
                 if hasattr(dt_obj, 'date'):
-                    return dt_obj.date().isoformat()
-                return dt_obj.isoformat()[:10]
-            return str(dt_obj)[:10]
+                    return dt_obj.date()
+                return dt_obj
+            try:
+                return _dt.date.fromisoformat(str(dt_obj)[:10])
+            except ValueError:
+                return None
 
-        import datetime as _dt
-        datetime_date_only_types = (_dt.date, _dt.datetime)
+        min_date = _to_local_date(agg.get('min_dt'))
+        max_date = _to_local_date(agg.get('max_dt'))
+
+        years_payload = []
+        histogram_payload = []
+        granularity = 'month'
+
+        if min_date is not None and max_date is not None:
+            try:
+                month_rows = list(
+                    base_qs.order_by()
+                    .annotate(_dm_month=TruncMonth(expr))
+                    .values('_dm_month')
+                    .annotate(cnt=models.Count('pk', distinct=True))
+                    .order_by('_dm_month')
+                )
+            except Exception:
+                month_rows = []
+
+            year_counts = {}
+            month_counts = {}
+            for row in month_rows:
+                m_date = _to_local_date(row.get('_dm_month'))
+                cnt = int(row.get('cnt') or 0)
+                if m_date is None or cnt <= 0:
+                    continue
+                year_counts[m_date.year] = year_counts.get(m_date.year, 0) + cnt
+                ym_key = (m_date.year, m_date.month)
+                month_counts[ym_key] = month_counts.get(ym_key, 0) + cnt
+
+            for yr in sorted(year_counts.keys(), reverse=True):
+                years_payload.append({
+                    'year': yr,
+                    'count': year_counts[yr],
+                    'from': f'{yr:04d}-01-01',
+                    'to': f'{yr:04d}-12-31',
+                })
+
+            total_months = (max_date.year - min_date.year) * 12 + (max_date.month - min_date.month) + 1
+            total_years = max_date.year - min_date.year + 1
+
+            if total_months <= 20:
+                granularity = 'month'
+                cy, cm = min_date.year, min_date.month
+                while (cy, cm) <= (max_date.year, max_date.month):
+                    last_day = calendar.monthrange(cy, cm)[1]
+                    histogram_payload.append({
+                        'from': f'{cy:04d}-{cm:02d}-01',
+                        'to': f'{cy:04d}-{cm:02d}-{last_day:02d}',
+                        'label': f'{cm:02d}.{cy:04d}',
+                        'count': month_counts.get((cy, cm), 0),
+                    })
+                    if cm == 12:
+                        cy += 1
+                        cm = 1
+                    else:
+                        cm += 1
+            elif total_years <= 6:
+                granularity = 'quarter'
+                start_q = (min_date.month - 1) // 3 + 1
+                end_q = (max_date.month - 1) // 3 + 1
+                cy, cq = min_date.year, start_q
+                while (cy, cq) <= (max_date.year, end_q):
+                    m1 = (cq - 1) * 3 + 1
+                    m3 = m1 + 2
+                    last_day = calendar.monthrange(cy, m3)[1]
+                    q_cnt = sum(month_counts.get((cy, m), 0) for m in (m1, m1 + 1, m3))
+                    histogram_payload.append({
+                        'from': f'{cy:04d}-{m1:02d}-01',
+                        'to': f'{cy:04d}-{m3:02d}-{last_day:02d}',
+                        'label': f'Q{cq} {cy:04d}',
+                        'count': q_cnt,
+                    })
+                    if cq == 4:
+                        cy += 1
+                        cq = 1
+                    else:
+                        cq += 1
+            else:
+                granularity = 'year'
+                for cy in range(min_date.year, max_date.year + 1):
+                    histogram_payload.append({
+                        'from': f'{cy:04d}-01-01',
+                        'to': f'{cy:04d}-12-31',
+                        'label': f'{cy:04d}',
+                        'count': year_counts.get(cy, 0),
+                    })
+
         label = str(getattr(dm_model, 'EDW_DATE_FILTER_LABEL', _('Период')))
         payload = {
-            'min': _fmt_dt(agg.get('min_dt')),
-            'max': _fmt_dt(agg.get('max_dt')),
+            'min': min_date.isoformat() if min_date else None,
+            'max': max_date.isoformat() if max_date else None,
             'field': field_name,
             'label': label,
+            'granularity': granularity,
+            'years': years_payload,
+            'histogram': histogram_payload,
         }
         cache.set(cache_key, payload, 300)
         return payload

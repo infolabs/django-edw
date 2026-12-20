@@ -3,9 +3,9 @@ import {bindActionCreators} from 'redux';
 import React, {PureComponent} from 'react';
 import Actions from '../actions/index';
 import TermsTreeItem from './TermsTreeItem';
-import DateRangeFilter from './DateRangeFilter';
+import DateRangeFilter, {resolveDateFilterMode} from './DateRangeFilter';
 import parseRequestParams from 'utils/parseRequestParams';
-import {setDatamartHash, setDateRangeHash, getDatamartsData} from '../utils/locationHash';
+import {setDatamartHash, setDateRangeHash, getDatamartsData, resolveInitialDateRange} from '../utils/locationHash';
 import {CALENDAR_TERM_SLUGS} from '../constants/TermsTree';
 import tr from '../utils/i18n';
 
@@ -44,9 +44,9 @@ class TermsTree extends PureComponent {
     const {term_ids} = parseRequestParams(entry.request_params || []);
     const posIds = (term_ids || []).filter((id) => Number(id) > 0);
 
-    const datamartData = getDatamartsData()[entry_point_id];
-    if (datamartData && (datamartData.date_from || datamartData.date_to) && this.props.actions.setDateRange) {
-      this.props.actions.setDateRange(datamartData.date_from || '', datamartData.date_to || '');
+    const initDate = resolveInitialDateRange(entry_point_id);
+    if (initDate && (initDate.date_from || initDate.date_to) && this.props.actions.setDateRange) {
+      this.props.actions.setDateRange(initDate.date_from || '', initDate.date_to || '');
     }
 
     this.props.actions.notifyLoadingTerms();
@@ -141,17 +141,18 @@ class TermsTree extends PureComponent {
     }
   };
 
-  isDateFilterEnabled() {
+  getDateFilterMode() {
     const {terms, component_attrs, dataMartMeta} = this.props;
-    const rawAttr = component_attrs && component_attrs['data-date-filter'];
-    if (rawAttr === 'false' || rawAttr === false)
-      return false;
-    const viewClsTokens = String((dataMartMeta && dataMartMeta.view_class) || '').split(/\s+/);
-    if (viewClsTokens.includes('no-date-filter'))
-      return false;
-    if (rawAttr === 'true' || rawAttr === true || viewClsTokens.includes('date-range-filter'))
-      return true;
-    return treeHasCalendarTerms(terms && terms.tree && terms.tree.root);
+    return resolveDateFilterMode({
+      component_attrs,
+      dataMartMeta,
+      hideSidebar: false,
+      treeHasCalendar: treeHasCalendarTerms(terms && terms.tree && terms.tree.root),
+    });
+  }
+
+  isDateFilterEnabled() {
+    return this.getDateFilterMode() !== 'off';
   }
 
   getActiveFilterCount() {
@@ -193,7 +194,12 @@ class TermsTree extends PureComponent {
     const hasTerms = Boolean(term && Array.isArray(term.children) && term.children.length > 0);
     const isColdLoading = Boolean(loading && !hasTerms);
     const activeFilterCount = this.getActiveFilterCount();
-    const showDateFilter = this.isDateFilterEnabled();
+    const dateFilterMode = this.getDateFilterMode();
+    const hideCalendar = dateFilterMode !== 'off';
+    const showSidebarDateFilter = dateFilterMode === 'sidebar';
+    const {component_attrs} = this.props;
+    const labelOverride = (component_attrs && component_attrs['data-date-label']) || '';
+    const showHistogram = !(component_attrs && (component_attrs['data-date-histogram'] === 'false' || component_attrs['data-date-histogram'] === false));
 
     let tree = null;
     if (isColdLoading) {
@@ -215,7 +221,7 @@ class TermsTree extends PureComponent {
           infoExpanded={infoExpanded}
           realPotential={realPotential}
           filterQuery={filterQuery}
-          hideCalendarTerms={showDateFilter}
+          hideCalendarTerms={hideCalendar}
           actions={actions}
         />
       );
@@ -240,8 +246,11 @@ class TermsTree extends PureComponent {
             </button>
           </div>
         )}
-        {showDateFilter && (
+        {showSidebarDateFilter && (
           <DateRangeFilter
+            layout="sidebar"
+            labelOverride={labelOverride}
+            showHistogram={showHistogram}
             dateBounds={dataMartMeta && dataMartMeta.date_bounds}
             dateFrom={dateRange.dateFrom || ''}
             dateTo={dateRange.dateTo || ''}
