@@ -44,7 +44,7 @@ EXTERNAL_TAGGING_FLAG = 32  # TermModel.system_flags.external_tagging_restrictio
 ATTR_CHAR_OR_MARK = 3       # is_characteristic (1) | is_mark (2)
 ATTR_RELATION = 4           # is_relation (4)
 SAFE_VIEW_CLASS_RE = re.compile(r"^[A-Za-z0-9_-]+( [A-Za-z0-9_-]+){0,15}\Z")
-_ASSET_VERSION = "v=9"
+_ASSET_VERSION = "v=10"
 
 
 def _static_v(rel_path: str) -> str:
@@ -250,6 +250,7 @@ class EdwWorkingTermsWidget(forms.Widget):
     def __init__(self, attrs=None):
         super().__init__(attrs=attrs)
         self.system_term_ids: list[int] = []
+        self.allow_xor_multiselect: bool = False
 
     def value_from_datadict(self, data, files, name):
         if hasattr(data, "getlist"):
@@ -283,6 +284,7 @@ class EdwWorkingTermsWidget(forms.Widget):
                 "field_name": name,
                 "selected_ids": selected_ids,
                 "selected_json": json.dumps(selected_ids),
+                "allow_xor_multiselect": bool(self.allow_xor_multiselect),
                 "system_term_groups": tree_ctx["system_groups"],
                 "system_term_count": tree_ctx["system_count"],
                 "config_json": _safe_json({"working_term_tree": tree_ctx["working_roots"]}),
@@ -293,9 +295,10 @@ class EdwWorkingTermsWidget(forms.Widget):
 class EdwWorkingTermsField(forms.Field):
     widget = EdwWorkingTermsWidget
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, allow_xor_multiselect: bool = False, **kwargs):
         kwargs.setdefault("required", False)
         kwargs.setdefault("label", "Термины хранилища данных (EDW)")
+        self.allow_xor_multiselect = bool(allow_xor_multiselect)
         super().__init__(*args, **kwargs)
 
     def clean(self, value) -> list[int]:
@@ -324,7 +327,7 @@ class EdwWorkingTermsField(forms.Field):
                 raise ValidationError(f"Термин «{t.name}» управляется системой и не может изменяться вручную.")
 
         parent_ids = {t.parent_id for t in term_rows if t.parent_id}
-        if parent_ids:
+        if parent_ids and not self.allow_xor_multiselect:
             xor_parents = {
                 p.pk: p.name
                 for p in Term.objects.filter(pk__in=parent_ids, semantic_rule=20).only("id", "name")
@@ -734,6 +737,7 @@ def save_entity_edw_attributes(entity, attrs_payload: dict) -> None:
 class EntityWorkingTermsFormMixin(forms.ModelForm):
     """ModelForm mixin equipping Entity forms with GoGen's Working Term Tree and EDW Attributes widgets."""
 
+    allow_xor_working_terms: bool = False
     working_terms = EdwWorkingTermsField()
     edw_attributes = EdwEntityAttributesField()
 
@@ -742,7 +746,9 @@ class EntityWorkingTermsFormMixin(forms.ModelForm):
         editable_ids, system_ids = split_entity_term_ids(self.instance)
         field = self.fields["working_terms"]
         field.initial = editable_ids
+        field.allow_xor_multiselect = bool(self.allow_xor_working_terms)
         field.widget.system_term_ids = system_ids
+        field.widget.allow_xor_multiselect = bool(self.allow_xor_working_terms)
 
         attrs_field = self.fields["edw_attributes"]
         attrs_data = load_entity_edw_attributes(self.instance)
@@ -1669,6 +1675,7 @@ class ModernEntityChildAdmin(EntityBulkActionsMixin, PolymorphicChildModelAdmin)
 
     show_in_index = True
     show_facets = admin.ShowFacets.NEVER
+    allow_xor_working_terms: bool = False
     actions = (*EntityBulkActionsMixin.EDW_BULK_ACTIONS,)
 
     @property
@@ -1717,7 +1724,10 @@ class ModernEntityChildAdmin(EntityBulkActionsMixin, PolymorphicChildModelAdmin)
             kwargs["form"] = type(
                 f"{self.model.__name__}WorkingTermsAdminForm",
                 (EntityWorkingTermsFormMixin, base_form),
-                {"Meta": _CombinedMeta},
+                {
+                    "Meta": _CombinedMeta,
+                    "allow_xor_working_terms": bool(self.allow_xor_working_terms),
+                },
             )
         return super().get_form(request, obj=obj, change=change, **kwargs)
 

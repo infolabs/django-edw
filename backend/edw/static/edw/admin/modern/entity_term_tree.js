@@ -22,6 +22,7 @@
     if (!cfgEl || !hiddenBox || !treeContainer) return;
 
     const fieldName = widget.dataset.fieldName || 'working_terms';
+    const allowXorMulti = widget.dataset.allowXorMultiselect === '1';
     let cfg = {};
     try {
       cfg = JSON.parse(cfgEl.textContent || '{}');
@@ -133,8 +134,8 @@
           cb.addEventListener('change', function () {
             if (cb.checked) {
               selectedTerms.add(node.id);
-              // Enforce XOR_RULE (20) on immediate parent
-              if (node.parent_id && parentRuleById.get(node.parent_id) === 20) {
+              // Enforce XOR_RULE (20) on immediate parent unless routing-profile multiselect is enabled
+              if (!allowXorMulti && node.parent_id && parentRuleById.get(node.parent_id) === 20) {
                 (childrenByParent.get(node.parent_id) || []).forEach(function (sibId) {
                   if (sibId !== node.id && selectedTerms.has(sibId)) {
                     selectedTerms.delete(sibId);
@@ -160,6 +161,9 @@
           const rb = document.createElement('span');
           rb.className = 'edw-badge' + (node.rule === 20 ? ' edw-badge-xor' : '');
           rb.textContent = node.rule_label;
+          if (allowXorMulti && node.rule === 20) {
+            rb.title = 'Для профиля шаблона вёрстки разрешён выбор нескольких вариантов в этой ветви';
+          }
           lbl.appendChild(rb);
         }
         (node.attr_badges || []).forEach(function (b) {
