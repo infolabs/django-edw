@@ -18,6 +18,24 @@ function formatListAttrUrl(rawValue) {
 }
 
 
+function formatListPubDate(extra) {
+  if (!extra || typeof extra !== 'object')
+    return '';
+  if (extra.published_date_display)
+    return String(extra.published_date_display).trim();
+  if (!extra.published_at)
+    return '';
+  try {
+    const dt = new Date(extra.published_at);
+    if (Number.isNaN(dt.getTime()))
+      return '';
+    return dt.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).replace(/\s*г\.$/, '');
+  } catch (_e) {
+    return '';
+  }
+}
+
+
 const TOGGLE_DESCRIPTION_DELAY = 100;
 
 const ListItemMixin = (Base) => class extends Base {
@@ -255,11 +273,28 @@ const ListItemMixin = (Base) => class extends Base {
     const competencies = isPerson && data && data.extra && Array.isArray(data.extra.competencies)
       ? data.extra.competencies.filter(Boolean)
       : [];
+    const pubDate = !isPerson && data && data.extra
+      ? formatListPubDate(data.extra)
+      : '';
+    const pubSubtitle = !isPerson && data && data.extra && data.extra.short_subtitle
+      ? String(data.extra.short_subtitle).trim()
+      : '';
+    const pubRubrics = !isPerson && data && data.extra && Array.isArray(data.extra.rubrics)
+      ? data.extra.rubrics.filter(Boolean).slice(0, 3)
+      : [];
     const simPct = data && data.similarity && data.similarity.score_pct != null
       ? Math.round(Number(data.similarity.score_pct))
       : null;
     return (
       <div className={`wrap-list-item__description${isPerson ? ' wrap-list-item__description--person' : ''}`}>
+        {!isPerson && (pubDate || pubRubrics.length > 0) && (
+          <div className="ex-pub-list-meta">
+            {pubDate && <time className="ex-pub-list-date">{pubDate}</time>}
+            {pubRubrics.map((rubric, rIdx) => (
+              <span className="ex-pub-list-rubric" key={rIdx}>{rubric}</span>
+            ))}
+          </div>
+        )}
         <a
           href={url}
           target={isRedirect ? '_blank' : '_self'}
@@ -272,6 +307,9 @@ const ListItemMixin = (Base) => class extends Base {
             )}
           </h4>
         </a>
+        {!isPerson && pubSubtitle && (
+          <p className="ex-pub-list-lead">{pubSubtitle}</p>
+        )}
         {(position || stageBadge) && (
           <div className="ex-person-meta-row">
             {position && <span className="ex-person-position">{position}</span>}
