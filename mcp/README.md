@@ -18,7 +18,7 @@
   6. `edw_pivot` — server-side 1D/2D cross-tabulation (`rows × cols`, optional `group_by` / `alike` deduplication) with `overlapping` vs `mutually_exclusive` axis metadata.
   7. `edw_analytics_workspace` — launches the interactive chart/heatmap/similarity side-panel (`ui://edw-mcp/analytics.html`); automatically suppressed when `EDW_HEADLESS=1`.
 - **4 universal managed CRUD & semantic write tools** *(enabled when `EDW_MCP_ALLOW_WRITES=1`, enforced by server-side `EDW_REST` permissions / `write_backend`)*:
-  8. `edw_save_datamart` — create or update declarative `DataMart` projections (including `source_mart` inheritance, boolean `NOT` `exclude_terms`, and `relations_spec`) with instant `preview_count`.
+  8. `edw_save_datamart` — create or update declarative `DataMart` projections (including `source_mart` inheritance, boolean `NOT` `exclude_terms`, `relations_spec`, and reversible deactivation via `action="update", active=false`) with instant `preview_count`.
   9. `edw_delete_datamart` — delete custom/agent-owned `DataMart` views (`confirm=true`).
   10. `edw_manage_term` — create, update, or delete custom `Term` classifier axes and tags (`OR`/`XOR`/`AND`, `characteristic`/`mark`/`relation`).
   11. `edw_tag_entities` — batch tag/untag entities (`add_terms`, `remove_terms`, optional `expand_group_by` group expansion), set `characteristics`/`marks`/`relations`, and create/delete base `Entity` records within an authorized `DataMart`.
@@ -58,6 +58,7 @@ PYTHONPATH=/path/to/django-edw/mcp python3 -m edw_mcp.server
 | `EDW_MCP_PROFILE` | `full` | Role-scoped tool projection (`full`, `webmaster`, `journalist`, `analyst`), enforced at both `tools/list` and `tools/call`. |
 | `EDW_MCP_TOOLS_ALLOWLIST` | *(empty)* | Optional explicit comma-separated tool allowlist overriding profile defaults. |
 | `EDW_MCP_EXTENSIONS` | *(empty)* | Comma-separated Tier-2 Python packages exposing `register_extension(server, client)` or `register_tools(server, client)`. |
+| `EDW_MCP_CLIENT_NAME` | *(local hostname)* | Optional node identifier sent in `User-Agent: edw-mcp/0.2.0 (node=<name>)` for server-side audit attribution. |
 
 ---
 

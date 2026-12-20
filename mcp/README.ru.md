@@ -18,7 +18,7 @@
   6. `edw_pivot` — серверная 1D/2D-кросс-табуляция (`rows × cols`, с поддержкой дедупликации `group_by` / `alike`) и контролем семантики осей (`overlapping` vs `mutually_exclusive`).
   7. `edw_analytics_workspace` — вызов интерактивной панели графиков, тепловых карт и ранжирования близости (`ui://edw-mcp/analytics.html`); автоматически скрывается при `EDW_HEADLESS=1`.
 - **4 универсальных инструмента управляемого CRUD и семантической разметки** *(активны при `EDW_MCP_ALLOW_WRITES=1`, права контролируются на сервере политикой `EDW_REST` / `write_backend`)*:
-  8. `edw_save_datamart` — создание и обновление декларативных витрин `DataMart` (наследование `source_mart`, исключения `NOT` `exclude_terms`, `relations_spec`) с мгновенным `preview_count`.
+  8. `edw_save_datamart` — создание и обновление декларативных витрин `DataMart` (наследование `source_mart`, исключения `NOT` `exclude_terms`, `relations_spec`, обратимое снятие с активности `action="update", active=false`) с мгновенным `preview_count`.
   9. `edw_delete_datamart` — удаление пользовательских/агентских витрин (`confirm=true`).
   10. `edw_manage_term` — создание, обновление и удаление прикладных осей и тегов `Term` (`OR`/`XOR`/`AND`, `characteristic`/`mark`/`relation`).
   11. `edw_tag_entities` — пакетная привязка/снятие тегов (`add_terms`, `remove_terms`, опция `expand_group_by` для разметки всех участников группы), запись `characteristics`/`marks`/`relations` и CRUD базовых `Entity` внутри разрешённой витрины.
@@ -58,6 +58,7 @@ PYTHONPATH=/path/to/django-edw/mcp python3 -m edw_mcp.server
 | `EDW_MCP_PROFILE` | `full` | Ролевая проекция инструментов (`full`, `webmaster`, `journalist`, `analyst`), контролируемая на `tools/list` и `tools/call`. |
 | `EDW_MCP_TOOLS_ALLOWLIST` | *(пусто)* | Необязательный явный белый список имён инструментов через запятую. |
 | `EDW_MCP_EXTENSIONS` | *(пусто)* | Список доменных Python-пакетов Уровня 2 через запятую (`register_extension` / `register_tools`). |
+| `EDW_MCP_CLIENT_NAME` | *(имя хоста)* | Необязательный тег узла для `User-Agent: edw-mcp/0.2.0 (node=<name>)` в серверных журналах аудита. |
 
 ---
 
