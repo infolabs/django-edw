@@ -150,6 +150,14 @@ class EdwClient:
         token = base64.b64encode(f"{self.username}:{self.password}".encode("utf-8")).decode("ascii")
         return f"Basic {token}"
 
+    @staticmethod
+    def _client_node_tag() -> str:
+        import re
+        import socket
+
+        raw = (os.environ.get("EDW_MCP_CLIENT_NAME") or socket.gethostname().split(".")[0] or "mcp").strip()
+        return re.sub(r"[^A-Za-z0-9._-]+", "-", raw).strip("-")[:24] or "mcp"
+
     def get_json(
         self,
         path: str,
@@ -170,7 +178,7 @@ class EdwClient:
 
         headers = {
             "Accept": "application/json",
-            "User-Agent": "edw-mcp/0.2.0",
+            "User-Agent": f"edw-mcp/0.2.0 (node={self._client_node_tag()})",
         }
         auth = self._auth_header()
         if auth:
@@ -232,7 +240,7 @@ class EdwClient:
 
         headers = {
             "Accept": "application/json",
-            "User-Agent": "edw-mcp/0.2.0",
+            "User-Agent": f"edw-mcp/0.2.0 (node={self._client_node_tag()})",
         }
         raw_body: bytes | None = None
         if body is not None:
