@@ -13,6 +13,23 @@ function formatAttrDisplayUrl(rawValue) {
   }
 }
 
+function formatTilePubDate(extra) {
+  if (!extra || typeof extra !== 'object')
+    return '';
+  if (extra.published_date_display)
+    return String(extra.published_date_display).trim();
+  if (!extra.published_at)
+    return '';
+  try {
+    const dt = new Date(extra.published_at);
+    if (Number.isNaN(dt.getTime()))
+      return '';
+    return dt.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).replace(/\s*г\.$/, '');
+  } catch (_e) {
+    return '';
+  }
+}
+
 function renderAttrValue(child) {
   const vals = Array.isArray(child.values) ? child.values : [];
   if (vals.length === 1) {
@@ -277,6 +294,14 @@ const TileItemMixin = (Base) => class extends Base {
     const visibleTags = stageMeta.items.slice(0, 3);
     const hiddenTags = stageMeta.items.slice(3);
     const hasStageTags = isPerson && visibleTags.length > 0;
+    const pubDate = !isPerson && data && data.extra ? formatTilePubDate(data.extra) : '';
+    const pubSubtitle = !isPerson && data && data.extra && data.extra.short_subtitle
+      ? String(data.extra.short_subtitle).trim()
+      : '';
+    const pubRubrics = !isPerson && data && data.extra && Array.isArray(data.extra.rubrics)
+      ? data.extra.rubrics.filter(Boolean).slice(0, 2)
+      : [];
+    const hasPubMeta = !isPerson && Boolean(pubDate || pubRubrics.length > 0 || pubSubtitle);
     return (
       <div className={`ex-wrap-action${isPerson ? ' ex-wrap-action--person' : ''}`}>
         <div className={`ex-media-stage${hasStageTags ? ' has-person-tags' : ''}`}>
@@ -326,20 +351,49 @@ const TileItemMixin = (Base) => class extends Base {
             ))}
           </ul>
         )}
-        <div className="ex-wrap-title">
-          <h4 className="ex-title">
-            <a
-              href={url}
-              target={isRedirect ? '_blank' : '_self'}
-              rel={isRedirect ? 'noopener noreferrer' : undefined}
-              title={title}
-            >
-              {title}
-              {data && data.similarity && data.similarity.score_pct != null && (
-                <span className="ex-similarity-badge">{` ${Math.round(Number(data.similarity.score_pct))}%`}</span>
+        <div className={`ex-wrap-title${hasPubMeta ? ' ex-wrap-title--rich' : ''}`}>
+          {!isPerson ? (
+            <div className="ex-pub-tile-body">
+              {(pubDate || pubRubrics.length > 0) && (
+                <div className="ex-pub-tile-meta">
+                  {pubRubrics.slice(0, 1).map((rubric, rIdx) => (
+                    <span className="ex-pub-tile-rubric" key={rIdx}>{rubric}</span>
+                  ))}
+                  {pubDate && <time className="ex-pub-tile-date">{pubDate}</time>}
+                </div>
               )}
-            </a>
-          </h4>
+              <h4 className="ex-title">
+                <a
+                  href={url}
+                  target={isRedirect ? '_blank' : '_self'}
+                  rel={isRedirect ? 'noopener noreferrer' : undefined}
+                  title={title}
+                >
+                  {title}
+                  {data && data.similarity && data.similarity.score_pct != null && (
+                    <span className="ex-similarity-badge">{` ${Math.round(Number(data.similarity.score_pct))}%`}</span>
+                  )}
+                </a>
+              </h4>
+              {pubSubtitle && (
+                <p className="ex-pub-tile-lead">{pubSubtitle}</p>
+              )}
+            </div>
+          ) : (
+            <h4 className="ex-title">
+              <a
+                href={url}
+                target={isRedirect ? '_blank' : '_self'}
+                rel={isRedirect ? 'noopener noreferrer' : undefined}
+                title={title}
+              >
+                {title}
+                {data && data.similarity && data.similarity.score_pct != null && (
+                  <span className="ex-similarity-badge">{` ${Math.round(Number(data.similarity.score_pct))}%`}</span>
+                )}
+              </a>
+            </h4>
+          )}
           {position && <div className="ex-person-position">{position}</div>}
           {shortBio && <p className="ex-person-bio">{shortBio}</p>}
           {hasStageTags && (
