@@ -75,8 +75,9 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
         marts, raw_bytes = client.list_datamarts(search=search)
         lines = [f"Доступные витрины данных EDW ({len(marts)}):"]
         for m in marts:
+            inactive_badge = " *(неактивна)*" if m.get("active") is False else ""
             lines.append(
-                f"- `{m.get('slug')}` (`id={m.get('id')}`, path=`{m.get('path')}`) — **{m.get('name')}**"
+                f"- `{m.get('slug')}` (`id={m.get('id')}`, path=`{m.get('path')}`) — **{m.get('name')}**{inactive_badge}"
             )
         body = "\n".join(lines)
         metrics = compute_graft_telemetry(
@@ -1089,9 +1090,11 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                 preview_count = None
 
         verb_ru = "Создана" if action == "create" else "Обновлена"
+        active_flag = saved_dict.get("active", payload.get("active", True))
+        active_txt = "активна (`active=true`)" if active_flag is not False else "неактивна (`active=false`)"
         lines = [
             f"{verb_ru} витрина данных **{saved_dict.get('name') or name}** (`slug={dm_slug}`, `id={dm_id}`):",
-            f"- Путь: `{saved_dict.get('path') or dm_slug}`",
+            f"- Путь: `{saved_dict.get('path') or dm_slug}` · Статус: **{active_txt}**",
             f"- Включено терминов: `{len(saved_dict.get('terms') or pos_ids)}` · Исключено (NOT): `{len(saved_dict.get('exclude_terms') or excl_ids)}`",
         ]
         if preview_count is not None:
