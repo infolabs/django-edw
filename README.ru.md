@@ -25,21 +25,21 @@ flowchart LR
         T --> DM
     end
 
-    subgraph API["Django 6.1 + DRF 3.18 (Политика EDW_REST)"]
-        REST["Фасетные списки, управляемый CRUD и Bulk API\n/edw/api/data-marts/ · /terms/ · /entities/"]
-        PIVOT["Серверная аналитика и близость\n/pivot/ · /facet-counts/ · /similar/"]
-        SCOPE["Zero-Trust хуки и write_backend\n*_queryset_filter и data_mart_principal_scope"]
+    subgraph API["Django 6.1 + DRF 3.18 + edw.ai (Ядро и политика EDW_REST)"]
+        REST["Фасетные списки, управляемый CRUD и Bulk API · /data-marts/ · /terms/ · /entities/"]
+        PIVOT["Серверная аналитика и близость · /pivot/ · /facet-counts/ · /similar/"]
+        S1["Нейро-символьный ИИ edw.ai · Laya-EDW-S1 ONNX · flat · cascade · hybrid_rerank"]
+        SCOPE["Zero-Trust хуки, Zero-PII скрабберы и write_backend"]
     end
 
     subgraph Consumers["Потребители (Люди и ИИ-агенты)"]
-        UI["Веб-портал, Modern Admin (S1) и React 18 UI"]
-        MCP["edw-mcp («Graft для EDW»)\n14 базовых тулов (Read + CRUD + S1) + MCP App UI"]
-        S1["edw.ai (System-One Laya ONNX)\nflat · cascade · hybrid_rerank · Hot-Swap"]
-        EXT["Доменные расширения Уровня 2\n(EDW_MCP_EXTENSIONS)"]
+        UI["Веб-портал, Modern Admin (S1) и React 18/19 UI"]
+        MCP["edw-mcp («Graft для EDW») · 14 базовых тулов (Read + CRUD + S1) + MCP App UI"]
+        EXT["Доменные расширения Уровня 2 · edw-publisher · GoGen MDM"]
     end
 
     DM --> SCOPE --> REST & PIVOT
-    T --> S1 --> REST
+    E & T --> S1 --> REST & MCP
     REST & PIVOT --> UI
     REST & PIVOT --> MCP
     MCP <--> EXT

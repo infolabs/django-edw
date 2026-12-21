@@ -25,21 +25,21 @@ flowchart LR
         T --> DM
     end
 
-    subgraph API["Django 6.1 + DRF 3.18 (EDW_REST Policy)"]
-        REST["Faceted List, Managed CRUD & Bulk API\n/edw/api/data-marts/ · /terms/ · /entities/"]
-        PIVOT["Server-Side Analytics & Similarity\n/pivot/ · /facet-counts/ · /similar/"]
-        SCOPE["Zero-Trust Hooks & write_backend\n*_queryset_filter & data_mart_principal_scope"]
+    subgraph API["Django 6.1 + DRF 3.18 + edw.ai (Core & EDW_REST Policy)"]
+        REST["Faceted List, Managed CRUD & Bulk API · /data-marts/ · /terms/ · /entities/"]
+        PIVOT["Server-Side Analytics & Similarity · /pivot/ · /facet-counts/ · /similar/"]
+        S1["Neuro-Symbolic AI edw.ai · Laya-EDW-S1 ONNX · flat · cascade · hybrid_rerank"]
+        SCOPE["Zero-Trust Hooks, Zero-PII Scrubbers & write_backend"]
     end
 
     subgraph Consumers["Human & AI Consumers"]
-        UI["Portal, Modern Admin (S1) & React 18 UI"]
-        MCP["edw-mcp ('Graft for EDW')\n14 Core Tools (Read + CRUD + S1) + MCP App UI"]
-        S1["edw.ai (System-One Laya ONNX)\nflat · cascade · hybrid_rerank · Hot-Swap"]
-        EXT["Tier-2 Domain Extensions\n(EDW_MCP_EXTENSIONS)"]
+        UI["Portal, Modern Admin (S1) & React 18/19 UI"]
+        MCP["edw-mcp ('Graft for EDW') · 14 Core Tools (Read + CRUD + S1) + MCP App UI"]
+        EXT["Tier-2 Domain Extensions · edw-publisher · GoGen MDM"]
     end
 
     DM --> SCOPE --> REST & PIVOT
-    T --> S1 --> REST
+    E & T --> S1 --> REST & MCP
     REST & PIVOT --> UI
     REST & PIVOT --> MCP
     MCP <--> EXT
