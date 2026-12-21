@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
@@ -126,9 +127,16 @@ def analyze_state(
         except Exception as exc:
             log.warning("EDW_AI routing_resolver error: %s", exc)
 
+    worker_name = ""
+    if ev["backend"] in ("laya_worker_onnx", "laya_worker", "pull_worker"):
+        hb = cache.get(backends.WORKER_HEARTBEAT_KEY)
+        if isinstance(hb, dict) and hb.get("worker"):
+            worker_name = str(hb["worker"])
+
     return {
         "entity_id": ent_id,
         "backend": ev["backend"],
+        "worker": worker_name,
         "model": ev["model"],
         "latency_ms": ev["latency_ms"],
         "waves": ev["waves"],

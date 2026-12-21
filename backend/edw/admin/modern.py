@@ -191,13 +191,16 @@ def build_working_terms_context(selected_editable_ids: set[int], system_tids: li
     for t in ordered_tree_terms:
         flags = int(t.system_flags or 0)
         attrs = int(t.attributes or 0)
+        parent_obj = tree_nodes_by_id.get(t.parent_id) if t.parent_id else None
+        parent_attrs = int(parent_obj.attributes or 0) if parent_obj is not None else 0
+        own_badge_attrs = attrs & ~parent_attrs
         selectable = bool(t.active and (flags & EXTERNAL_TAGGING_FLAG) == 0)
         attr_badges = []
-        if attrs & 1:
+        if own_badge_attrs & 1:
             attr_badges.append("Характеристика")
-        if attrs & 2:
+        if own_badge_attrs & 2:
             attr_badges.append("Метка")
-        if attrs & 4:
+        if own_badge_attrs & 4:
             attr_badges.append("Отношение")
         nd = {
             "id": t.pk,

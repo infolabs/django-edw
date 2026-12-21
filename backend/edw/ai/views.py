@@ -70,15 +70,21 @@ def _check_can_change_entity(user: Any, entity: Any) -> bool:
     return bool(user.has_perm(perm) or user.has_perm(base_perm))
 
 
+def _get_entity_base_or_404(pk: int) -> Any:
+    from edw.models.entity import EntityModel
+
+    non_poly = getattr(EntityModel.objects, "non_polymorphic", None)
+    base_qs = non_poly() if callable(non_poly) else EntityModel.objects.all()
+    return get_object_or_404(base_qs, pk=pk)
+
+
 class EntityAnalyzeView(EdwAiBaseAPIView):
     """`POST /edw/api/ai/analyze/<pk>/` — Zero-PII System-One analysis of an existing `Entity`."""
 
     def post(self, request, pk: int):
         if not _check_can_use_ai(request.user):
             return Response({"detail": "Недостаточно прав для запуска S1-анализа."}, status=status.HTTP_403_FORBIDDEN)
-        from edw.models.entity import EntityModel
-
-        ent = get_object_or_404(EntityModel, pk=pk)
+        ent = _get_entity_base_or_404(pk)
         if not _check_can_analyze_entity(request, ent):
             return Response({"detail": "Объект вне разрешённой области доступа S1-анализа."}, status=status.HTTP_403_FORBIDDEN)
         body = request.data if isinstance(request.data, dict) else {}
@@ -111,11 +117,11 @@ class EntityApplyView(EdwAiBaseAPIView):
     def post(self, request, pk: int):
         if not _check_can_use_ai(request.user):
             return Response({"detail": "Недостаточно прав для запуска S1-разметки."}, status=status.HTTP_403_FORBIDDEN)
-        from edw.models.entity import EntityModel
-
-        ent = get_object_or_404(EntityModel, pk=pk)
+        ent = _get_entity_base_or_404(pk)
+        if not _check_can_analyze_entity(request, ent):
+            return Response({"detail": "Нет права редактирования объекта."}, status=status.HTTP_403_FORBIDDEN)
         real = ent.get_real_instance() if hasattr(ent, "get_real_instance") else ent
-        if not _check_can_analyze_entity(request, real) or not _check_can_change_entity(request.user, real):
+        if not _check_can_change_entity(request.user, real):
             return Response({"detail": "Нет права редактирования объекта."}, status=status.HTTP_403_FORBIDDEN)
 
         body = request.data if isinstance(request.data, dict) else {}
@@ -146,9 +152,7 @@ class EntityEnqueueView(EdwAiBaseAPIView):
     def post(self, request, pk: int):
         if not _check_can_use_ai(request.user):
             return Response({"detail": "Недостаточно прав."}, status=status.HTTP_403_FORBIDDEN)
-        from edw.models.entity import EntityModel
-
-        ent = get_object_or_404(EntityModel, pk=pk)
+        ent = _get_entity_base_or_404(pk)
         if not _check_can_analyze_entity(request, ent):
             return Response({"detail": "Объект вне разрешённой области доступа S1-анализа."}, status=status.HTTP_403_FORBIDDEN)
         body = request.data if isinstance(request.data, dict) else {}
