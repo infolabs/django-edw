@@ -9,7 +9,23 @@ and MCP `System-Two` co-processor endpoints.
 from __future__ import annotations
 
 from .protocol import Answer, DecisionBackend, DecisionResult, Question, canonicalize_s1_payload
-from .scrubbers import BaseScrubber, CompositeScrubber, DefaultContactScrubber, get_scrubber, scrub_state
+
+_SCRUBBER_EXPORTS = {
+    "BaseScrubber",
+    "CompositeScrubber",
+    "DefaultContactScrubber",
+    "get_scrubber",
+    "scrub_state",
+}
+
+
+def __getattr__(name: str):
+    if name in _SCRUBBER_EXPORTS:
+        from . import scrubbers
+
+        return getattr(scrubbers, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "Answer",
