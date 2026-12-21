@@ -494,10 +494,8 @@ class EntityFilter(BaseEntityFilter):
                 cleaned_relations_subjects = {}
                 for rel_id, subj_ids in self.data_mart_relations_subjects.items():
                     if subj_ids:
-                        cleaned_subj_ids = list(set(self.subj_ids) & set(subj_ids))
-                        if not cleaned_subj_ids:
-                            cleaned_subj_ids = subj_ids
-                        cleaned_relations_subjects[rel_id] = cleaned_subj_ids
+                        cleaned_subj_ids = sorted(set(self.subj_ids) & set(subj_ids))
+                        cleaned_relations_subjects[rel_id] = cleaned_subj_ids if cleaned_subj_ids else None
                     else:
                         cleaned_relations_subjects[rel_id] = self.subj_ids
                 return cleaned_relations_subjects

@@ -25,6 +25,13 @@ import re
 from django import forms
 from django.conf import settings
 from django.contrib import admin, messages
+try:
+    from django.contrib.admin.options import ActionLocation as _AdminActionLocation
+
+    _DEFAULT_ACTION_LOCATION = _AdminActionLocation.CHANGE_LIST
+except ImportError:  # Django < 6.1
+    _AdminActionLocation = None
+    _DEFAULT_ACTION_LOCATION = None
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import transaction
@@ -39,6 +46,8 @@ from polymorphic.admin import (
     PolymorphicChildModelFilter,
     PolymorphicParentModelAdmin,
 )
+
+from edw import settings as edw_settings
 
 EXTERNAL_TAGGING_FLAG = 32  # TermModel.system_flags.external_tagging_restriction (1 << 5)
 ATTR_CHAR_OR_MARK = 3       # is_characteristic (1) | is_mark (2)
@@ -251,6 +260,7 @@ class EdwWorkingTermsWidget(forms.Widget):
         super().__init__(attrs=attrs)
         self.system_term_ids: list[int] = []
         self.allow_xor_multiselect: bool = False
+        self.entity_instance = None
 
     def value_from_datadict(self, data, files, name):
         if hasattr(data, "getlist"):
@@ -278,6 +288,14 @@ class EdwWorkingTermsWidget(forms.Widget):
         selected_ids.sort()
 
         tree_ctx = build_working_terms_context(set(selected_ids), self.system_term_ids)
+        s1_enabled = bool(edw_settings.get_ai_setting("enabled", False))
+        s1_analyze_url = ""
+        if s1_enabled:
+            try:
+                s1_analyze_url = reverse("edw:edw-ai-analyze-draft")
+            except Exception:
+                s1_analyze_url = "/edw/api/ai/analyze-draft/"
+        ent_pk = getattr(self.entity_instance, "pk", None) if self.entity_instance is not None else None
         return render_to_string(
             "edw/admin/modern/widgets/working_terms_widget.html",
             {
@@ -285,6 +303,9 @@ class EdwWorkingTermsWidget(forms.Widget):
                 "selected_ids": selected_ids,
                 "selected_json": json.dumps(selected_ids),
                 "allow_xor_multiselect": bool(self.allow_xor_multiselect),
+                "s1_enabled": s1_enabled,
+                "s1_analyze_url": s1_analyze_url,
+                "entity_id": ent_pk or "",
                 "system_term_groups": tree_ctx["system_groups"],
                 "system_term_count": tree_ctx["system_count"],
                 "config_json": _safe_json({"working_term_tree": tree_ctx["working_roots"]}),
@@ -749,6 +770,7 @@ class EntityWorkingTermsFormMixin(forms.ModelForm):
         field.allow_xor_multiselect = bool(self.allow_xor_working_terms)
         field.widget.system_term_ids = system_ids
         field.widget.allow_xor_multiselect = bool(self.allow_xor_working_terms)
+        field.widget.entity_instance = self.instance
 
         attrs_field = self.fields["edw_attributes"]
         attrs_data = load_entity_edw_attributes(self.instance)
@@ -1560,9 +1582,12 @@ _POLYMORPHIC_SEARCH_CANDIDATE_FIELDS = (
 )
 
 
-class ModernEntityParentAdmin(EntityBulkActionsMixin, PolymorphicParentModelAdmin):
+from edw.ai.admin import S1BulkAutoTagMixin
+
+
+class ModernEntityParentAdmin(S1BulkAutoTagMixin, EntityBulkActionsMixin, PolymorphicParentModelAdmin):
     """Modern EntityAdmin mounting terms-tree/ & relation-lookup/ endpoints, GoGen sidebar filters,
-    polymorphic child search, and all 7 GoGen MDM bulk operations.
+    polymorphic child search, System-One (`Laya S1`) bulk autotagging, and all 7 GoGen MDM bulk operations.
     """
 
     show_facets = admin.ShowFacets.NEVER
@@ -1575,8 +1600,17 @@ class ModernEntityParentAdmin(EntityBulkActionsMixin, PolymorphicParentModelAdmi
         EntityRelationListFilter,
     )
     search_fields = ("=id",)
-    actions = (*EntityBulkActionsMixin.EDW_BULK_ACTIONS,)
+    actions = (*EntityBulkActionsMixin.EDW_BULK_ACTIONS, "bulk_ai_autotag_entities")
     list_per_page = 100
+
+    def get_actions(self, request, action_location=_DEFAULT_ACTION_LOCATION):
+        if _AdminActionLocation is not None:
+            actions = super().get_actions(request, action_location=action_location)
+        else:
+            actions = super().get_actions(request)
+        if not edw_settings.get_ai_setting("enabled", False):
+            actions.pop("bulk_ai_autotag_entities", None)
+        return actions
 
     @property
     def media(self):
@@ -1668,15 +1702,24 @@ class ModernEntityParentAdmin(EntityBulkActionsMixin, PolymorphicParentModelAdmi
         return real._meta.verbose_name
 
 
-class ModernEntityChildAdmin(EntityBulkActionsMixin, PolymorphicChildModelAdmin):
+class ModernEntityChildAdmin(S1BulkAutoTagMixin, EntityBulkActionsMixin, PolymorphicChildModelAdmin):
     """Base PolymorphicChildModelAdmin equipping every Entity child with GoGen's Working Term Tree,
-    interactive Marks/Relations/DataMarts card widgets, semantic sidebar filters, and 7 EDW bulk actions.
+    interactive Marks/Relations/DataMarts card widgets, semantic sidebar filters, S1 autotagging, and 7 EDW bulk actions.
     """
 
     show_in_index = True
     show_facets = admin.ShowFacets.NEVER
     allow_xor_working_terms: bool = False
-    actions = (*EntityBulkActionsMixin.EDW_BULK_ACTIONS,)
+    actions = (*EntityBulkActionsMixin.EDW_BULK_ACTIONS, "bulk_ai_autotag_entities")
+
+    def get_actions(self, request, action_location=_DEFAULT_ACTION_LOCATION):
+        if _AdminActionLocation is not None:
+            actions = super().get_actions(request, action_location=action_location)
+        else:
+            actions = super().get_actions(request)
+        if not edw_settings.get_ai_setting("enabled", False):
+            actions.pop("bulk_ai_autotag_entities", None)
+        return actions
 
     @property
     def media(self):
@@ -1711,7 +1754,7 @@ class ModernEntityChildAdmin(EntityBulkActionsMixin, PolymorphicChildModelAdmin)
         return tuple(fieldsets)
 
     def get_form(self, request, obj=None, change=False, **kwargs):
-        base_form = self.form
+        base_form = kwargs.get("form") or self.form
         if not issubclass(base_form, EntityWorkingTermsFormMixin):
             meta_cls = getattr(base_form, "Meta", None)
             base_exclude = tuple(getattr(meta_cls, "exclude", None) or ())

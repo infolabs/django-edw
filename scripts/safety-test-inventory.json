@@ -204,6 +204,17 @@
       ],
       "settings": "edw_runtime_settings"
     },
+    "runtime_tests_ai": {
+      "cases": [
+        "runtime_tests_ai.test_edw_ai::test_cascade_deep_mptt_beam_traversal_and_specificity_normalization",
+        "runtime_tests_ai.test_edw_ai::test_flat_xor_and_or_compile_apply_and_gold_dataset_export",
+        "runtime_tests_ai.test_edw_ai::test_hybrid_rerank_with_paired_negation_polarity_and_family_filter",
+        "runtime_tests_ai.test_edw_ai::test_pull_worker_roundtrip_double_buffer_hot_swap_and_regression_gate_rollback",
+        "runtime_tests_ai.test_edw_ai::test_rest_api_endpoints_and_edw_autotag_s1_command",
+        "runtime_tests_ai.test_edw_ai::test_zero_pii_contact_and_custom_domain_scrubber_chain"
+      ],
+      "settings": "ai_settings"
+    },
     "runtime_tests_attachments": {
       "cases": [
         "runtime_tests_attachments.test_entity_attachments::test_dangerous_extensions_disguised_html_bad_magic_bytes_and_oversize_rejected",

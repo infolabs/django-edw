@@ -249,6 +249,166 @@
         treeContainer.querySelectorAll('.edw-tree-toggle').forEach(function (b) { b.textContent = '▸'; });
       });
     }
+
+    // Native System-One (Laya S1) live autotagger toolbar button when EDW_AI['enabled'] is active
+    // and no domain-specific block drafter (#edwpub-ai-form-meta) overrides it.
+    const toolbar = widget.querySelector('.edw-tree-toolbar');
+    if (
+      widget.dataset.s1Enabled === '1' &&
+      toolbar &&
+      !document.getElementById('edwpub-ai-form-meta') &&
+      widget.dataset.s1AutotagMounted !== '1'
+    ) {
+      widget.dataset.s1AutotagMounted = '1';
+      const analyzeUrl = widget.dataset.s1AnalyzeUrl || '/edw/api/ai/analyze-draft/';
+      const entityId = widget.dataset.entityId || '';
+
+      const s1Btn = document.createElement('button');
+      s1Btn.type = 'button';
+      s1Btn.className = 'edw-btn-mini edw-s1-autotag-btn';
+      s1Btn.textContent = '✨ Авторазметка ИИ (S1)';
+
+      const undoBtn = document.createElement('button');
+      undoBtn.type = 'button';
+      undoBtn.className = 'edw-btn-mini';
+      undoBtn.textContent = '↩ Отменить';
+      undoBtn.hidden = true;
+
+      const s1Status = document.createElement('span');
+      s1Status.className = 'edw-s1-status';
+
+      if (treeCounter) {
+        toolbar.insertBefore(s1Btn, treeCounter);
+        toolbar.insertBefore(undoBtn, treeCounter);
+        toolbar.insertBefore(s1Status, treeCounter);
+      } else {
+        toolbar.appendChild(s1Btn);
+        toolbar.appendChild(undoBtn);
+        toolbar.appendChild(s1Status);
+      }
+
+      let prevCheckedSnapshot = null;
+
+      function getCsrf() {
+        const inp = document.querySelector('input[name="csrfmiddlewaretoken"]');
+        if (inp && inp.value) return inp.value;
+        const m = document.cookie.match(/(?:^|;\s*)[A-Za-z0-9_]*csrftoken=([^;]+)/);
+        return m ? decodeURIComponent(m[1]) : '';
+      }
+
+      function readFormField(names) {
+        for (let i = 0; i < names.length; i += 1) {
+          const el = document.getElementById('id_' + names[i]);
+          if (el && typeof el.value === 'string' && el.value.trim()) {
+            return el.value.trim();
+          }
+        }
+        return '';
+      }
+
+      function expandAncestors(cb) {
+        let cur = cb ? cb.closest('ul.edw-tree-children') : null;
+        while (cur) {
+          if (cur.hidden) {
+            cur.hidden = false;
+            const parentLi = cur.parentElement;
+            const toggle = parentLi ? parentLi.querySelector(':scope > .edw-tree-row > .edw-tree-toggle') : null;
+            if (toggle) toggle.textContent = '▾';
+          }
+          cur = cur.parentElement ? cur.parentElement.closest('ul.edw-tree-children') : null;
+        }
+      }
+
+      function clearAiBadges() {
+        treeContainer.querySelectorAll('.edw-s1-badge').forEach(function (b) { b.remove(); });
+      }
+
+      undoBtn.addEventListener('click', function () {
+        if (!prevCheckedSnapshot) return;
+        clearAiBadges();
+        checkboxById.forEach(function (cb, tid) {
+          const want = prevCheckedSnapshot.has(tid);
+          if (cb.checked !== want) {
+            cb.checked = want;
+            cb.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        });
+        undoBtn.hidden = true;
+        s1Status.textContent = 'Авторазметка отменена.';
+      });
+
+      s1Btn.addEventListener('click', async function () {
+        if (s1Btn.disabled) return;
+        const payload = {
+          entity_id: entityId || null,
+          title: readFormField(['title', 'name', 'entity_name']),
+          subtitle: readFormField(['subtitle', 'position_title', 'short_name', 'code']),
+          lead: readFormField(['lead', 'headline', 'short_description', 'summary']),
+          text: readFormField(['text', 'description', 'content', 'body', 'bio', 'notes']),
+        };
+        if (!payload.entity_id && !payload.title && !payload.lead && !payload.text) {
+          s1Status.textContent = 'Сначала заполните название или описание объекта.';
+          return;
+        }
+        prevCheckedSnapshot = new Set(selectedTerms);
+        s1Btn.disabled = true;
+        s1Btn.textContent = '⏳ Идёт S1-разметка…';
+        s1Status.textContent = '';
+
+        try {
+          const resp = await fetch(analyzeUrl, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'X-CSRFToken': getCsrf(),
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: JSON.stringify(payload),
+          });
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          const report = await resp.json();
+          clearAiBadges();
+          if (treeSearch && treeSearch.value) {
+            treeSearch.value = '';
+            filterTree('');
+          }
+          const accepted = (report.terms || []).filter(function (t) { return t && t.accepted; }).slice().reverse();
+          let added = 0;
+          accepted.forEach(function (t) {
+            const tid = Number(t.term_id);
+            const cb = checkboxById.get(tid);
+            if (!cb) return;
+            const wasChecked = prevCheckedSnapshot.has(tid);
+            expandAncestors(cb);
+            if (!cb.checked) {
+              cb.checked = true;
+              cb.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            if (cb.checked) {
+              if (!wasChecked) added += 1;
+              const lbl = cb.closest('.edw-tree-label');
+              if (lbl) {
+                const b = document.createElement('span');
+                b.className = 'edw-badge edw-s1-badge';
+                b.textContent = (wasChecked ? '✓ S1 ' : '✨ S1 ') + Math.round((Number(t.confidence) || 0) * 100) + '%';
+                lbl.appendChild(b);
+              }
+            }
+          });
+          undoBtn.hidden = false;
+          s1Status.textContent =
+            (added > 0 ? ('+' + added + ' термин(ов)') : 'Новых отметок нет') +
+            ' · ' + (report.backend || 's1') +
+            (report.latency_ms != null ? (' · ' + Math.round(report.latency_ms) + ' мс') : '');
+        } catch (err) {
+          s1Status.textContent = 'Ошибка S1: ' + (err && err.message ? err.message : err);
+        } finally {
+          s1Btn.disabled = false;
+          s1Btn.textContent = '✨ Авторазметка ИИ (S1)';
+        }
+      });
+    }
   }
 
   function bootWorkingTermsWidgets() {

@@ -271,6 +271,9 @@ class EdwMcpTests(unittest.TestCase):
                 "edw_delete_datamart",
                 "edw_manage_term",
                 "edw_tag_entities",
+                "edw_s1_classify",
+                "edw_manage_s1_models",
+                "edw_export_s1_dataset",
             },
         )
 
@@ -765,7 +768,7 @@ class EdwMcpTests(unittest.TestCase):
 
         srv_journalist = create_server(client=fake, profile="journalist")
         j_names = {t.name for t in srv_journalist.visible_tools()}
-        self.assertEqual(j_names, {"edw_search_terms"})
+        self.assertEqual(j_names, {"edw_search_terms", "edw_s1_classify"})
 
     def test_mcp_initialize_exposes_server_instructions_for_agent_harnesses(self):
         fake = FakeEdwClient()
@@ -777,6 +780,137 @@ class EdwMcpTests(unittest.TestCase):
         self.assertIn("Правило 1", init_res["instructions"])
         self.assertIn("Правило 2", init_res["instructions"])
         self.assertLess(len(init_res["instructions"].encode("utf-8")), 32768)
+
+    def test_edw_s1_canonical_tools_and_dsh_strict_json_schemas(self):
+        fake = FakeEdwClient()
+        fake.s1_classify = lambda payload: (
+            {
+                "count": 1,
+                "mode": payload.get("mode") or "hybrid_rerank",
+                "backend": "laya_worker_onnx",
+                "model": "EagerBeager/laya-edw-s1@0.4.0-fp32",
+                "total_latency_ms": 62.4,
+                "results": [
+                    {
+                        "id": "case:101",
+                        "entity_kind": "clinicalcase",
+                        "entity_id": 101,
+                        "title": "Клинический случай #101",
+                        "accepted_terms": [
+                            {"term_id": 501, "slug": "hp-0001166", "name": "Арахнодактилия", "confidence": 0.93, "polarity": "present"},
+                            {"term_id": 601, "slug": "excl-hp-0001250", "name": "Исключено: Судороги", "confidence": 0.89, "polarity": "absent"},
+                        ],
+                        "missing_terms": [{"term_id": 501, "slug": "hp-0001166", "name": "Арахнодактилия", "confidence": 0.93}],
+                        "family_terms": [{"positive_term_id": 701, "slug": "hp-0003198", "name": "Миопатия", "confidence": 0.81}],
+                        "custom_answers": {"route_urgent": {"type": "noul", "noul": 0.12}},
+                    }
+                ],
+                "ontology_empty_description_terms": [],
+            },
+            2048,
+        )
+        fake.manage_s1_models = lambda payload: (
+            {
+                "desired_active_version": "s1-edw-v002",
+                "worker": {"online": True, "name": "gx102-s1", "active_model": "s1-edw-v002"},
+                "gold_cursor": {"new_gold_traces": 12, "total_gold_traces": 84},
+                "policy": {"gate_profile": "clinical_mdm", "auto_distill_threshold": 40, "auto_promote_on_gate": True},
+                "versions": [
+                    {
+                        "version_tag": "s1-edw-v002",
+                        "status": "active",
+                        "is_desired_active": True,
+                        "gate_passed": True,
+                        "choice_accuracy": 0.962,
+                        "ece": 0.021,
+                        "polarity_accuracy": 0.948,
+                        "gold_traces_count": 72,
+                    }
+                ],
+            },
+            1536,
+        )
+        fake.export_s1_dataset = lambda **kwargs: (
+            {
+                "summary": {
+                    "traces_total": 84,
+                    "paired_traces": 60,
+                    "gold_traces": 72,
+                    "mean_question_agreement": 0.934,
+                    "term_f1": 0.912,
+                    "routing_top1_agreement": 0.95,
+                    "exported_records": 72,
+                    "exported_by_kind": {"clinicalcase": 72},
+                    "total_hard_negatives": 9,
+                },
+                "records_count": 72,
+            },
+            1024,
+        )
+
+        srv = create_server(client=fake)
+        tools = srv.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})["result"]["tools"]
+        names = {t["name"] for t in tools}
+        self.assertIn("edw_s1_classify", names)
+        self.assertIn("edw_manage_s1_models", names)
+        self.assertIn("edw_export_s1_dataset", names)
+
+        # Verify strict DSH JSON Schema compatibility: no union types (`type: [...]`) and no untyped `items: {}`
+        def _assert_strict_schema(node, path=""):
+            if isinstance(node, dict):
+                tval = node.get("type")
+                self.assertFalse(isinstance(tval, list), f"Union type forbidden for DSH at {path}: {tval}")
+                if tval == "array":
+                    self.assertTrue(
+                        isinstance(node.get("items"), dict) and bool(node["items"].get("type")),
+                        f"Untyped array items forbidden for DSH at {path}: {node}",
+                    )
+                for k, v in node.items():
+                    _assert_strict_schema(v, f"{path}.{k}")
+            elif isinstance(node, list):
+                for idx, v in enumerate(node):
+                    _assert_strict_schema(v, f"{path}[{idx}]")
+
+        for t in tools:
+            _assert_strict_schema(t["inputSchema"], t["name"])
+
+        c_res = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "edw_s1_classify", "arguments": {"entity_id": 101, "mode": "hybrid_rerank"}},
+        })["result"]
+        self.assertFalse(c_res["isError"])
+        self.assertIn("hp-0001166", c_res["content"][0]["text"])
+        self.assertIn("telemetry", c_res["structuredContent"])
+
+        m_res = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "edw_manage_s1_models", "arguments": {"action": "status"}},
+        })["result"]
+        self.assertFalse(m_res["isError"])
+        self.assertIn("s1-edw-v002", m_res["content"][0]["text"])
+
+        # Analyst profile cannot trigger training on edw_manage_s1_models
+        srv_analyst = create_server(client=fake, profile="analyst")
+        blocked = srv_analyst.handle_message({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "edw_manage_s1_models", "arguments": {"action": "trigger_train"}},
+        })["result"]
+        self.assertTrue(blocked["isError"])
+
+        d_res = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {"name": "edw_export_s1_dataset", "arguments": {"only_gold": True}},
+        })["result"]
+        self.assertFalse(d_res["isError"])
+        self.assertEqual(d_res["structuredContent"]["summary"]["gold_traces"], 72)
 
 
 if __name__ == "__main__":

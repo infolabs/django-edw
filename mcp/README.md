@@ -22,6 +22,10 @@
   9. `edw_delete_datamart` — delete custom/agent-owned `DataMart` views (`confirm=true`).
   10. `edw_manage_term` — create, update, or delete custom `Term` classifier axes and tags (`OR`/`XOR`/`AND`, `characteristic`/`mark`/`relation`).
   11. `edw_tag_entities` — batch tag/untag entities (`add_terms`, `remove_terms`, optional `expand_group_by` group expansion), set `characteristics`/`marks`/`relations`, and create/delete base `Entity` records within an authorized `DataMart`.
+- **3 canonical Neuro-Symbolic System-One AI tools (`edw.ai` / `Laya ONNX`)**:
+  12. `edw_s1_classify` — universal & batch (up to 25 entities or raw texts) Zero-PII ontology classification across `Term` branches in `flat`, `cascade`, or `hybrid_rerank` mode (including 4-way `present` / `absent` / `family_or_history` / `not_applicable` polarity, ad-hoc `choice` / `noul` / `score` questions, routing, and empty-`Term.description` hints).
+  13. `edw_manage_s1_models` — inspect the `AIModelArtifact` ONNX model registry, `Gold` trace cursor, and `RegressionGate` (`GateProfile`) reports; trigger background distillation (`trigger_train`), zero-downtime `Hot-Swap` (`activate`), or instant `rollback`.
+  14. `edw_export_s1_dataset` — export strictly de-identified (`Zero-PII`) contrastive distillation datasets (`AIDecisionTrace`, `only_gold`, `since_trace_id`, `hard_negatives`).
 - **Secure credential chain** (`edw_mcp.client.resolve_credentials`):
   1. `EDW_PASSWORD` environment variable;
   2. macOS Keychain (`security find-generic-password -s $EDW_KEYCHAIN_SERVICE -a $EDW_USER`);

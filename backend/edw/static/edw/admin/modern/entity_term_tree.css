@@ -40,6 +40,23 @@
 .edw-btn-mini:hover {
   border-color: var(--link-fg, #417690);
 }
+.edw-s1-autotag-btn {
+  font-weight: 600;
+  border-color: rgba(16, 185, 129, .55);
+  background: rgba(16, 185, 129, .1);
+}
+.edw-s1-autotag-btn:hover:not(:disabled) {
+  border-color: #10b981;
+  background: rgba(16, 185, 129, .18);
+}
+.edw-s1-status {
+  font-size: .8rem;
+  opacity: .86;
+}
+.edw-s1-badge {
+  background: rgba(16, 185, 129, .16);
+  border-color: rgba(16, 185, 129, .45);
+}
 .edw-tree-counter {
   margin-inline-start: auto;
   font-size: .82rem;

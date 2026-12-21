@@ -1028,3 +1028,43 @@ class EdwClient:
             },
         }
         return payload, max(total_raw_bytes, 1024)
+
+    # ------------------------------------------------------------------
+    # Neuro-Symbolic System-One AI (`edw.ai`) Co-Processor & Registry
+    # ------------------------------------------------------------------
+
+    def s1_classify(self, payload: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        data, raw_bytes = self.request_json("POST", "/edw/api/ai/classify/", body=payload)
+        return (data if isinstance(data, dict) else {}), raw_bytes
+
+    def manage_s1_models(self, payload: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        action = str(payload.get("action") or "status").strip().lower()
+        if action in ("status", "list"):
+            data, raw_bytes = self.get_json(
+                "/edw/api/ai/models/",
+                params={"limit": payload.get("limit", 20)},
+            )
+            return (data if isinstance(data, dict) else {}), raw_bytes
+        data, raw_bytes = self.request_json("POST", "/edw/api/ai/models/", body=payload)
+        return (data if isinstance(data, dict) else {}), raw_bytes
+
+    def export_s1_dataset(
+        self,
+        *,
+        limit: int = 200,
+        only_paired_or_gold: bool = False,
+        only_gold: bool = False,
+        include_records: bool = False,
+        since_trace_id: int = 0,
+    ) -> tuple[dict[str, Any], int]:
+        data, raw_bytes = self.get_json(
+            "/edw/api/ai/dataset/",
+            params={
+                "limit": max(1, min(int(limit or 200), 2000)),
+                "only_paired_or_gold": "1" if only_paired_or_gold else "0",
+                "only_gold": "1" if only_gold else "0",
+                "include_records": "1" if include_records else "0",
+                "since_trace_id": max(0, int(since_trace_id or 0)),
+            },
+        )
+        return (data if isinstance(data, dict) else {}), raw_bytes

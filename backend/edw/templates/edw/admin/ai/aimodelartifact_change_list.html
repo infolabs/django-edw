@@ -1,0 +1,62 @@
+{% extends "admin/change_list.html" %}
+{% load i18n %}
+
+{% block search %}
+  {{ block.super }}
+  {% if s1_registry_bar %}
+    <div style="margin:0 0 14px;padding:12px 15px;border-radius:8px;border:1px solid var(--hairline-color, rgba(148,163,184,0.3));background:var(--darkened-bg, rgba(148,163,184,0.1));color:var(--body-fg, inherit);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;box-sizing:border-box;max-width:100%;">
+      <div style="display:flex;flex-direction:column;gap:4px;font-size:13px;line-height:1.45;min-width:0;flex:1 1 360px;">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+          {% if s1_registry_bar.worker.online %}
+            <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#16a34a;flex-shrink:0;"></span>
+            <strong>S1-воркер онлайн:</strong>
+            <code style="padding:1px 6px;border-radius:4px;background:var(--selected-bg, rgba(148,163,184,0.18));">{{ s1_registry_bar.worker.name }}</code>
+            {% if s1_registry_bar.worker.active_model %}
+              <span style="color:var(--body-quiet-color, inherit);">· в памяти ONNX:</span>
+              <code style="padding:1px 6px;border-radius:4px;background:var(--selected-bg, rgba(148,163,184,0.18));font-weight:600;">{{ s1_registry_bar.worker.active_model }}</code>
+            {% endif %}
+          {% else %}
+            <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#94a3b8;flex-shrink:0;"></span>
+            <strong>S1-воркер не в сети</strong>
+            <span style="color:var(--body-quiet-color, inherit);">(переключение применится автоматически при следующем опросе)</span>
+          {% endif %}
+          {% if s1_registry_bar.inflight_training %}
+            <span style="display:inline-block;padding:2px 9px;border-radius:999px;background:#dbeafe;color:#1e40af;font-size:12px;font-weight:700;">
+              🔄 Обучается: {{ s1_registry_bar.inflight_training.version_tag|default:s1_registry_bar.inflight_training }}
+            </span>
+          {% endif %}
+        </div>
+        <div style="color:var(--body-quiet-color, inherit);font-size:12.5px;">
+          Новых эталонов Gold с прошлого обучения:
+          <strong style="color:var(--body-fg, inherit);">+{{ s1_registry_bar.gold_cursor.new_gold_traces }}</strong>
+          (всего Gold: <strong style="color:var(--body-fg, inherit);">{{ s1_registry_bar.gold_cursor.total_gold_traces }}</strong>{% if s1_registry_bar.by_kind_summary %} — {{ s1_registry_bar.by_kind_summary }}{% endif %}) ·
+          Шлюз: <code style="padding:1px 5px;border-radius:4px;">{{ s1_registry_bar.policy.gate_profile }}</code> ·
+          Автодообучение:
+          <strong style="color:var(--body-fg, inherit);">{% if s1_registry_bar.policy.auto_distill_enabled %}ВКЛ (порог {{ s1_registry_bar.policy.auto_distill_threshold }}){% else %}ВЫКЛ{% endif %}</strong> ·
+          Авто-Hot-Swap:
+          <strong style="color:var(--body-fg, inherit);">{% if s1_registry_bar.policy.auto_promote_on_gate %}ВКЛ{% else %}ВЫКЛ{% endif %}</strong>
+          {% if s1_registry_bar.settings_url %}
+            · <a href="{{ s1_registry_bar.settings_url }}">Изменить политику →</a>
+          {% endif %}
+        </div>
+      </div>
+
+      {% if s1_registry_bar.can_manage %}
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;flex-shrink:0;">
+          <form method="post" action="{{ s1_registry_bar.trigger_url }}" style="margin:0;">
+            {% csrf_token %}
+            <button type="submit" class="button default" style="padding:7px 13px;font-weight:600;cursor:pointer;" {% if s1_registry_bar.inflight_training %}disabled title="Цикл дообучения уже выполняется"{% endif %}>
+              🚀 Запустить дообучение S1 сейчас
+            </button>
+          </form>
+          <form method="post" action="{{ s1_registry_bar.rollback_url }}" style="margin:0;">
+            {% csrf_token %}
+            <button type="submit" class="button" style="padding:7px 12px;cursor:pointer;">
+              ↩ Откатить на предыдущую версию
+            </button>
+          </form>
+        </div>
+      {% endif %}
+    </div>
+  {% endif %}
+{% endblock %}

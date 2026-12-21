@@ -1,7 +1,10 @@
 <div class="edw-working-terms-widget"
      data-field-name="{{ field_name }}"
      data-selected-json="{{ selected_json }}"{% if allow_xor_multiselect %}
-     data-allow-xor-multiselect="1"{% endif %}>
+     data-allow-xor-multiselect="1"{% endif %}{% if s1_enabled %}
+     data-s1-enabled="1"
+     data-s1-analyze-url="{{ s1_analyze_url }}"
+     data-entity-id="{{ entity_id }}"{% endif %}>
   <div data-role="hidden-inputs">
     {% for tid in selected_ids %}
       <input type="hidden" name="{{ field_name }}" value="{{ tid }}">

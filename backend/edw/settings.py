@@ -264,6 +264,67 @@ def get_semantic_similarity_setting(key, default=None):
     return get_semantic_similarity_settings().get(key, default)
 
 
+AI_DEFAULTS = {
+    'enabled': False,
+    'job_model': None,
+    'trace_model': None,
+    'artifact_model': None,
+    'decision_chain': ['pull_worker', 'laya_onnx', 'laya_http', 'jev', 'stub'],
+    'shadow_backends': [],
+    'uncertainty_threshold': 0.0,
+    'uncertainty_fallback_backend': 'jev',
+    'default_hf_repo': 'EagerBeager/laya-edw-s1',
+    'laya_url': 'http://127.0.0.1:8911',
+    'laya_model': 'EagerBeager/laya-edw-s1',
+    'laya_timeout': 15.0,
+    'laya_onnx_path': '',
+    'laya_onnx_ckpt': '',
+    'jev_enabled': False,
+    'jev_api_key_env': 'TYPESAFE_API_KEY',
+    'jev_model': '',
+    'jev_timeout': 25.0,
+    'min_confidence': 0.52,
+    'max_questions': 256,
+    'tag_roots': [],
+    'default_compile_mode': 'flat',
+    'cascade_branch_threshold': 0.42,
+    'cascade_beam_width': 4,
+    'cascade_max_depth': 5,
+    'hybrid_max_candidates': 28,
+    'recall_provider': None,
+    'root_policies': {},
+    'scrubber': 'edw.ai.scrubbers.DefaultContactScrubber',
+    'gate_profile': 'taxonomy_core',
+    'state_builder': None,
+    'routing_resolver': None,
+    'folder_compiler_hook': None,
+    'extra_trace_exporter': None,
+    'expected_trace_kinds': [],
+    'worker_token': '',
+    'pull_worker_wait_timeout': 4.5,
+    'pull_worker_heartbeat_ttl': 20.0,
+    'auto_distill_enabled': False,
+    'auto_distill_gold_threshold': 40,
+    'auto_distill_cooldown_hours': 12,
+    'auto_promote_on_gate': True,
+    'policy_overrides_provider': None,
+    'can_manage_models': None,
+    'can_use_ai': None,
+    'default_replay_tracks': [],
+}
+
+
+def get_ai_settings():
+    """Neuro-Symbolic System-One AI (`edw.ai`) settings (re-read per call for override_settings)."""
+    merged = dict(AI_DEFAULTS)
+    merged.update(getattr(settings, 'EDW_AI', {}) or {})
+    return merged
+
+
+def get_ai_setting(key, default=None):
+    return get_ai_settings().get(key, default)
+
+
 CLASSIFY = {
     # баланс между точностью и полнотой
     # принимает значения в диапазоне 0<β<1 если вы хотите отдать приоритет точности,

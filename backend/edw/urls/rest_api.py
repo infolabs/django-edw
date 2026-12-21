@@ -74,6 +74,7 @@ else:
 # urls
 #==============================================================================
 edw_patterns = ([
+    re_path(r'^ai/', include('edw.ai.urls')),
     re_path(r'^', include(router.urls)),
     re_path(r'^', include(format_suffix_patterns(data_mart_nested_router.urls))),
     re_path(r'^', include(format_suffix_patterns(term_nested_router.urls))),

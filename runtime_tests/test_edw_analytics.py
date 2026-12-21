@@ -1054,6 +1054,30 @@ def test_relation_axis_pivot_facet_counts_and_rel_targets_filter(api_client, ent
     assert fc_map['Dr. Subbotin']['is_relation_target'] is True
     assert fc_map['Dr. Borovikov']['entity_count'] == 1
 
+    # 6) Personal `DataMartRelation` mart (`subjects=[doc_sub]`) intersected with `?subj=` & `?rel=`
+    from edw.models.related import DataMartRelationModel
+
+    DmRel = DataMartRelationModel.materialized
+    sub_mart = DataMart.objects.create(name='Subbotin Mart', slug='subbotin-mart', active=True)
+    sub_mart.terms.add(entity_types['root'], case_tag)
+    dm_rel = DmRel.objects.create(data_mart=sub_mart, term=rel_doc, direction='f')
+    dm_rel.subjects.add(doc_sub)
+
+    own_res = api_client.get(
+        '/edw/api/data-marts/{}/entities/'.format(sub_mart.pk),
+        {'subj': str(doc_sub.pk), 'rel': '{}f'.format(rel_doc.pk)},
+    )
+    assert own_res.status_code == 200
+    assert own_res.json()['count'] == 2
+
+    disjoint_res = api_client.get(
+        '/edw/api/data-marts/{}/entities/'.format(sub_mart.pk),
+        {'subj': str(doc_bor.pk), 'rel': '{}f'.format(rel_doc.pk)},
+    )
+    assert disjoint_res.status_code == 200
+    assert disjoint_res.json()['count'] == 0
+
+
 
 
 

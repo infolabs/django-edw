@@ -1489,12 +1489,287 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
         )
     )
 
+    # ==========================================================================
+    # Neuro-Symbolic System-One AI (`edw.ai` / `Laya S1`) Canonical Tools
+    # ==========================================================================
+
+    def handle_s1_classify(args: dict[str, Any]) -> ToolResult:
+        req_body = dict(args or {})
+        if req_body.get("texts") and not req_body.get("items"):
+            req_body["items"] = [
+                {"id": f"text-{idx + 1}", "text": str(txt)}
+                for idx, txt in enumerate(req_body.pop("texts"))
+            ]
+        payload, raw_bytes = client.s1_classify(req_body)
+        rows = payload.get("results") or []
+        lines = [
+            f"System-One сопроцессор EDW (`элементов={payload.get('count', 0)}`, `mode={payload.get('mode')}`, "
+            f"`backend={payload.get('backend')}`, `model={payload.get('model') or '—'}`, "
+            f"`суммарно={payload.get('total_latency_ms')} мс`):"
+        ]
+        for r in rows:
+            t_str = (
+                ", ".join(
+                    f"`{t['slug']}` ({int(round(float(t['confidence']) * 100))}%{', excl' if t.get('polarity') == 'absent' else ''})"
+                    for t in (r.get("accepted_terms") or [])
+                )
+                or "—"
+            )
+            miss_str = ""
+            if r.get("missing_terms"):
+                m_list = ", ".join(f"`{t['slug']}`" for t in r["missing_terms"])
+                miss_str = f" · не проставлены в БД: {m_list}"
+            fam_str = ""
+            if r.get("family_terms"):
+                f_list = ", ".join(f"`{t['slug']}`" for t in r["family_terms"])
+                fam_str = f" · семейный анамнез: {f_list}"
+            ad_str = ""
+            if r.get("ad_promo_probability") is not None:
+                ad_str = f" · промо=`{int(round(float(r['ad_promo_probability']) * 100))}%`"
+            q_str = f" · фактология=`{r['factual_quality_score']}/2.0`" if r.get("factual_quality_score") is not None else ""
+            cust_str = ""
+            if r.get("custom_answers"):
+                c_parts = []
+                for ck, ca in r["custom_answers"].items():
+                    val = (
+                        ca.get("choice")
+                        if ca.get("choice") is not None
+                        else (ca.get("noul") if ca.get("noul") is not None else ca.get("score"))
+                    )
+                    c_parts.append(f"`{ck}={val}`")
+                cust_str = " · custom: " + ", ".join(c_parts)
+            lines.append(
+                f"- `{r['id']}` (**{r.get('title') or r['entity_kind']}**): термины={t_str}{miss_str}{fam_str}{ad_str}{q_str}{cust_str}"
+            )
+            if r.get("erid_compliance_warning"):
+                lines.append(f"  · [WARN ОРД] {r['erid_compliance_warning']}")
+        empty_terms = payload.get("ontology_empty_description_terms") or []
+        if empty_terms:
+            hint_names = ", ".join(f"`{t['slug']}` ({t['name']})" for t in empty_terms[:6])
+            lines.append(f"- Подсказка онтологии: пустое поле `description` у терминов {hint_names}.")
+
+        txt = "\n".join(lines)
+        metrics = compute_graft_telemetry(
+            output_text=txt,
+            equivalent_rest_calls=max(4, len(rows) * 3),
+            explicit_baseline_bytes=max(raw_bytes, max(1, len(rows)) * 6144),
+        )
+        return ToolResult(
+            text=clamp_model_text(txt, footer=format_telemetry_footer(metrics)),
+            structured_content={**payload, "telemetry": metrics},
+        )
+
+    server.register_tool(
+        ToolSpec(
+            name="edw_s1_classify",
+            title="Универсальный и пакетный System-One (Laya S1) сопроцессор классификации EDW (Zero-PII)",
+            description=(
+                "Быстрый локальный нейро-символьный сопроцессор System-One (`Laya S1`): за один вызов классифицирует до 25 "
+                "объектов `Entity` (`entity_id`, `entity_ids`, либо доменных ключей `path` / `publication_id` / `person_slug`) "
+                "или сырых обезличенных текстов (`items`, `texts`, `text`) по таксономии `Term`. Поддерживает режимы `flat` "
+                "(компактные ветки `XOR/OR`), `cascade` (иерархический MPTT-каскад для больших онтологий) и `hybrid_rerank` "
+                "(лексический/FTS отбор кандидатов + верификация и полярность отрицаний `present / absent / family_or_history`), "
+                "а также произвольные вопросы агента `custom_questions` (`choice` / `noul` / `score`)."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "entity_id": {"type": "integer", "description": "ID одиночного объекта Entity для классификации."},
+                    "entity_ids": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "Пакетный список ID объектов Entity (до 25 за вызов).",
+                    },
+                    "page_id": {"type": "integer", "description": "Опциональный ID страницы (при подключённом доменном резолвере)."},
+                    "path": {"type": "string", "description": "Опциональный URL-путь страницы (при подключённом доменном резолвере)."},
+                    "publication_id": {"type": "integer", "description": "Опциональный ID публикации."},
+                    "person_id": {"type": "integer", "description": "Опциональный ID персоны."},
+                    "person_slug": {"type": "string", "description": "Опциональный slug персоны."},
+                    "slug": {"type": "string", "description": "Опциональный slug объекта."},
+                    "title": {"type": "string", "description": "Заголовок сырого текста (при классификации без записи в БД)."},
+                    "subtitle": {"type": "string", "description": "Подзаголовок сырого текста."},
+                    "lead": {"type": "string", "description": "Краткое резюме / лид сырого текста."},
+                    "text": {"type": "string", "description": "Основной текст для классификации."},
+                    "texts": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Пакет сырых текстовых строк (до 25 элементов).",
+                    },
+                    "items": {
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "description": "Пакет до 25 объектов вида {id, title, lead, text} или {entity_id}.",
+                    },
+                    "term_roots": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Список корневых slug/path веток Term (по умолчанию политики EDW_AI['tag_roots']).",
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["flat", "cascade", "hybrid_rerank", "auto"],
+                        "description": "Стратегия обхода дерева онтологии (по умолчанию из EDW_AI['root_policies']).",
+                    },
+                    "include_taxonomy": {"type": "boolean", "description": "Классифицировать по дереву Term (по умолчанию true)."},
+                    "open_world": {"type": "boolean", "description": "Независимые вопросы noul с правом воздержания 0..K терминов."},
+                    "include_ad_promo": {"type": "boolean", "description": "Доп. проверка рекламной/ОРД маркировки (в издательском контуре)."},
+                    "include_quality": {"type": "boolean", "description": "Оценить фактологическую плотность текста 0..2."},
+                    "min_confidence": {"type": "number", "description": "Минимальный порог уверенности 0..1 (по умолчанию 0.55)."},
+                    "custom_questions": {
+                        "type": "object",
+                        "description": "Произвольная S1-анкета агента: {ключ: {type: 'choice'|'noul'|'score', instructions: '...', criteria: ...}} (до 16 вопросов).",
+                    },
+                },
+            },
+            handler=handle_s1_classify,
+            annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+        )
+    )
+
+    def handle_manage_s1_models(args: dict[str, Any]) -> ToolResult:
+        action = str(args.get("action") or "status").strip().lower()
+        active_profile = str(getattr(server, "profile", getattr(server, "active_profile", "full")) or "full").lower()
+        if active_profile == "analyst" and action not in ("status", "list"):
+            return ToolResult(
+                text="Профиль EDW_MCP_PROFILE='analyst' работает в режиме чтения: доступны только action='status' / 'list'.",
+                structured_content={"ok": False, "error": "analyst_read_only"},
+                is_error=True,
+            )
+        payload, raw_bytes = client.manage_s1_models({**args, "action": action})
+        snap = payload.get("snapshot") or payload
+        wk = snap.get("worker") or {}
+        gc = snap.get("gold_cursor") or {}
+        pol = snap.get("policy") or {}
+        act_ver = snap.get("desired_active_version") or (snap.get("active_model") or {}).get("version_tag") or "—"
+        lines = [
+            f"Реестр S1-моделей EDW (`action={action}`, целевая версия=`{act_ver}`, шлюз=`{pol.get('gate_profile', 'taxonomy_core')}`):",
+            f"- Воркер: `{'онлайн' if wk.get('online') else 'офлайн'}` (`{wk.get('name') or '—'}`), "
+            f"ONNX в памяти=`{wk.get('active_model') or '—'}`, обучение=`{snap.get('inflight_training') or 'нет'}`",
+            f"- Эталоны Gold: `+{gc.get('new_gold_traces', 0)}` новых (порог автозапуска `{pol.get('auto_distill_threshold', 40)}`, "
+            f"всего Gold=`{gc.get('total_gold_traces', 0)}`), авто-Hot-Swap=`{pol.get('auto_promote_on_gate', True)}`",
+        ]
+        for m in (snap.get("versions") or snap.get("models") or [])[:12]:
+            star = "★ " if m.get("is_desired_active") else "  "
+            extra_m = ""
+            if m.get("spam_f1") is not None:
+                extra_m += f" spam_f1=`{m.get('spam_f1')}`"
+            if m.get("polarity_accuracy") is not None:
+                extra_m += f" polarity=`{m.get('polarity_accuracy')}`"
+            lines.append(
+                f"  {star}`{m.get('version_tag')}` [{m.get('status')}] "
+                f"gate=`{m.get('gate_passed')}` choice_acc=`{m.get('choice_accuracy')}` ECE=`{m.get('ece')}`{extra_m} "
+                f"gold=`{m.get('gold_traces_count', 0)}`"
+            )
+        txt = "\n".join(lines)
+        metrics = compute_graft_telemetry(
+            output_text=txt,
+            equivalent_rest_calls=4,
+            explicit_baseline_bytes=max(raw_bytes, 4096),
+        )
+        return ToolResult(
+            text=clamp_model_text(txt, footer=format_telemetry_footer(metrics)),
+            structured_content={**payload, "telemetry": metrics},
+        )
+
+    server.register_tool(
+        ToolSpec(
+            name="edw_manage_s1_models",
+            title="Реестр ONNX-моделей System-One (Laya S1), дистилляция и Hot-Swap",
+            description=(
+                "Управляет реестром версий ONNX-модели System-One (`Laya S1`) и непрерывной доменной дистилляцией по эталонам Gold: "
+                "`status` / `list` — активная модель на воркере, счётчик новых Gold-трасс и метрики шлюза `RegressionGate`; "
+                "`trigger_train` / `trigger_distill` — запустить фоновое дообучение на GPU-воркере; "
+                "`activate` — горячее переключение (`Hot-Swap < 1 с`) на выбранный `version_tag` или `artifact_id`; "
+                "`rollback` — мгновенный откат на предыдущего проверенного чемпиона."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["status", "list", "trigger_train", "trigger_distill", "activate", "rollback"],
+                        "description": "Операция реестра (по умолчанию 'status').",
+                    },
+                    "version_tag": {"type": "string", "description": "Тег версии ONNX-артефакта (для action='activate')."},
+                    "artifact_id": {"type": "integer", "description": "ID записи AIModelArtifact (для action='activate')."},
+                    "auto_promote": {"type": "boolean", "description": "Автоматически активировать модель при прохождении RegressionGate."},
+                    "epochs": {"type": "integer", "description": "Число эпох дообучения (1..6, по умолчанию 2)."},
+                    "replay_limit": {"type": "integer", "description": "Размер буфера Experience Replay (120..3000, по умолчанию 720)."},
+                    "reason": {"type": "string", "description": "Причина запуска дообучения или отката."},
+                    "limit": {"type": "integer", "description": "Максимум возвращаемых версий в списке (по умолчанию 20)."},
+                },
+            },
+            handler=handle_manage_s1_models,
+            annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
+        )
+    )
+
+    def handle_export_s1_dataset(args: dict[str, Any]) -> ToolResult:
+        payload, raw_bytes = client.export_s1_dataset(
+            limit=int(args.get("limit") or 200),
+            only_paired_or_gold=bool(args.get("only_paired_or_gold", False)),
+            only_gold=bool(args.get("only_gold", False)),
+            include_records=bool(args.get("include_records", False)),
+            since_trace_id=int(args.get("since_trace_id") or 0),
+        )
+        sm = payload.get("summary") or {}
+        by_kind = sm.get("exported_by_kind") or {}
+        lines = [
+            "Сводка Zero-PII датасета дистилляции S1 и Shadow Agreement Rate:",
+            f"- Всего трасс в окне: **{sm.get('traces_total', 0)}** (парных teacher/student: `{sm.get('paired_traces', 0)}`, эталонов Gold: `{sm.get('gold_traces', 0)}`)",
+            f"- Среднее согласие по вопросам: `{sm.get('mean_question_agreement')}` · Term micro-F1: `{sm.get('term_f1')}` · Routing top-1: `{sm.get('routing_top1_agreement')}`",
+            f"- Экспортировано обучающих записей: **{sm.get('exported_records', payload.get('records_count', 0))}** "
+            f"(по контурам: `{by_kind}`, hard-negatives: `{sm.get('total_hard_negatives', 0)}`)",
+        ]
+        txt = "\n".join(lines)
+        metrics = compute_graft_telemetry(
+            output_text=txt,
+            equivalent_rest_calls=max(5, int(sm.get("traces_total") or 5)),
+            explicit_baseline_bytes=max(raw_bytes, 8192),
+        )
+        return ToolResult(
+            text=clamp_model_text(txt, footer=format_telemetry_footer(metrics)),
+            structured_content={**payload, "telemetry": metrics},
+        )
+
+    server.register_tool(
+        ToolSpec(
+            name="edw_export_s1_dataset",
+            title="Экспорт Zero-PII датасета дистилляции System-One (S1) и метрики Shadow Agreement",
+            description=(
+                "Возвращает аналитику согласия `Shadow Agreement Rate` / `Term micro-F1` между учителем, локальной моделью "
+                "`Laya S1` и подтверждёнными экспертом эталонами `Gold`, а также экспортирует строго обезличенные (Zero-PII) "
+                "контрастивные записи `AIDecisionTrace` для доменного дообучения `edw-distill-trainer`."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "limit": {"type": "integer", "description": "Максимум трасс для выборки (1..2000, по умолчанию 200)."},
+                    "only_paired_or_gold": {"type": "boolean", "description": "Экспортировать только парные трассы или подтверждённые Gold-эталоны."},
+                    "only_gold": {"type": "boolean", "description": "Экспортировать исключительно подтверждённые человеком Gold-эталоны."},
+                    "include_records": {"type": "boolean", "description": "Включить массив обезличенных обучающих записей в ответ (по умолчанию false — только сводка)."},
+                    "since_trace_id": {"type": "integer", "description": "Курсор ID трассы для инкрементальной выгрузки новых эталонов."},
+                },
+            },
+            handler=handle_export_s1_dataset,
+            annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+        )
+    )
+
     # Stage 3: Role-scoped profile projections for core django-edw tools
     if hasattr(server, "register_profile_tools"):
-        server.register_profile_tools("journalist", ("edw_search_terms",))
+        server.register_profile_tools("journalist", ("edw_search_terms", "edw_s1_classify"))
         server.register_profile_tools(
             "webmaster",
-            ("edw_list_datamarts", "edw_datamart_map", "edw_search_terms", "edw_query_entities"),
+            (
+                "edw_list_datamarts",
+                "edw_datamart_map",
+                "edw_search_terms",
+                "edw_query_entities",
+                "edw_s1_classify",
+                "edw_manage_s1_models",
+                "edw_export_s1_dataset",
+            ),
         )
         server.register_profile_tools(
             "analyst",
@@ -1506,5 +1781,8 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                 "edw_pivot",
                 "edw_find_similar",
                 "edw_analytics_workspace",
+                "edw_s1_classify",
+                "edw_manage_s1_models",
+                "edw_export_s1_dataset",
             ),
         )

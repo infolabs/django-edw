@@ -790,7 +790,9 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
             subj_key = self._get_subj_cache_key(subj)
         else:
             subj_key = self.model.SUBJECT_CACHE_KEY_PATTERN.format(subj_hash=",".join(["{}.{}".format(
-                rel_id, hash_unsorted_list(subj_ids) if subj_ids else '') for rel_id, subj_ids in sorted(subj.items())]))
+                rel_id,
+                'none' if subj_ids is None else (hash_unsorted_list(subj_ids) if subj_ids else ''),
+            ) for rel_id, subj_ids in sorted(subj.items())]))
         return "{subj_key}:{rel_key}".format(
             subj_key=subj_key,
             rel_key=self._get_rel_cache_key(*rel_ids)
@@ -825,10 +827,12 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
                     from_entity__in=subj, term__in=rel_r_ids)
                 aliases['exist_backward'] = Exists(Subquery(backward_relations[:1]))
         else:
-            # отдельные списки под каждый вид связей
+            # отдельные списки под каждый вид связей (`None` = пустое пересечение субъектов витрины и запроса)
             i = -1
             for i, rel_id in enumerate(rel_f_ids):
-                subj_ids = subj[rel_id]
+                subj_ids = subj.get(rel_id, [])
+                if subj_ids is None:
+                    continue
                 if subj_ids:
                     forward_relation = base_manager.values('from_entity').filter(from_entity=OuterRef('pk')).filter(
                         to_entity__in=subj_ids, term=rel_id)
@@ -838,7 +842,9 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
                         term=rel_id)
                 aliases[f"exist_forward_{i}"] = Exists(Subquery(forward_relation[:1]))
             for i, rel_id in enumerate(rel_r_ids, start=i + 1):
-                subj_ids = subj[rel_id]
+                subj_ids = subj.get(rel_id, [])
+                if subj_ids is None:
+                    continue
                 if subj_ids:
                     backward_relation = base_manager.values('to_entity').filter(to_entity=OuterRef('pk')).filter(
                         from_entity__in=subj_ids, term=rel_id)
@@ -847,6 +853,8 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
                     backward_relation = base_manager.values('to_entity').filter(to_entity=OuterRef('pk')).filter(
                         term=rel_id)
                 aliases[f"exist_backward_{i}"] = Exists(Subquery(backward_relation[:1]))
+        if not aliases:
+            return self.none()
         qs = self._alias_is_true_or_reducer(aliases)
 
         '''
@@ -2597,6 +2605,30 @@ class BaseEntity(PolymorphicModel, metaclass=PolymorphicEntityMetaclass):
         необходим для обеспечения валидации "не системных" терминов в модуле администрирования
         """
         return terms
+
+    def get_s1_state(self, context=None):
+        """
+        Возвращает неструктурированное представление сущности `{"title", "subtitle", "lead", "text"}`
+        для нейро-символьной классификации System-One (`edw.ai`). Переопределяется в доменных моделях
+        (публикации, персоны, клинические осмотры, обращения). Перед отправкой в модель проходит
+        через цепочку скрабберов `EDW_AI['scrubber']` (Zero-PII).
+        """
+        from edw.ai.state import default_entity_state
+
+        return default_entity_state(self, context=context)
+
+    def get_s1_tag_roots(self):
+        """
+        Необязательный список `slug` или `path` корневых веток `Term`, по которым System-One (`edw.ai`)
+        выполняет семантическую разметку для данного типа сущности (`None` -> `EDW_AI['tag_roots']`).
+        """
+        return None
+
+    def get_s1_trace_kind(self) -> str:
+        """
+        Идентификатор доменного трека в `AIDecisionTrace` для непрерывного дообучения (`edw-distill-trainer`).
+        """
+        return self._meta.model_name
 
     @classmethod
     def get_search_query(cls, request):
