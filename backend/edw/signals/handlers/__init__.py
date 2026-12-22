@@ -1,4 +1,5 @@
-from django.db.utils import ProgrammingError, ImproperlyConfigured
+from django.core.exceptions import ImproperlyConfigured
+from django.db.utils import ProgrammingError
 
 try:
 

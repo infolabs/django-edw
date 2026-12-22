@@ -312,7 +312,7 @@ class StubBackend(DecisionBackend):
                         scores = {opt: h + 0.05 for opt, h in raw_hits.items()}
                         total = sum(scores.values()) or 1.0
                         probs = {k: v / total for k, v in scores.items()}
-                        best = max(probs, key=probs.get)
+                        best = max(probs, key=lambda k: probs[k])
                         conf_val = min(probs[best], 0.45 if raw_hits[best] < 2 and len(raw_hits) == 1 else probs[best])
                         answers[key] = Answer(
                             type="choice",

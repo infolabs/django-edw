@@ -42,10 +42,11 @@ class CustomerChangeForm(UserChangeForm):
         model = get_user_model()
 
     def __init__(self, *args, **kwargs):
-        initial = kwargs.get('initial', {})
+        initial = dict(kwargs.pop('initial', None) or {})
         instance = kwargs.get('instance')
-        initial['email'] = instance.email or ''
-        super().__init__(initial=initial, *args, **kwargs)
+        if instance is not None:
+            initial['email'] = instance.email or ''
+        super().__init__(*args, initial=initial, **kwargs)
         self.fields['username'].help_text = USERNAME_FIELD_HELP_TEXT
 
     def clean(self):

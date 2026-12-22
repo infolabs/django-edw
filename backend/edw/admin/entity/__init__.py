@@ -1,5 +1,5 @@
 
-import urllib
+import urllib.parse
 import re
 
 from django.core.exceptions import ImproperlyConfigured
@@ -184,12 +184,7 @@ class TermsTreeFilter(admin.ListFilter):
         """
         value = self.value()
         if value:
-            try:
-                unquote = urllib.unquote
-            except AttributeError:
-                unquote = urllib.parse.unquote
-            values = str(unquote(value))
-            values = values.split(',')
+            values = str(urllib.parse.unquote(value)).split(',')
         else:
             values = list()
 
@@ -316,11 +311,11 @@ class EntityChildModelAdmin(PolymorphicChildModelAdmin):
             '/static/edw/js/admin/tree.jquery.js'
         )
 
-    def get_actions(self, request):
+    def get_actions(self, request, *args, **kwargs):
         """
         Возвращает фильтр задач администратора дочерней модели
         """
-        actions = super().get_actions(request)
+        actions = super().get_actions(request, *args, **kwargs)
         return filter_actions(request, actions)
 
     def save_formset(self, request, form, formset, change):
@@ -379,14 +374,14 @@ class EntityChildActiveOnlyModelAdmin(EntityChildModelAdmin):
             if list_filter_re is None:
                 list_filter_re = []
                 for flt in self.list_filter:
-                    if isinstance(flt, (str, unicode)):  # Simple field filter
+                    if isinstance(flt, str):  # Simple field filter
                         list_filter_re.append('{}_.*|{}'.format(flt, flt))
                     elif isinstance(flt, (tuple, list)):  # Salmonella filter
                         list_filter_re.append(flt[0])
                     else:  # ListFilter class filter
                         parameter_name = getattr(flt, 'parameter_name', None)
                         if parameter_name:
-                            list_filter_re.append(flt.parameter_name)
+                            list_filter_re.append(parameter_name)
                 setattr(self, '_list_filter_re', list_filter_re)
 
             parse = urllib.parse
@@ -395,7 +390,7 @@ class EntityChildActiveOnlyModelAdmin(EntityChildModelAdmin):
             changelist_filters = parse.parse_qs(parse.parse_qs(preserved_filters)['_changelist_filters'][0])
 
             # Получаем строку параметров фильтров для запроса
-            r = re.compile('|'.join(x for x in list_filter_re))
+            r = re.compile('|'.join(str(x) for x in list_filter_re))
 
             # Получили список параметров запроса подпадающих под фильтры, остальные параметры не должны
             # добавляться в _changelist_filters
@@ -482,9 +477,9 @@ class EntityParentModelAdmin(PolymorphicParentModelAdmin):
             '/static/edw/js/admin/tree.jquery.js'
         )
 
-    def get_actions(self, request):
+    def get_actions(self, request, *args, **kwargs):
         """
         Возвращает фильтр задач администратора базовой модели
         """
-        actions = super().get_actions(request)
+        actions = super().get_actions(request, *args, **kwargs)
         return filter_actions(request, actions)

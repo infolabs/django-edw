@@ -16,7 +16,8 @@ class GeopositionField(BaseListField):
             forms.FloatField(min_value=-180, max_value=180),
             forms.IntegerField(min_value=1, max_value=GEOHASH_PRECISION, required=False)
         )
-        super().__init__(fields, min_len=2, *args, **kwargs)
+        kwargs.setdefault('min_len', 2)
+        super().__init__(fields, *args, **kwargs)
 
     def compress(self, data_list):
         if data_list:

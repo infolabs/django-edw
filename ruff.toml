@@ -1,0 +1,28 @@
+# Astral Ruff bug & runtime safety gate for django-edw (Python 3.12+, Django 5.2-6.1).
+target-version = "py312"
+line-length = 120
+src = ["backend", "mcp"]
+extend-exclude = [
+    "backend/edw/migrations",
+    "backend/edw/tests/contract/stubs",
+    "docs",
+    "frontend",
+]
+
+[lint]
+select = [
+    "E9",     # Syntax / AST errors
+    "F6",     # Literal / dict key / comparison bugs (F601, F602, F632)
+    "F7",     # Return / yield / break syntax errors
+    "F811",   # Redefinition of unused symbol / duplicate method
+    "F821",   # Undefined name (NameError)
+    "F822",   # Undefined name in __all__
+    "F823",   # UnboundLocalError (local variable referenced before assignment)
+    "B006",   # Mutable data structures for parameter defaults
+    "B012",   # return/break/continue inside finally silencing exceptions
+    "B020",   # Loop control variable overrides iterable
+    "B023",   # Function definition inside loop does not bind loop variable
+    "B025",   # Duplicate try-except handlers
+    "B026",   # Star-arg unpacking after keyword argument
+    "RUF013", # PEP 484 prohibits implicit Optional
+]

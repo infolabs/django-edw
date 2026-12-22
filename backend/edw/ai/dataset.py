@@ -402,8 +402,10 @@ def export_training_dataset(
             if slot.kind == "noul":
                 tid = slot.term_ids["yes"]
                 tslug = (slot.slugs or {}).get(tid, "")
-                t_prob = float(t_ans.get("noul")) if t_ans.get("noul") is not None else None
-                s_prob = float(s_ans.get("noul")) if s_ans.get("noul") is not None else None
+                raw_t_noul = t_ans.get("noul")
+                raw_s_noul = s_ans.get("noul")
+                t_prob = float(raw_t_noul) if raw_t_noul is not None else None
+                s_prob = float(raw_s_noul) if raw_s_noul is not None else None
                 if not has_gold and t_prob is None:
                     continue
                 is_pos = (tid in gold_set) if has_gold else bool(t_prob is not None and t_prob >= 0.5)

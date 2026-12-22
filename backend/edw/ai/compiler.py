@@ -200,14 +200,62 @@ def _term_model():
     return TermModel
 
 
+def _preload_children_map(roots: list[Any]) -> dict[int, list[Any]]:
+    """Preload all active descendant `Term` rows under `roots` in bounded MPTT range queries."""
+    if not roots:
+        return {}
+    TermModel = _term_model()
+    from django.db.models import Q
+
+    root_pks = [int(r.pk) for r in roots if getattr(r, "pk", None) is not None]
+    if not root_pks:
+        return {}
+
+    # Always read fresh `(tree_id, lft, rght)` from DB in case caller created child terms
+    # without calling `root.refresh_from_db()` on the in-memory MPTT instance.
+    fresh_bounds = list(
+        TermModel.objects.filter(pk__in=root_pks).values_list("pk", "tree_id", "lft", "rght")
+    )
+    if not fresh_bounds:
+        return {}
+
+    pred = Q()
+    by_parent: dict[int, list[Any]] = {}
+    for r_pk, t_id, lft, rght in fresh_bounds:
+        if t_id is None or lft is None or rght is None:
+            return {}
+        by_parent.setdefault(int(r_pk), [])
+        pred |= Q(tree_id=t_id, lft__gte=int(lft), rght__lte=int(rght))
+
+    for node in TermModel.objects.filter(pred, active=True).order_by("tree_id", "lft"):
+        n_pk = getattr(node, "pk", None)
+        if n_pk is not None:
+            by_parent.setdefault(int(n_pk), [])
+        pid = getattr(node, "parent_id", None)
+        if pid is not None:
+            by_parent.setdefault(int(pid), []).append(node)
+    return by_parent
+
+
 def _children(
     term: Any,
     *,
     include_restricted: bool = False,
     include_relations: bool = False,
+    preloaded_map: dict[int, list[Any]] | None = None,
 ) -> list[Any]:
     TermModel = _term_model()
-    qs = TermModel.objects.filter(parent_id=term.pk, active=True)
+    t_pk = getattr(term, "pk", None)
+    if preloaded_map is not None and t_pk is not None and int(t_pk) in preloaded_map:
+        ext_bit = int(getattr(TermModel.system_flags, "external_tagging_restriction", 1 << 5))
+        rows = list(preloaded_map[int(t_pk)])
+        if not include_restricted:
+            rows = [r for r in rows if (int(getattr(r, "system_flags", 0) or 0) & ext_bit) == 0]
+        if not include_relations:
+            rows = [r for r in rows if not _is_pure_relation_term(r)]
+        return rows
+
+    qs = TermModel.objects.filter(parent_id=t_pk, active=True)
     if not include_restricted:
         qs = qs.exclude(system_flags=TermModel.system_flags.external_tagging_restriction)
     rows = list(qs.order_by("lft"))
@@ -363,6 +411,8 @@ def compile_open_world_noul(
     questions: dict[str, Question] = {}
     slots: dict[str, TermSlot] = {}
     catchall = ("прочее", "другое", "общие", "other", "general", "misc")
+    roots_list = list(roots or [])
+    preloaded_map = _preload_children_map(roots_list)
 
     def _walk(
         folder: Any,
@@ -378,12 +428,22 @@ def compile_open_world_noul(
         cur_attrs = inherited_attrs | _term_attrs(folder)
         inc_rel = bool(pol.get("include_relations", False))
         inc_scal = bool(pol.get("include_scalar_characteristics", False))
-        kids = _children(folder, include_restricted=include_restricted, include_relations=inc_rel)
+        kids = _children(
+            folder,
+            include_restricted=include_restricted,
+            include_relations=inc_rel,
+            preloaded_map=preloaded_map,
+        )
         for ch in kids:
             if len(questions) >= max_questions:
                 break
             sub = (
-                _children(ch, include_restricted=include_restricted, include_relations=inc_rel)
+                _children(
+                    ch,
+                    include_restricted=include_restricted,
+                    include_relations=inc_rel,
+                    preloaded_map=preloaded_map,
+                )
                 if depth < max_depth
                 else []
             )
@@ -422,10 +482,10 @@ def compile_open_world_noul(
                 root_slug=root_slug,
             )
 
-    for rt in roots or []:
+    pre_anc_map = build_ancestor_breadcrumbs(roots_list)
+    for rt in roots_list:
         pol = get_root_policy(rt)
         r_slug = str(getattr(rt, "slug", "") or "")
-        pre_anc_map = build_ancestor_breadcrumbs([rt])
         pre_parts = tuple(pre_anc_map[int(rt.pk)].split(" › ")) if int(rt.pk) in pre_anc_map else ()
         _walk(rt, 0, pre_parts, 0, r_slug, pol)
     return questions, slots
@@ -507,6 +567,8 @@ def compile_questions(
 
     questions: dict[str, Question] = {}
     slots: dict[str, TermSlot] = {}
+    roots_list = list(roots or [])
+    preloaded_map = _preload_children_map(roots_list)
 
     def _collect_choice_leaves(
         folder: Any,
@@ -524,9 +586,19 @@ def compile_questions(
         deferred_folders: list[tuple[Any, tuple[str, ...], int]] = []
         cur_attrs = inherited_attrs | _term_attrs(folder)
 
-        for ch in _children(folder, include_restricted=include_restricted, include_relations=include_relations):
+        for ch in _children(
+            folder,
+            include_restricted=include_restricted,
+            include_relations=include_relations,
+            preloaded_map=preloaded_map,
+        ):
             sub = (
-                _children(ch, include_restricted=include_restricted, include_relations=include_relations)
+                _children(
+                    ch,
+                    include_restricted=include_restricted,
+                    include_relations=include_relations,
+                    preloaded_map=preloaded_map,
+                )
                 if depth_left > 0
                 else []
             )
@@ -586,7 +658,12 @@ def compile_questions(
         inc_scal = bool(root_pol.get("include_scalar_characteristics", False))
         max_flat_depth = max(2, int(root_pol.get("max_depth") or conf.ai("flat_max_depth") or 6))
 
-        children = _children(term, include_restricted=inc_rest, include_relations=inc_rel)
+        children = _children(
+            term,
+            include_restricted=inc_rest,
+            include_relations=inc_rel,
+            preloaded_map=preloaded_map,
+        )
         if not children:
             return
 
@@ -712,7 +789,12 @@ def compile_questions(
             if len(questions) >= budget:
                 break
             grand = (
-                _children(child, include_restricted=inc_rest, include_relations=inc_rel)
+                _children(
+                    child,
+                    include_restricted=inc_rest,
+                    include_relations=inc_rel,
+                    preloaded_map=preloaded_map,
+                )
                 if depth < max_flat_depth
                 else []
             )
@@ -746,15 +828,20 @@ def compile_questions(
                 root_slug=root_slug,
             )
 
-    pre_anc_by_root = build_ancestor_breadcrumbs(list(roots or []))
-    for root in roots or []:
+    pre_anc_by_root = build_ancestor_breadcrumbs(roots_list)
+    root_parent_ids = {int(r.parent_id) for r in roots_list if getattr(r, "parent_id", None)}
+    parent_attrs_map = (
+        {
+            int(pid): int(attrs or 0)
+            for pid, attrs in _term_model().objects.filter(pk__in=root_parent_ids).values_list("pk", "attributes")
+        }
+        if root_parent_ids
+        else {}
+    )
+    for root in roots_list:
         pol = get_root_policy(root)
         pre_parts = tuple(pre_anc_by_root[int(root.pk)].split(" › ")) if int(root.pk) in pre_anc_by_root else ()
-        pre_attrs = 0
-        if getattr(root, "parent_id", None):
-            par = _term_model().objects.filter(pk=root.parent_id).only("attributes").first()
-            if par is not None:
-                pre_attrs = _term_attrs(par)
+        pre_attrs = parent_attrs_map.get(int(root.parent_id), 0) if getattr(root, "parent_id", None) else 0
         add_folder(root, 1, pol, str(getattr(root, "slug", "") or ""), pre_parts, pre_attrs)
 
     if with_quality and len(questions) < budget:
@@ -794,10 +881,11 @@ def decode(
 
         if slot.kind == "polarity_choice":
             probs = ans.probabilities or {}
-            chosen = ans.choice or (max(probs, key=probs.get) if probs else "not_applicable")
-            p_present = float(probs.get("present", ans.confidence if chosen == "present" else 0.0))
-            p_absent = float(probs.get("absent", ans.confidence if chosen == "absent" else 0.0))
-            p_family = float(probs.get("family_or_history", ans.confidence if chosen == "family_or_history" else 0.0))
+            chosen = ans.choice or (max(probs, key=lambda k: probs[k]) if probs else "not_applicable")
+            base_conf = float(ans.confidence or 0.0)
+            p_present = float(probs["present"]) if probs.get("present") is not None else (base_conf if chosen == "present" else 0.0)
+            p_absent = float(probs["absent"]) if probs.get("absent") is not None else (base_conf if chosen == "absent" else 0.0)
+            p_family = float(probs["family_or_history"]) if probs.get("family_or_history") is not None else (base_conf if chosen == "family_or_history" else 0.0)
             pos_tid = slot.term_ids["present"]
             pos_slug = (slot.slugs or {}).get(pos_tid, "")
             pos_name = slot.names.get(pos_tid, pos_slug)
@@ -1024,7 +1112,15 @@ def run_cascade_classification(
     max_depth = max(1, int(pol.get("max_depth") or 5))
     root_slug = str(getattr(root, "slug", "") or "")
 
-    frontier = _children(root, include_restricted=inc_rest, include_relations=inc_rel)
+    span_est = max(0, (int(getattr(root, "rght", 2) or 2) - int(getattr(root, "lft", 1) or 1) - 1) // 2)
+    cascade_preloaded = _preload_children_map([root]) if span_est <= 1024 else None
+
+    frontier = _children(
+        root,
+        include_restricted=inc_rest,
+        include_relations=inc_rel,
+        preloaded_map=cascade_preloaded,
+    )
     if not frontier:
         return {
             "backend": "",
@@ -1054,13 +1150,16 @@ def run_cascade_classification(
     for depth in range(1, max_depth + 1):
         if not frontier:
             break
-        # Pre-check which frontier nodes have children in 1 batch query to skip valueless scalar characteristic keys
+        # Pre-check which frontier nodes have children (0 SQL queries if subtree was preloaded, 1 batch query otherwise)
         f_ids = [int(n.pk) for n in frontier[:48]]
-        has_kids_ids = set(
-            TermModel.objects.filter(parent_id__in=f_ids, active=True)
-            .values_list("parent_id", flat=True)
-            .distinct()
-        )
+        if cascade_preloaded is not None and all(fid in cascade_preloaded for fid in f_ids):
+            has_kids_ids = {fid for fid in f_ids if cascade_preloaded.get(fid)}
+        else:
+            has_kids_ids = set(
+                TermModel.objects.filter(parent_id__in=f_ids, active=True)
+                .values_list("parent_id", flat=True)
+                .distinct()
+            )
         eval_frontier = [
             n
             for n in frontier[:48]
@@ -1113,18 +1212,30 @@ def run_cascade_classification(
             break
 
         active_by_id = {int(n.pk): n for _, n in active_nodes}
-        children_qs = TermModel.objects.filter(parent_id__in=list(active_by_id), active=True)
-        if not inc_rest:
-            children_qs = children_qs.exclude(system_flags=TermModel.system_flags.external_tagging_restriction)
         kids_by_parent: dict[int, list[Any]] = {}
-        for ch in children_qs.order_by("lft"):
-            if not inc_rel and _is_pure_relation_term(ch):
-                continue
-            pid = int(ch.parent_id)
-            kids_by_parent.setdefault(pid, []).append(ch)
-            par_node = active_by_id[pid]
-            ancestor_parts_by_id[int(ch.pk)] = ancestor_parts_by_id.get(pid, root_chain) + (str(par_node.name),)
-            inherited_attrs_by_id[int(ch.pk)] = inherited_attrs_by_id.get(pid, root_attrs) | _term_attrs(par_node)
+        if cascade_preloaded is not None and all(aid in cascade_preloaded for aid in active_by_id):
+            for pid, par_node in active_by_id.items():
+                for ch in _children(
+                    par_node,
+                    include_restricted=inc_rest,
+                    include_relations=inc_rel,
+                    preloaded_map=cascade_preloaded,
+                ):
+                    kids_by_parent.setdefault(pid, []).append(ch)
+                    ancestor_parts_by_id[int(ch.pk)] = ancestor_parts_by_id.get(pid, root_chain) + (str(par_node.name),)
+                    inherited_attrs_by_id[int(ch.pk)] = inherited_attrs_by_id.get(pid, root_attrs) | _term_attrs(par_node)
+        else:
+            children_qs = TermModel.objects.filter(parent_id__in=list(active_by_id), active=True)
+            if not inc_rest:
+                children_qs = children_qs.exclude(system_flags=TermModel.system_flags.external_tagging_restriction)
+            for ch in children_qs.order_by("lft"):
+                if not inc_rel and _is_pure_relation_term(ch):
+                    continue
+                pid = int(ch.parent_id)
+                kids_by_parent.setdefault(pid, []).append(ch)
+                par_node = active_by_id[pid]
+                ancestor_parts_by_id[int(ch.pk)] = ancestor_parts_by_id.get(pid, root_chain) + (str(par_node.name),)
+                inherited_attrs_by_id[int(ch.pk)] = inherited_attrs_by_id.get(pid, root_attrs) | _term_attrs(par_node)
 
         next_frontier: list[Any] = []
         for prob, node in active_nodes:

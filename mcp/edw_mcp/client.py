@@ -13,6 +13,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -437,11 +438,11 @@ class EdwClient:
 
     def resolve_filter_clauses(
         self,
-        terms: list[str | int] | str | None,
-        exclude_terms: list[str | int] | str | None = None,
-        rel_targets: list[str] | str | None = None,
+        terms: Sequence[str | int] | str | None,
+        exclude_terms: Sequence[str | int] | str | None = None,
+        rel_targets: Sequence[str | int] | str | None = None,
     ) -> tuple[str | None, str | None, list[dict[str, Any]]]:
-        def _split_items(val: list[str | int] | str | None) -> list[str]:
+        def _split_items(val: Sequence[str | int] | str | None) -> list[str]:
             if not val:
                 return []
             if isinstance(val, str):
@@ -493,10 +494,10 @@ class EdwClient:
 
     def resolve_term_ids_csv(
         self,
-        terms: list[str | int] | str | None,
-        exclude_terms: list[str | int] | str | None = None,
+        terms: Sequence[str | int] | str | None,
+        exclude_terms: Sequence[str | int] | str | None = None,
     ) -> tuple[str | None, list[dict[str, Any]]]:
-        def _split_items(val: list[str | int] | str | None) -> list[str]:
+        def _split_items(val: Sequence[str | int] | str | None) -> list[str]:
             if not val:
                 return []
             if isinstance(val, str):
@@ -824,7 +825,7 @@ class EdwClient:
         *,
         data_mart: str | int,
         similar_to_entity: int | None = None,
-        like_terms: list[str | int] | str | None = None,
+        like_terms: Sequence[str | int] | str | None = None,
         mode: str = "similarity",
         terms_csv: str | None = None,
         search: str | None = None,

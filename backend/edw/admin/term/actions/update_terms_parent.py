@@ -79,7 +79,7 @@ def update_terms_parent(modeladmin, request, queryset):
         'media': modeladmin.media,
     }
     # Display the confirmation page
-    return TemplateResponse(request, "edw/admin/terms/actions/update_terms_parent.html",
-                            context, current_app=modeladmin.admin_site.name)
+    request.current_app = modeladmin.admin_site.name
+    return TemplateResponse(request, "edw/admin/terms/actions/update_terms_parent.html", context)
 
 update_terms_parent.short_description = _("Modify parent for selected %(verbose_name_plural)s")

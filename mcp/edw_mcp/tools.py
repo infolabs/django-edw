@@ -32,17 +32,21 @@ def _read_analytics_html() -> str:
 def _summarize_entity_obj(obj: dict[str, Any]) -> str:
     title = obj.get("entity_name") or obj.get("name") or obj.get("case_id") or f"#{obj.get('id')}"
     bits = [f"- **{title}** (`id={obj.get('id')}`)"]
-    extra = obj.get("extra") if isinstance(obj.get("extra"), dict) else {}
+    raw_extra = obj.get("extra")
+    extra: dict[str, Any] = raw_extra if isinstance(raw_extra, dict) else {}
     g_size = int(extra.get("group_size") or 0)
     if g_size > 1:
         g_btn = extra.get("group_button_label") or f"Похожие ({g_size})"
         bits.append(f"группа=**{g_btn}** (`alike={obj.get('id')}`)")
-        if isinstance(extra.get("group_member_roles"), list) and extra["group_member_roles"]:
-            bits.append(f"состав=`{', '.join(str(r) for r in extra['group_member_roles'])}`")
-        if int(extra.get("group_pending_count") or 0) > 0:
-            bits.append(f"ожид_проверки=`{extra['group_pending_count']}`")
+        roles_raw = extra.get("group_member_roles")
+        if isinstance(roles_raw, list) and roles_raw:
+            bits.append(f"состав=`{', '.join(str(r) for r in roles_raw)}`")
+        pending_cnt = int(extra.get("group_pending_count") or 0)
+        if pending_cnt > 0:
+            bits.append(f"ожид_проверки=`{pending_cnt}`")
     for key in ("patient_ref", "case_id", "gender", "sex", "birth_year", "status", "review_status", "concept_code", "code"):
-        val = obj.get(key) if obj.get(key) not in (None, "") else extra.get(key)
+        obj_val = obj.get(key)
+        val = obj_val if obj_val not in (None, "") else extra.get(key)
         if val not in (None, ""):
             bits.append(f"{key}=`{val}`")
     short_chars = obj.get("short_characteristics") or []
@@ -337,9 +341,11 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
             },
         )
         total = int(data.get("count") or 0)
-        res_block = data.get("results") or {}
-        objects = res_block.get("objects") if isinstance(res_block, dict) else (data.get("results") or [])
-        meta = res_block.get("meta") if isinstance(res_block, dict) else {}
+        res_block = data.get("results")
+        raw_objects = res_block.get("objects") if isinstance(res_block, dict) else res_block
+        objects: list[Any] = raw_objects if isinstance(raw_objects, list) else []
+        raw_meta = res_block.get("meta") if isinstance(res_block, dict) else None
+        meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
         agg = (meta or {}).get("aggregation") or {}
         active_gb_mode = (meta or {}).get("group_by_mode")
         gb_options = (meta or {}).get("group_by_options") or []
@@ -673,7 +679,8 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
             args.get("exclude_terms"),
         )
         limit = min(30, max(1, int(args.get("limit") or 10)))
-        min_score = max(0.0, min(1.0, float(args.get("min_score") if args.get("min_score") is not None else 0.05)))
+        raw_min_score = args.get("min_score")
+        min_score = max(0.0, min(1.0, float(raw_min_score) if raw_min_score is not None else 0.05))
         strict_xor = bool(args.get("strict_xor", False))
         req_group_by = str(args.get("group_by") or "").strip() or None
         search_txt = str(args.get("search") or "").strip() or None

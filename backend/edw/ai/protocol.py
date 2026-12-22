@@ -43,7 +43,8 @@ class Question:
                 if k not in reordered:
                     reordered[k] = v
             crit = reordered
-        return cls(type=qtype, instructions=ins, criteria=crit)  # type: ignore[arg-type]
+        norm_type: QuestionType = "choice" if qtype == "choice" else ("score" if qtype == "score" else "noul")
+        return cls(type=norm_type, instructions=ins, criteria=crit)
 
 
 def canonicalize_s1_payload(state: Any, questions: dict[str, Any]) -> tuple[Any, dict[str, Any]]:

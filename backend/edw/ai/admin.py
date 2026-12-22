@@ -55,7 +55,8 @@ class S1BulkAutoTagMixin:
         if not conf.can_user_use_ai(request.user):
             raise PermissionDenied("Недостаточно прав для запуска пакетной ИИ-авторазметки.")
 
-        return self._render_or_apply_bulk_action(
+        render_bulk = getattr(self, "_render_or_apply_bulk_action")
+        return render_bulk(
             request,
             queryset,
             action_name="bulk_ai_autotag_entities",

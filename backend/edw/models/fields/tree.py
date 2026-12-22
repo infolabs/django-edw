@@ -5,10 +5,7 @@ from django.utils.translation import gettext_lazy as _
 from mptt import fields
 
 
-try:
-    long_type = long
-except NameError:
-    long_type = int
+long_type = int
 
 
 class TreeForeignKey(fields.TreeForeignKey):

@@ -178,7 +178,7 @@ class OrRuleFilterMixin(SemanticRuleFilterMixin):
     def make_filters(self, *args, **kwargs):
         term_info = kwargs.pop('term_info')
         field_name = kwargs.get('field_name')
-        filters = list(filter(None, (x.term.make_filters(term_info=x, *args, **kwargs) for x in term_info)))
+        filters = list(filter(None, (x.term.make_filters(*args, term_info=x, **kwargs) for x in term_info)))
         if term_info.is_leaf or not filters:
             result = self.make_leaf_filters(field_name)
         else:
@@ -197,7 +197,7 @@ class OrRuleFilterMixin(SemanticRuleFilterMixin):
         term_info = kwargs.pop('term_info')
         field_name = kwargs.get('field_name')
         children = [node for node in (
-            x.term.make_expression(term_info=x, *args, **kwargs) for x in term_info) if node is not None]
+            x.term.make_expression(*args, term_info=x, **kwargs) for x in term_info) if node is not None]
         if term_info.is_leaf or not children:
             return self.make_leaf_expression(field_name)
         if self.pk is not None:
@@ -214,7 +214,7 @@ class AndRuleFilterMixin(SemanticRuleFilterMixin):
         term_info = kwargs.pop('term_info')
         field_name = kwargs.get('field_name')
         filters = list(filter(None, (
-            x.term.make_filters(term_info=x, *args, **kwargs) for x in term_info if not x.is_leaf)))
+            x.term.make_filters(*args, term_info=x, **kwargs) for x in term_info if not x.is_leaf)))
         if term_info.is_leaf or not filters:
             result = self.make_leaf_filters(field_name)
         else:
@@ -228,7 +228,7 @@ class AndRuleFilterMixin(SemanticRuleFilterMixin):
         term_info = kwargs.pop('term_info')
         field_name = kwargs.get('field_name')
         children = [node for node in (
-            x.term.make_expression(term_info=x, *args, **kwargs)
+            x.term.make_expression(*args, term_info=x, **kwargs)
             for x in term_info if not x.is_leaf) if node is not None]
         if term_info.is_leaf or not children:
             return self.make_leaf_expression(field_name)

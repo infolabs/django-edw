@@ -66,8 +66,8 @@ class GetTermIdsBySlugs(BaseRetrieveDataTag):
     def render_tag(
         self,
         context: dict,
-        kwargs: dict = None,
-        varname: str = None
+        kwargs: dict | None = None,
+        varname: str | None = None
     ) -> str:
         """
         Получить список id терминов по строке slug через запятую.

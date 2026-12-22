@@ -364,7 +364,7 @@ def _authorized_target_entity_subquery(db_alias, request=None, view=None):
         request=request,
         view=view,
     )
-    _, t_sql, t_params = _compile_entity_pk_subquery(target_qs)
+    _alias, t_sql, t_params = _compile_entity_pk_subquery(target_qs)
     return t_sql, t_params
 
 
@@ -858,7 +858,7 @@ def compute_entity_facet_counts(view, request):
     counts = {}
     if parent_term is not None and not candidates and _is_relation_term(parent_term):
         t_sql, t_params = _authorized_target_entity_subquery(db_alias, request=request, view=view)
-        rel_buckets, rel_counts, _ = _query_1d_relation_axis(
+        rel_buckets, rel_counts, _rel_meta = _query_1d_relation_axis(
             parent_term, entity_sql, entity_params, t_sql, t_params, db_alias, include_empty
         )
         shown_rel, rel_trunc = _select_buckets(
@@ -928,24 +928,53 @@ def compute_entity_facet_counts(view, request):
         active_col = qn(TermModel._meta.get_field('active').column)
         exact_bit = _exact_match_bit()
 
-        cand_ids = [t.pk for t in candidates]
+        exact_ids = [t.pk for t in candidates if (int(getattr(t, 'system_flags', 0) or 0) & exact_bit) != 0]
+        range_ids = [t.pk for t in candidates if (int(getattr(t, 'system_flags', 0) or 0) & exact_bit) == 0]
         # Chunk candidate ids to stay well below SQLite's 999 host-parameter limit
         chunk_size = 400
         with conn.cursor() as cursor:
-            for idx in range(0, len(cand_ids), chunk_size):
-                chunk = cand_ids[idx:idx + chunk_size]
+            for idx in range(0, len(exact_ids), chunk_size):
+                chunk = exact_ids[idx:idx + chunk_size]
                 ph = ', '.join(['%s'] * len(chunk))
                 sql = (
-                    "SELECT anc.id, COUNT(DISTINCT et.{entity_col}) "
+                    "SELECT pairs.anc_id, COUNT(*) "
+                    "FROM ("
+                    "SELECT DISTINCT et.{term_col} AS anc_id, et.{entity_col} AS eid "
+                    "FROM {through_table} et "
+                    "INNER JOIN {term_table} td ON td.id = et.{term_col} AND td.{active_col} = %s "
+                    "WHERE et.{term_col} IN ({ph}) "
+                    "AND et.{entity_col} IN ({entity_sql})"
+                    ") pairs "
+                    "GROUP BY pairs.anc_id"
+                ).format(
+                    term_col=term_col,
+                    entity_col=entity_col,
+                    through_table=through_table,
+                    term_table=term_table,
+                    active_col=active_col,
+                    ph=ph,
+                    entity_sql=entity_sql,
+                )
+                params = [True] + chunk + list(entity_params)
+                cursor.execute(sql, params)
+                for aid, cnt in cursor.fetchall():
+                    counts[int(aid)] = int(cnt)
+
+            for idx in range(0, len(range_ids), chunk_size):
+                chunk = range_ids[idx:idx + chunk_size]
+                ph = ', '.join(['%s'] * len(chunk))
+                sql = (
+                    "SELECT pairs.anc_id, COUNT(*) "
+                    "FROM ("
+                    "SELECT DISTINCT anc.id AS anc_id, et.{entity_col} AS eid "
                     "FROM {through_table} et "
                     "INNER JOIN {term_table} td ON td.id = et.{term_col} AND td.{active_col} = %s "
                     "INNER JOIN {term_table} anc ON anc.id IN ({ph}) "
                     "AND td.{tree_col} = anc.{tree_col} "
-                    "AND (CASE WHEN (COALESCE(anc.{flags_col}, 0) & %s) <> 0 "
-                    "THEN td.id = anc.id "
-                    "ELSE td.{lft_col} BETWEEN anc.{lft_col} AND anc.{rght_col} END) "
-                    "WHERE et.{entity_col} IN ({entity_sql}) "
-                    "GROUP BY anc.id"
+                    "AND td.{lft_col} BETWEEN anc.{lft_col} AND anc.{rght_col} "
+                    "WHERE et.{entity_col} IN ({entity_sql})"
+                    ") pairs "
+                    "GROUP BY pairs.anc_id"
                 ).format(
                     through_table=through_table,
                     term_table=term_table,
@@ -953,13 +982,12 @@ def compute_entity_facet_counts(view, request):
                     active_col=active_col,
                     ph=ph,
                     tree_col=tree_col,
-                    flags_col=flags_col,
                     lft_col=lft_col,
                     rght_col=rght_col,
                     entity_col=entity_col,
                     entity_sql=entity_sql,
                 )
-                params = [True] + chunk + [exact_bit] + list(entity_params)
+                params = [True] + chunk + list(entity_params)
                 cursor.execute(sql, params)
                 for aid, cnt in cursor.fetchall():
                     counts[int(aid)] = int(cnt)

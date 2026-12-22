@@ -1,4 +1,4 @@
-from django.contrib.admin.views.main import TO_FIELD_VAR
+from django.contrib.admin.options import TO_FIELD_VAR
 from dynamic_raw_id.widgets import DynamicRawIDWidget
 
 

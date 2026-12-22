@@ -1,0 +1,57 @@
+# Astral ty static type-checking configuration for django-edw (Python 3.12+, Django 5.2-6.1).
+# Zone A (`mcp/edw_mcp`, `backend/edw/ai`): 100% strict contract & null-safety checking.
+# Zones B/C (`backend/edw` deferred ORM & legacy shims): enforce real crash/signature rules
+# while silencing dynamic metaclass (`MaterializedModel`, `BitField`, `PolymorphicModel`) noise.
+
+[environment]
+python-version = "3.12"
+extra-paths = ["backend", "mcp"]
+
+[src]
+include = ["mcp/edw_mcp", "backend/edw"]
+exclude = ["backend/edw/migrations", "backend/edw/tests/contract/stubs"]
+
+# Standalone GPU/ONNX distillation trainer imports optional ML packages (`torch`, `onnx`, `laya`) lazily.
+[[overrides]]
+include = ["backend/edw/ai/distill_trainer.py"]
+[overrides.rules]
+import-not-found = "ignore"
+
+# Deferred ORM materialization (`edw.deferred`), optional extras (`celery`, `geoposition`, `dynamic_raw_id`), and DRF shims.
+[[overrides]]
+include = [
+    "backend/edw/admin/**",
+    "backend/edw/deferred.py",
+    "backend/edw/forms/**",
+    "backend/edw/management/**",
+    "backend/edw/middleware.py",
+    "backend/edw/models/**",
+    "backend/edw/patches/**",
+    "backend/edw/rest/**",
+    "backend/edw/search/**",
+    "backend/edw/signals/**",
+    "backend/edw/tasks/**",
+    "backend/edw/templatetags/**",
+    "backend/edw/tests/**",
+    "backend/edw/utils/**",
+    "backend/edw/views/**",
+]
+[overrides.rules]
+import-not-found = "ignore"
+missing-attribute = "ignore"
+missing-union-attribute = "ignore"
+invalid-assignment = "ignore"
+invalid-attribute-access = "ignore"
+incompatible-attribute-override = "ignore"
+unsupported-base = "ignore"
+invalid-argument-type = "warn"
+incompatible-method-override = "warn"
+incompatible-property-override = "warn"
+lost-keyword-for-regular-parameter = "warn"
+no-matching-overload = "warn"
+not-callable = "warn"
+not-subscriptable = "warn"
+not-iterable = "warn"
+unsupported-operator = "warn"
+missing-module-member = "warn"
+redundant-condition = "ignore"

@@ -28,6 +28,8 @@ def collect_ontology_description_hints(roots: list[Any], *, include_restricted: 
     """List active leaf terms under `roots` with empty `description` (zero-shot S1 calibration opportunity)."""
     hints: list[dict[str, Any]] = []
     seen: set[int] = set()
+    roots_list = list(roots or [])
+    preloaded_map = compiler._preload_children_map(roots_list)
 
     def _walk(node: Any, depth: int = 0, inherited_attrs: int = 0, pol: dict[str, Any] | None = None) -> None:
         if compiler._is_pure_relation_term(node):
@@ -36,7 +38,12 @@ def collect_ontology_description_hints(roots: list[Any], *, include_restricted: 
         inc_rel = bool(eff_pol.get("include_relations", False))
         inc_scal = bool(eff_pol.get("include_scalar_characteristics", False))
         max_d = max(2, int(eff_pol.get("max_depth") or 6))
-        kids = compiler._children(node, include_restricted=include_restricted, include_relations=inc_rel)
+        kids = compiler._children(
+            node,
+            include_restricted=include_restricted,
+            include_relations=inc_rel,
+            preloaded_map=preloaded_map,
+        )
         if not kids:
             if depth > 0 and node.pk not in seen:
                 if compiler._is_scalar_characteristic_key(
@@ -369,7 +376,7 @@ def audit_missing_s1_facets(
         "model": batch_res["model"],
         "min_confidence": min_confidence,
         "scanned_entities": len(slice_entities),
-        "total_missing_terms": sum(o["missing_terms_count"] for o in opportunities),
+        "total_missing_terms": sum((int(o["missing_terms_count"]) for o in opportunities), 0),
         "missing_facet_opportunities": opportunities,
         "ontology_empty_description_terms": batch_res.get("ontology_empty_description_terms") or [],
     }

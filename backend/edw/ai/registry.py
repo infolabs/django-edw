@@ -289,6 +289,69 @@ def get_active_artifact() -> Any | None:
     return art
 
 
+def serialize_artifact(art: Any) -> dict[str, Any] | None:
+    """Serialize an `AIModelArtifact` row into a JSON-safe descriptor for distillation workers."""
+    if art is None:
+        return None
+    return {
+        "id": art.pk,
+        "version_tag": art.version_tag,
+        "parent_version": getattr(art, "parent_version", ""),
+        "status": getattr(art, "status", ""),
+        "is_desired_active": bool(getattr(art, "is_desired_active", False)),
+        "gate_passed": getattr(art, "gate_passed", None),
+        "ckpt_path": art.ckpt_path,
+        "onnx_path": art.onnx_path,
+        "quant_onnx_path": art.quant_onnx_path,
+        "sha256": art.onnx_sha256,
+        "onnx_sha256": art.onnx_sha256,
+        "onnx_size_mb": getattr(art, "onnx_size_mb", 0.0),
+        "max_gold_trace_id": getattr(art, "max_gold_trace_id", 0),
+        "gold_traces_count": getattr(art, "gold_traces_count", 0),
+        "metrics": getattr(art, "metrics", None) or {},
+        "activated_at": art.activated_at.isoformat() if getattr(art, "activated_at", None) else None,
+    }
+
+
+def mark_artifact_training(
+    version_tag: str,
+    *,
+    worker_id: str = "",
+    worker_name: str = "",
+    job_id: int | None = None,
+) -> Any | None:
+    """Transition a scheduled `AIModelArtifact` row into `training` state when claimed by a worker."""
+    clean_tag = str(version_tag or "").strip()[:80]
+    if not clean_tag:
+        return None
+    Artifact = conf.get_ai_model("artifact")
+    if Artifact is None:
+        return None
+    eff_worker = (worker_id or worker_name or "").strip()[:64]
+    art = Artifact.objects.filter(version_tag=clean_tag).first()
+    if art is None:
+        art = Artifact.objects.create(
+            version_tag=clean_tag,
+            status="training",
+            is_desired_active=False,
+            worker_id=eff_worker,
+            job_id_ref=job_id,
+        )
+        return art
+    update_fields = ["updated_at"]
+    if art.status in ("queued", "scheduled", "candidate", "training") and not art.is_desired_active:
+        art.status = "training"
+        update_fields.append("status")
+    if eff_worker:
+        art.worker_id = eff_worker
+        update_fields.append("worker_id")
+    if job_id is not None:
+        art.job_id_ref = int(job_id)
+        update_fields.append("job_id_ref")
+    art.save(update_fields=update_fields)
+    return art
+
+
 def desired_model_payload() -> dict[str, Any] | None:
     """Compact descriptor returned in `GET /edw/api/ai/worker/jobs/next/` for pull-worker Hot-Swap."""
     art = get_desired_artifact()
@@ -707,10 +770,12 @@ def record_worker_health(
     version_tag: str,
     ok: bool,
     worker_id: str = "",
+    worker_name: str = "",
     error: str = "",
-    warmup_ms: float = 0.0,
+    warmup_ms: float | None = 0.0,
 ) -> dict[str, Any]:
     """Handle Hot-Swap confirmation or automatic self-healing rollback if an ONNX file fails to load."""
+    eff_worker = (worker_id or worker_name or "").strip()
     Artifact = conf.get_ai_model("artifact")
     if Artifact is None:
         return {"ok": False}
@@ -720,7 +785,7 @@ def record_worker_health(
         return {"ok": False, "error": f"Unknown version_tag={version_tag}"}
 
     if ok:
-        art.worker_id = (worker_id or art.worker_id)[:64]
+        art.worker_id = (eff_worker or art.worker_id)[:64]
         art.worker_active_confirmed_at = timezone.now()
         art.last_error = ""
         art.save(update_fields=["worker_id", "worker_active_confirmed_at", "last_error", "updated_at"])
@@ -731,7 +796,7 @@ def record_worker_health(
             "warmup_ms": warmup_ms,
         }
 
-    err_clean = f"Auto-Rollback ({worker_id or 'worker'}): {error}"[:2000]
+    err_clean = f"Auto-Rollback ({eff_worker or 'worker'}): {error}"[:2000]
     if art.is_desired_active:
         rb = rollback_to_previous(reason=err_clean)
         if not rb.get("ok"):

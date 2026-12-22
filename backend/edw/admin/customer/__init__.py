@@ -40,12 +40,16 @@ class CustomerListFilter(admin.SimpleListFilter):
         return CustomerModel.CUSTOMER_STATES
 
     def queryset(self, request, queryset):
-        try:
-            custate = int(self.value())
-            if custate in dict(CustomerModel.CUSTOMER_STATES):
-                queryset = queryset.filter(customer__recognized=custate)
-        finally:
+        raw_val = self.value()
+        if raw_val in (None, ''):
             return queryset
+        try:
+            custate = int(raw_val)
+        except (TypeError, ValueError):
+            return queryset
+        if custate in dict(CustomerModel.CUSTOMER_STATES):
+            queryset = queryset.filter(customer__recognized=custate)
+        return queryset
 
 
 class CustomerAdmin(UserAdmin):
@@ -57,13 +61,14 @@ class CustomerAdmin(UserAdmin):
     inlines = (CustomerInlineAdmin,)
     list_display = ('username', 'email', 'phone', 'salutation', 'last_name', 'first_name', 'patronymic', 'recognized',
                     'last_access', 'is_unexpired')
-    fieldsets = list()
-    for fieldset in UserAdmin.fieldsets:
+    fieldsets = []
+    for fieldset in (UserAdmin.fieldsets or ()):
+        fs_opts = dict(fieldset[1])
         if fieldset[0] == _('Personal info'):
-            fieldset[1]['fields'] = ('last_name', 'first_name', 'patronymic', 'phone', 'email')
-        fieldsets.append(fieldset)
+            fs_opts['fields'] = ('last_name', 'first_name', 'patronymic', 'phone', 'email')
+        fieldsets.append((fieldset[0], fs_opts))
     segmentation_list_display = ('get_username',)
-    list_filter = UserAdmin.list_filter + (CustomerListFilter,)
+    list_filter = tuple(UserAdmin.list_filter) + (CustomerListFilter,)
     readonly_fields = ('last_login', 'date_joined', 'last_access', 'recognized')
     ordering = ('id',)
 

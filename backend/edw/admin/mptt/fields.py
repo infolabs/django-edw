@@ -8,7 +8,8 @@ from django.core.cache import cache
 
 from django.utils.encoding import smart_str
 
-from django.utils.html import conditional_escape, mark_safe
+from django.utils.html import conditional_escape
+from django.utils.safestring import mark_safe
 from django.db.utils import ProgrammingError
 
 from edw.models.mptt_info import TermInfo
@@ -31,7 +32,7 @@ class FullPathTreeNodeChoiceFieldMixin:
             mptt_opts = queryset.model._mptt_meta
             queryset = queryset.order_by(mptt_opts.tree_id_attr, mptt_opts.left_attr)
 
-        super().__init__(queryset, *args, **kwargs)
+        super().__init__(queryset, *args, **kwargs)  # type: ignore[call-arg]  # ty: ignore[too-many-positional-arguments]
 
     def _get_choices(self):
         # If self._choices is set, then somebody must have manually set

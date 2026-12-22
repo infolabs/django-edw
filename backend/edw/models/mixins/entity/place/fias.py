@@ -191,7 +191,7 @@ class FIASMixin(ModelMixin):
         return locality, region
 
     @classmethod
-    def get_fias_data_by_address(cls, address, prefixes=[]):
+    def get_fias_data_by_address(cls, address, prefixes=()):
         """
         Метод для получения данных по адресу из ФИАС по адресу. Пример данных:
         'Place' - данные по адресному объекту

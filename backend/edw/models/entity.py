@@ -828,8 +828,8 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
                 aliases['exist_backward'] = Exists(Subquery(backward_relations[:1]))
         else:
             # отдельные списки под каждый вид связей (`None` = пустое пересечение субъектов витрины и запроса)
-            i = -1
-            for i, rel_id in enumerate(rel_f_ids):
+            rel_idx = 0
+            for rel_id in rel_f_ids:
                 subj_ids = subj.get(rel_id, [])
                 if subj_ids is None:
                     continue
@@ -840,8 +840,9 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
                     # нет фильтра по субъектам: направление связи сохраняется (как в rel())
                     forward_relation = base_manager.values('from_entity').filter(from_entity=OuterRef('pk')).filter(
                         term=rel_id)
-                aliases[f"exist_forward_{i}"] = Exists(Subquery(forward_relation[:1]))
-            for i, rel_id in enumerate(rel_r_ids, start=i + 1):
+                aliases[f"exist_forward_{rel_idx}"] = Exists(Subquery(forward_relation[:1]))
+                rel_idx += 1
+            for rel_id in rel_r_ids:
                 subj_ids = subj.get(rel_id, [])
                 if subj_ids is None:
                     continue
@@ -852,7 +853,8 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
                     # нет фильтра по субъектам: направление связи сохраняется (как в rel())
                     backward_relation = base_manager.values('to_entity').filter(to_entity=OuterRef('pk')).filter(
                         term=rel_id)
-                aliases[f"exist_backward_{i}"] = Exists(Subquery(backward_relation[:1]))
+                aliases[f"exist_backward_{rel_idx}"] = Exists(Subquery(backward_relation[:1]))
+                rel_idx += 1
         if not aliases:
             return self.none()
         qs = self._alias_is_true_or_reducer(aliases)
@@ -2452,27 +2454,28 @@ class BaseEntity(PolymorphicModel, metaclass=PolymorphicEntityMetaclass):
         from_entity_id_key = '{}_id'.format(from_entity_param)
         to_entity_id_key = '{}_id'.format(to_entity_param)
         to_entity_id__in_key = '{}_id__in'.format(to_entity_param)
+        target_ids = list(to_entities_ids) if to_entities_ids is not None else []
 
         if rewrite:
             # delete excess relations
             instances = EntityRelationModel.objects.filter(**{
                 'term_id': rel_id, from_entity_id_key: from_entity_id
             }).exclude(**{
-                to_entity_id__in_key: to_entities_ids
+                to_entity_id__in_key: target_ids
             })
             if instances.exists():
                 pre_delete_relations.send(sender=EntityRelationModel, instances=instances, rel_ids=[rel_id, ])
                 instances.delete()
 
         # add relations
-        if to_entities_ids:
+        if target_ids:
             in_db_ids = EntityRelationModel.objects.filter(**{
                 'term_id': rel_id,
                 from_entity_id_key: from_entity_id,
-                to_entity_id__in_key: to_entities_ids
+                to_entity_id__in_key: target_ids
             }).values_list(to_entity_id_key, flat=True)
 
-            not_in_db_ids = list(set(to_entities_ids) - set(in_db_ids))
+            not_in_db_ids = list(set(target_ids) - set(in_db_ids))
             if not_in_db_ids:
                 to_insert = [EntityRelationModel(**{
                     'term_id': rel_id,
@@ -2556,34 +2559,38 @@ class BaseEntity(PolymorphicModel, metaclass=PolymorphicEntityMetaclass):
         """
         if rel_f_ids is None:
             q_f = None
+            rel_f_list = None
         else:
+            rel_f_list = list(rel_f_ids)
             q_f = Q(from_entity_id=from_entity_id)
-            if rel_f_ids:
-                q_f &= BaseEntity.__make_relations_filter(rel_f_ids)
+            if rel_f_list:
+                q_f &= BaseEntity.__make_relations_filter(rel_f_list)
         if rel_r_ids is None:
             q_r = None
+            rel_r_list = None
         else:
+            rel_r_list = list(rel_r_ids)
             q_r = Q(to_entity_id=from_entity_id)
-            if rel_r_ids:
-                q_r &= BaseEntity.__make_relations_filter(rel_r_ids)
+            if rel_r_list:
+                q_r &= BaseEntity.__make_relations_filter(rel_r_list)
 
         if q_f is not None:
             q = q_f
             instances = EntityRelationModel.objects.filter(q_f)
-            pre_delete_relations.send(sender=EntityRelationModel, instances=instances, rel_ids=rel_f_ids)
+            pre_delete_relations.send(sender=EntityRelationModel, instances=instances, rel_ids=rel_f_list)
         else:
             q = None
 
         if q_r is not None:
             q = q | q_r if q is not None else q_r
             instances = EntityRelationModel.objects.filter(q_r)
-            pre_delete_relations.send(sender=EntityRelationModel, instances=instances, rel_ids=rel_r_ids)
+            pre_delete_relations.send(sender=EntityRelationModel, instances=instances, rel_ids=rel_r_list)
 
         if q is not None:
             EntityRelationModel.objects.filter(q).delete()
 
-    def remove_relations(self, rel_f_ids: Union[Iterable[Union[int, str]], Type[empty]] = empty,
-                         rel_r_ids: Union[Iterable[Union[int, str]], Type[empty]] = empty) -> None:
+    def remove_relations(self, rel_f_ids: Union[Iterable[Union[int, str]], Type[empty], None] = empty,
+                         rel_r_ids: Union[Iterable[Union[int, str]], Type[empty], None] = empty) -> None:
         """
         Remove forward and backward(reverse) relations
         :param rel_f_ids: forward relations id's filter (`id` or `slug` list). If `None` - relations do not delete,
@@ -2593,11 +2600,9 @@ class BaseEntity(PolymorphicModel, metaclass=PolymorphicEntityMetaclass):
         :return:
         RUS: Удаляет прямые и обратные связи, если они являются пустыми.
         """
-        if rel_f_ids == empty:
-            rel_f_ids = []
-        if rel_r_ids == empty:
-            rel_r_ids = []
-        self._remove_relations(self.id, rel_f_ids, rel_r_ids)
+        f_arg: Iterable[Union[int, str]] | None = [] if rel_f_ids is empty else rel_f_ids  # type: ignore[assignment]
+        r_arg: Iterable[Union[int, str]] | None = [] if rel_r_ids is empty else rel_r_ids  # type: ignore[assignment]
+        self._remove_relations(self.id, f_arg, r_arg)  # type: ignore[arg-type]
 
     def clean_terms(self, terms):
         """
@@ -2628,7 +2633,7 @@ class BaseEntity(PolymorphicModel, metaclass=PolymorphicEntityMetaclass):
         """
         Идентификатор доменного трека в `AIDecisionTrace` для непрерывного дообучения (`edw-distill-trainer`).
         """
-        return self._meta.model_name
+        return str(self._meta.model_name or "")
 
     @classmethod
     def get_search_query(cls, request):

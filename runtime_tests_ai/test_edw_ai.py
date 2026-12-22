@@ -625,3 +625,59 @@ def test_full_ancestor_breadcrumbs_attributes_marks_relations_deep_flat_and_exac
     norm_accepted = {s["term_id"] for s in norm if s["accepted"]}
     assert exact_parent.pk in norm_accepted
     assert exact_child.pk in norm_accepted
+
+
+@pytest.mark.django_db
+def test_wave1_and_wave3_ty_ruff_fixes_and_mptt_batch_preload():
+    import importlib
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from rest_framework.exceptions import ValidationError
+    from rest_framework.request import Request
+    from rest_framework.test import APIRequestFactory
+    from edw.ai import compiler, registry
+    from edw.rest.analytics import compute_entity_facet_counts
+    from edw_ai_app.models import AIEntity, AIModelArtifact, EntityRelation, Term
+
+    # 1. Modernized Django 6.1 module imports succeed without legacy ImportError
+    for mod_name in (
+        "edw.signals.handlers",
+        "edw.admin.mptt.fields",
+        "edw.admin.mptt.utils",
+    ):
+        assert importlib.import_module(mod_name) is not None
+
+    # 2. Invalid `scope` in `compute_entity_facet_counts` raises HTTP 400 ValidationError (not UnboundLocalError)
+    req = Request(APIRequestFactory().get("/edw/api/entities/facet-counts/?scope=invalid_scope"))
+    with pytest.raises(ValidationError) as exc_info:
+        compute_entity_facet_counts(view=None, request=req)
+    assert "scope" in exc_info.value.detail
+
+    # 3. `record_worker_health`, `mark_artifact_training`, and `serialize_artifact` contract
+    art = AIModelArtifact.objects.create(version_tag="laya-test-v1", status="active", is_desired_active=True)
+    health_res = registry.record_worker_health(version_tag="laya-test-v1", ok=True, worker_name="gpu-dsh-01")
+    assert health_res["ok"] is True
+    assert AIModelArtifact.objects.get(version_tag="laya-test-v1").worker_id == "gpu-dsh-01"
+    ser = registry.serialize_artifact(art)
+    assert ser is not None and ser["version_tag"] == "laya-test-v1"
+    tr_art = registry.mark_artifact_training("laya-test-v2-cand", worker_name="gpu-dsh-01", job_id=77)
+    assert tr_art is not None and tr_art.status == "training" and tr_art.job_id_ref == 77
+
+    # 4. Generator `Iterable[int]` passed to `set_forward_relations` is materialized safely
+    rel_term = Term.objects.create(name="Связь", slug="gen-rel", attributes=Term.attributes.is_relation, active=True)
+    e1 = AIEntity.objects.create(title="A", active=True)
+    e2 = AIEntity.objects.create(title="B", active=True)
+    e1.set_forward_relations(rel_term.pk, (x for x in [e2.pk]))
+    assert EntityRelation.objects.filter(term=rel_term, from_entity=e1, to_entity=e2).count() == 1
+
+    # 5. Batch MPTT `_preload_children_map` compiles a multi-level tree in bounded O(1) SQL queries
+    root = Term.objects.create(name="Каталог", slug="batch-cat", semantic_rule=Term.AND_RULE, active=True)
+    for i in range(6):
+        br = Term.objects.create(name=f"Ветка {i}", slug=f"br-{i}", parent=root, semantic_rule=Term.OR_RULE, active=True)
+        for j in range(4):
+            Term.objects.create(name=f"Лист {i}-{j}", slug=f"lf-{i}-{j}", parent=br, active=True)
+
+    with CaptureQueriesContext(connection) as ctx:
+        qs, slots = compiler.compile_questions([root], with_quality=False)
+    assert len(slots) == 24
+    assert len(ctx.captured_queries) <= 5

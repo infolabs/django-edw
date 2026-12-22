@@ -157,11 +157,11 @@ class BaseListField(BaseCSVField):
         else:
             if not isinstance(initial, list):
                 initial = self.widget.decompress(initial)
-        for field, initial, data in zip(self.fields, initial, data):
+        for field, init_val, data_val in zip(self.fields, initial, data):
             try:
-                initial = field.to_python(initial)
+                norm_init = field.to_python(init_val)
             except ValidationError:
                 return True
-            if field.has_changed(initial, data):
+            if field.has_changed(norm_init, data_val):
                 return True
         return False
