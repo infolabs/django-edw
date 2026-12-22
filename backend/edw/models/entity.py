@@ -716,12 +716,6 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
             'exist_backward': Exists(Subquery(backward_relations[:1]))
         }
         qs = self._alias_is_true_or_reducer(aliases)
-        '''
-        # Pythonic, but working to slow, try refactor queryset ^
-        q_lst = [models.Q(models.Q(forward_relations__to_entity__in=subj_ids)),
-                 models.Q(backward_relations__from_entity__in=subj_ids)]
-        qs = self.filter(reduce(OR, q_lst)).distinct()
-        '''
         return qs
 
     def _get_rel_cache_key(self, rel_f_ids, rel_r_ids):
@@ -765,16 +759,6 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
             backward_relations = base_manager.values('to_entity').filter(to_entity=OuterRef('pk')).filter(term__in=rel_r_ids)
             aliases['exist_backward'] = Exists(Subquery(backward_relations[:1]))
         qs = self._alias_is_true_or_reducer(aliases)
-        '''
-        # Pythonic, but working to slow, try refactor queryset ^
-        q_lst = []
-        if rel_f_ids:
-            q_lst.append(models.Q(forward_relations__term__in=rel_f_ids))
-        if rel_r_ids:
-            q_lst.append(models.Q(backward_relations__term__in=rel_r_ids))
-        qs = self.filter(reduce(OR, q_lst)).distinct()
-        # print(qs.query.__str__())
-        '''
         return qs
 
     def _get_subj_and_rel_cache_key(self, subj, *rel_ids):
@@ -860,38 +844,6 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
         if not aliases:
             return self.none()
         qs = self._alias_is_true_or_reducer(aliases)
-
-        '''
-        # Pythonic, but working to slow, try refactor queryset ^
-        q_lst = []
-        if isinstance(subj, (tuple, list)):
-            # субъекты представлены списком для прямых и обратных связей. он общий для всех связей
-            if rel_f_ids:
-                q_lst.append(models.Q(forward_relations__to_entity__in=subj) &
-                             models.Q(forward_relations__term__in=rel_f_ids))
-            if rel_r_ids:
-                q_lst.append(models.Q(backward_relations__from_entity__in=subj) &
-                             models.Q(backward_relations__term__in=rel_r_ids))
-        else:
-            # отдельные списки под каждый вид связей
-            for rel_id in rel_f_ids:
-                subj_ids = subj[rel_id]
-                if subj_ids:
-                    q_lst.append(models.Q(forward_relations__to_entity__in=subj_ids) &
-                                 models.Q(forward_relations__term=rel_id))
-                else:
-                    q_lst.append(models.Q(forward_relations__term=rel_id))
-            for rel_id in rel_r_ids:
-                subj_ids = subj[rel_id]
-                if subj_ids:
-                    q_lst.append(models.Q(backward_relations__from_entity__in=subj_ids) &
-                                 models.Q(backward_relations__term=rel_id))
-                else:
-                    q_lst.append(models.Q(backward_relations__term=rel_id))
-
-        qs = self.filter(reduce(OR, q_lst)).distinct()
-        # print(qs.query.__str__())
-        '''
         return qs
 
     @cached_property
@@ -1103,18 +1055,6 @@ class BaseEntityManager(PolymorphicManager.from_queryset(BaseEntityQuerySet)):
     """
     queryset_class = BaseEntityQuerySet
 
-    '''
-    def select_lookup(self, search_term):
-        """
-        Returning a queryset containing the objects matching the declared lookup fields together
-        with the given search term. Each object can define its own lookup fields using the
-        member list or tuple `lookup_fields`.
-        """
-        filter_by_term = (models.Q((sf, search_term)) for sf in self.model.lookup_fields)
-        queryset = self.get_queryset().filter(reduce(operator.or_, filter_by_term))
-        return queryset
-    '''
-
     def indexable(self):
         """
         Возвращает QuerySet активных сущностей, доступных для индексации.
@@ -1170,12 +1110,6 @@ class PolymorphicEntityMetaclass(deferred.PolymorphicForeignKeyBuilder, RESTMode
             msg = "Class `{}.objects` must provide ModelManager inheriting from BaseEntityManager"
             raise NotImplementedError(msg.format(Model.__name__))
 
-        """
-        if not isinstance(getattr(Model, 'lookup_fields', None), (list, tuple)):
-            msg = "Class `{}` must provide a tuple of `lookup_fields` so that we can easily lookup for Entities"
-            raise NotImplementedError(msg.format(Model.__name__))
-        """
-
         try:
             Model().entity_name
         except AttributeError:
@@ -1192,10 +1126,6 @@ class PolymorphicEntityMetaclass(deferred.PolymorphicForeignKeyBuilder, RESTMode
                         except FieldDoesNotExist:
                             msg = "Class `{}` must provide a model field `{}`"
                             raise NotImplementedError(msg.format(Model.__name__, required_field))
-
-        # if not callable(getattr(Model, 'get_some_data', None)):
-        #    msg = "Class `{}` must provide a method implementing `get_some_data(request)`"
-        #    raise NotImplementedError(msg.format(Model.__name__))
 
 
 # ==============================================================================
@@ -1627,22 +1557,16 @@ class BaseEntity(PolymorphicModel, metaclass=PolymorphicEntityMetaclass):
     DATA_MART_CACHE_KEY_PATTERN = 'e_dm:{id}'
     DATA_MART_CACHE_TIMEOUT = edw_settings.CACHE_DURATIONS['entity_data_mart']
 
-    # ORDER_BY_CREATED_AT_ASC = 'created_at'
     ORDER_BY_CREATED_AT_DESC = DataMartModel.ENTITIES_ORDER_BY_CREATED_AT_DESC
 
     ORDERING_MODES = (
-        # (ORDER_BY_CREATED_AT_ASC, _('Created at: old first')),
         (ORDER_BY_CREATED_AT_DESC, _('Created at: new first')),
     )
 
     VIEW_COMPONENT_LIST = DataMartModel.ENTITIES_VIEW_COMPONENT_LIST
-    # VIEW_COMPONENT_TILE = 'tile'
-    # VIEW_COMPONENT_TABLE = 'table'
 
     VIEW_COMPONENTS = (
         (VIEW_COMPONENT_LIST, _('List view')),
-        # (VIEW_COMPONENT_TILE, _('Tile view')),
-        # (VIEW_COMPONENT_TABLE, _('Table view')),
     )
 
     RELATED_DATA_MARTS_REGEX = re.compile(r"^rdm-(\d+)$")

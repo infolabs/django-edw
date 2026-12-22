@@ -2,7 +2,7 @@
  source: https://github.com/awesto/django-shop/blob/7778a4b9cca268ec6ac0df1cbac92fff0d9e886b/shop/deferred.py
 """
 import copy
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 from django.core.exceptions import ImproperlyConfigured
 from django.db.models.base import ModelBase
 from django.db import models
@@ -248,13 +248,8 @@ class MaterializedModel(LazyObject):
             # not self.__class__, because the latter is proxied.
             return type(self)(self._base_model)
         else:
-            # In Python 2.7 we can't return `copy.copy(self._wrapped)`,
-            # it fails with `TypeError: can't pickle int objects`.
-            # In Python 3 it works, because it checks if the copied value
-            # is a subclass of `type`.
-            # In this case it just returns the value.
-            # As we know that self._wrapped is a subclass of `type`,
-            # we can just return it here.
+            # `self._wrapped` is a materialized Model class (`type` subclass),
+            # for which shallow copy semantics return the class object itself.
             return self._wrapped
 
     def __deepcopy__(self, memo):
@@ -281,8 +276,9 @@ class MaterializedModel(LazyObject):
 
 
 if TYPE_CHECKING:
+    _ModelT = TypeVar("_ModelT")
     OneToOneField = models.OneToOneField
     ForeignKey = models.ForeignKey
 
     def ManyToManyField(*args: Any, **kwargs: Any) -> Any: ...
-    def MaterializedModel[T](base_model: type[T]) -> type[T]: ...
+    def MaterializedModel(base_model: type[_ModelT]) -> type[_ModelT]: ...

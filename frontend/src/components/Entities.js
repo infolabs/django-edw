@@ -1,24 +1,9 @@
 import BaseEntities from 'components/BaseEntities';
 
-
+/**
+ * Default Entities component entry point.
+ * Downstream projects may subclass `BaseEntities` and override `static getTemplates()`
+ * to register custom view templates.
+ */
 const Entities = BaseEntities;
 export default Entities;
-
-
-// import React, { Component } from 'react';
-// import BaseEntities from 'components/BaseEntities';
-//
-//
-// export default class Entities extends Component {
-//
-//     static getTemplates() {
-//         return Object.assign(BaseEntities.getTemplates(), {
-//             myTemplate1, myTemplate2...
-//         });
-//     }
-//
-//     render() {
-//         return <BaseEntities {...this.props} getTemplates={Entities.getTemplates}/>
-//     }
-//
-// }

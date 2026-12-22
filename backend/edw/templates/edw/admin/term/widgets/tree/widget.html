@@ -23,7 +23,7 @@
             , trail: 50 // Afterglow percentage
         };
 
-        {% ifequal node_template "simple" %}
+        {% if node_template == "simple" %}
         function makeFiltering(selected_terms) {
             var new_param_sting = '?',
                 current_filter_dict = {};
@@ -55,19 +55,7 @@
             event.preventDefault();
         });
 
-        {% endifequal %}
-        
-        
-//        var onAddCPPlugin = function (event) {
-//
-//
-//            var $add_button = $(event.target);
-//            var placeholder_key = $add_button.attr("data-placeholder-slot");  // TODO: use ID?
-//            var model_name = $add_button.siblings("select").val();
-//
-//
-//            console.log("Event", placeholder_key, model_name);
-//        };
+        {% endif %}
 
         // tree init
         window._init_terms_tree_fn = window._init_terms_tree_fn || function(selector) {
@@ -78,7 +66,7 @@
                     var $checkbox = $("input:checkbox", $li);
                     $checkbox.change(node, function(e){
                         e.data._cheked = $(this).is(':checked');
-                        {% ifequal node_template "simple" %}
+                        {% if node_template == "simple" %}
                         /* make entity filtering by selected terms */
                         var current_filter_dict = {},
                             selected_terms = [];
@@ -86,7 +74,7 @@
                             selected_terms.push(parseInt($(this).val()))
                         });
                         makeFiltering(selected_terms);
-                        {% endifequal %}
+                        {% endif %}
                     });
                     if ( node._cheked ){
                         $checkbox.prop('checked', true);

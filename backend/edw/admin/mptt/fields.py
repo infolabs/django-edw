@@ -2,6 +2,7 @@
 Form components for working with trees.
 """
 import hashlib
+import logging
 
 from django import forms
 from django.core.cache import cache
@@ -16,6 +17,8 @@ from edw.models.mptt_info import TermInfo
 
 
 __all__ = ('FullPathTreeNodeChoiceField',)
+
+logger = logging.getLogger(__name__)
 
 
 class FullPathTreeNodeChoiceFieldMixin:
@@ -41,10 +44,9 @@ class FullPathTreeNodeChoiceFieldMixin:
 
         try:
             ids = list(self.queryset.values_list('id', flat=True))
-        except ProgrammingError as e:
-            # initial migrations hack
-            print(e.args)
-
+        except ProgrammingError as exc:
+            # Term table may not exist yet before initial migrations apply.
+            logger.debug("Skipping FullPathTreeNodeChoiceField choices before migrations: %s", exc)
             return []
 
         hash_ids = ';'.join(str(x) for x in ids)

@@ -252,9 +252,6 @@ class DynamicFieldsSerializerMixin(RESTMetaSerializerMixin):
                 elif isinstance(field, serializers.ListField):
                     # hack for ListField.__init__ method
                     field.child.source = None
-                # elif getattr(field, 'many', False): # todo: не работает когда вызывается описание поля в виде строки
-                #     # hack for `many=True`
-                #     field.source = None
                 patch_target.fields[field_name] = field
             for field_name in remove_fields:
                 patch_target.fields.pop(field_name, None)
@@ -384,16 +381,10 @@ class CheckPermissionsSerializerMixin(BasePermissionsSerializerMixin):
         иначе 'check_permissions'. Кешуруем результат проверки по классу переданных данных 'data'
         """
         if self._permissions_cache is None:
-            """
-            Check if the request should be permitted for a given object.
-            Raises an appropriate exception if the request is not permitted.
-            """
+            # Check object-level permissions when serializing a single instance.
             self.check_object_permissions(data)
         else:
-            """
-            Check if the request should be permitted for list.
-            Raises an appropriate exception if the request is not permitted.
-            """
+            # Check model/view-level permissions once per model class when serializing a list.
             permission_classes = self._permissions_cache.get(data.__class__, None)
             if permission_classes is None:
                 permission_classes = self.check_permissions(data)

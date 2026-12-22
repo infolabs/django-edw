@@ -1,11 +1,8 @@
-# ------------------------------------------------------------------------
-# coding=utf-8
-# ------------------------------------------------------------------------
 """
-``force_resave_entities``
----------------------
+``force_validate_entities``
+---------------------------
 
-``force_resave_entities`` save all your entities with force validate terms. Only use for initial terms auto set.
+Re-saves all entities with ``force_validate_terms=True`` (for initial or batch system-term synchronization).
 """
 
 from django.core.management.base import BaseCommand

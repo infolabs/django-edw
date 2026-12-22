@@ -47,7 +47,6 @@ try:
         update_additional_characteristics_or_marks,
         update_related_data_marts,
         update_states,
-        # update_active,
         force_validate,
         make_terms_by_additional_attrs,
         normalize_additional_attrs,
@@ -376,7 +375,7 @@ class EntityChildActiveOnlyModelAdmin(EntityChildModelAdmin):
                 for flt in self.list_filter:
                     if isinstance(flt, str):  # Simple field filter
                         list_filter_re.append('{}_.*|{}'.format(flt, flt))
-                    elif isinstance(flt, (tuple, list)):  # Salmonella filter
+                    elif isinstance(flt, (tuple, list)):  # Tuple (field, CustomFieldListFilter) filter
                         list_filter_re.append(flt[0])
                     else:  # ListFilter class filter
                         parameter_name = getattr(flt, 'parameter_name', None)

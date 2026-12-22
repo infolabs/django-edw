@@ -1,7 +1,6 @@
 
 from django.utils.translation import gettext_lazy as _
-"""
-"""
+
 from edw.models.term import BaseTerm, BaseTermManager
 
 

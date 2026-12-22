@@ -68,9 +68,8 @@ class DataMartPermission(BaseDataMartPermission):
 # Термины и витрины материализуются после relation-моделей.
 from edw.models.defaults.term import Term  # noqa: E402,F401
 
-# Штатный edw.models.defaults.data_mart в текущем HEAD ссылается на
-# несуществующий BaseDataMart.ENTITIES_VIEW_COMPONENTS, поэтому витрина
-# материализуется синтетическим подклассом с тем же контрактом полей.
+# Материализация витрины данных синтетического контрактного контура
+# с минимальным списком компонентов представления (только 'list').
 from edw.models.data_mart import ApiReferenceMixin as DataMartApiReferenceMixin  # noqa: E402
 from edw.models.data_mart import BaseDataMart  # noqa: E402
 

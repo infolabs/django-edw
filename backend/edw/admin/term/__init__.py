@@ -19,9 +19,6 @@ class TermAdmin(EdwMpttAdmin):
     """
     Административная форма добавления/редактирования терминов
     """
-    # todo: Add ', ('attributes', BitFieldListFilter)',
-    # Django 1.7 support, fixes
-    # https://github.com/coagulant/django-bitfield/commit/fbbececd6e60c9a804846050da8bf258bd7f2937
     list_filter = ('active', 'semantic_rule', 'specification_mode')
 
     list_display = ['name', 'slug', 'parent', 'semantic_rule', 'specification_mode', 'view_class', 'active']

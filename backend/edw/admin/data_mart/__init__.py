@@ -22,9 +22,6 @@ class DataMartAdmin(EdwMpttAdmin):
     except ModuleNotFoundError:
         pass
 
-    # todo: Add ', ('system_flags', BitFieldListFilter)',
-    # Django 1.7 support, fixes
-    # https://github.com/coagulant/django-bitfield/commit/fbbececd6e60c9a804846050da8bf258bd7f2937
     list_filter = ('active', )
 
     list_display = ['name', 'parent', 'view_class', 'active']

@@ -116,12 +116,8 @@ class CustomerManager(models.Manager):
         """
         customer = super().create(*args, **kwargs)
         user = kwargs.get('user')
-        if user is not None:
-            # Django >= 1.10: is_authenticated - свойство, а не метод.
-            is_authenticated = (user.is_authenticated() if callable(user.is_authenticated)
-                                else user.is_authenticated)
-            if is_authenticated:
-                customer.recognized = self.model.REGISTERED
+        if user is not None and user.is_authenticated:
+            customer.recognized = self.model.REGISTERED
         return customer
 
     def _get_visiting_user(self, session_key):
@@ -298,24 +294,21 @@ class BaseCustomer(models.Model, metaclass=deferred.ForeignKeyBuilder):
     @first_name.setter
     def first_name(self, value):
         """
-        ENG: Pending deprecation: warnings.warn("Property first_name is deprecated and will be removed").
-        RUS: Имя будет заменено новым значением, если яявляется устаревшим.
+        RUS: Устанавливает имя связанного пользователя `self.user.first_name`.
         """
         self.user.first_name = value
 
     @property
     def last_name(self):
         """
-        ENG: Pending deprecation: warnings.warn("Property last_name is deprecated and will be removed").
-        RUS: Фамилия будет удалена, если является устаревшей.
+        RUS: Возвращает фамилию связанного пользователя `self.user.last_name`.
         """
         return self.user.last_name
 
     @last_name.setter
     def last_name(self, value):
         """
-        ENG: Pending deprecation: warnings.warn("Property last_name is deprecated and will be removed").
-        RUS: Фамилия будет заменена новым значением, если яявляется устаревшей.
+        RUS: Устанавливает фамилию связанного пользователя `self.user.last_name`.
         """
         self.user.last_name = value
 

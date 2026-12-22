@@ -29,7 +29,7 @@ def customer(request):
 
 def version(request):
     """
-    Add version to context, since in Django-1.9 the path for jquery changed
+    Expose the active Django version string (`DJANGO_VERSION`) to templates.
     """
     return {
         'DJANGO_VERSION': __version__,

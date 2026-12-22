@@ -17,17 +17,12 @@ class NotificationMixin(ModelMixin):
     NOTIFICATION_RECIPIENTS_ROLES_CHOICES = () # Example: ('0', _("Nobody")),
     NOTIFICATION_RECIPIENT_SERIALAIZER_CLASS = CustomerSerializer
 
-    """
-    RUS: Ограничение на отправку уведомлений для категорий пользователей по состоянию
-    example: {'draft_to_published': ['1', '3']} разрешает отправлять уведомления о смене 
-    состояния зи черновика в опубликовано только для типов '1' и '3' определенных в NOTIFICATION_PERSONS_TYPE_CHOICES.
-    По умолчанию можно отправлять всем из NOTIFICATION_PERSONS_TYPE_CHOICES
-    """
+    # RUS: Ограничение на отправку уведомлений для категорий пользователей по переходу состояния.
+    # Пример: {'draft_to_published': ['1', '3']} разрешает отправлять уведомления о смене
+    # состояния из черновика в опубликовано только для ролей '1' и '3' из NOTIFICATION_RECIPIENTS_ROLES_CHOICES.
     AVALIBLE_PECIPIENTS_ROLES_FOR_TRANSITION = {}
 
-    """
-    RUS: Для хранения данных в кодировке JSON.
-    """
+    # RUS: Снимок параметров HTTP-запроса на момент отправки в формате JSON.
     stored_request = JSONField(verbose_name=_("stored_request"), default={},
         help_text=_("Parts of the Request objects on the moment of submit."))
 

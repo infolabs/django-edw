@@ -185,18 +185,7 @@ class BaseTermManager(RebuildTreeMixin, TreeManager.from_queryset(BaseTermQueryS
     ENG: Customized model manager for our Term model.
     RUS: Адаптированная модель менеджера для модели Терминов.
     """
-
-    '''
-    def select_lookup(self, search_term):
-        """
-        Returning a queryset containing the objects matching the declared lookup fields together
-        with the given search term. Each object can define its own lookup fields using the
-        member list or tuple `lookup_fields`.
-        """
-        filter_by_term = (models.Q((sf, search_term)) for sf in self.model.lookup_fields)
-        queryset = self.get_queryset().filter(reduce(operator.or_, filter_by_term))
-        return queryset
-    '''
+    pass
 
 
 # ==============================================================================
@@ -358,24 +347,6 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
 
     def __str__(self):
         return self.name
-
-    # def __lt__(self, other):
-    #     """
-    #     RUS: Сравнивает узлы дерева для организации сортировки.
-    #     """
-    #     tree_opts = self._mptt_meta
-    #     self_tree_id, self_tree_left = getattr(self, tree_opts.tree_id_attr), getattr(self, tree_opts.left_attr)
-    #     other_tree_id, other_tree_left = getattr(other, tree_opts.tree_id_attr), getattr(other, tree_opts.left_attr)
-    #     if self_tree_id == other_tree_id:
-    #         return self_tree_left < other_tree_left
-    #     else:
-    #         return self_tree_id < other_tree_id
-    #
-    # def __eq__(self, other):
-    #     if not isinstance(other, type(self)):
-    #         # Delegate comparison to the other instance's __eq__.
-    #         return NotImplemented
-    #     return self.pk == other.pk
 
     def make_filters(self, *args, **kwargs):
         """

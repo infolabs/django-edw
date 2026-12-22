@@ -81,18 +81,7 @@ class BaseDataMartManager(RebuildTreeMixin, TreePolymorphicManager.from_queryset
     ENG: Customized model manager for our DataMart model.
     RUS: Адаптированный менеджер модели для витрины данных.
     """
-
-    '''
-    def select_lookup(self, search_term):
-        """
-        Returning a queryset containing the objects matching the declared lookup fields together
-        with the given search term. Each object can define its own lookup fields using the
-        member list or tuple `lookup_fields`.
-        """
-        filter_by_term = (models.Q((sf, search_term)) for sf in self.model.lookup_fields)
-        queryset = self.get_queryset().filter(reduce(operator.or_, filter_by_term))
-        return queryset
-    '''
+    pass
 
 
 class BaseDataMartMetaclass(deferred.ForeignKeyBuilder, MPTTModelBase, PolymorphicModelBase, RESTModelBase):

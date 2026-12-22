@@ -3,10 +3,11 @@ from celery import shared_task
 
 from edw.models.entity import EntityModel
 
-# todo: Delete it, depricated. Use `set_boolean` action
-
 @shared_task(name='update_entities_active')
 def update_entities_active(entities_ids, to_set_active):
+    """
+    Deprecated compatibility task retained for existing Celery queues; prefer the `set_boolean` admin action.
+    """
     does_not_exist_entities_ids = []
 
     entities = EntityModel.objects.filter(id__in=entities_ids)

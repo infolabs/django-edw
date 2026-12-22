@@ -7,10 +7,10 @@ Django EDW Documentation / Документация Django EDW
 .. important::
 
    **Canonical Isolated Build & Verification / Каноническая установка и проверка:**
-   Единственный актуальный путь изолированной сборки wheel и запуска 191 обязательного
-   runtime-теста на матрице Django 5.2 описан в корневом ``INSTALL.md``.
-   The canonical offline wheel build and 191-case safety gate procedure for the Django 5.2
-   matrix is documented in the root ``INSTALL.md``. Pre-built files under ``docs/_build/``
+   Единственный актуальный путь изолированной сборки wheel и запуска 204 обязательных
+   проверок safety gate на матрице Python 3.12 / Django 5.2–6.1 описан в корневом ``INSTALL.md``.
+   The canonical offline wheel build and 204-case safety gate procedure for the Python 3.12 /
+   Django 5.2–6.1 matrix is documented in the root ``INSTALL.md``. Pre-built files under ``docs/_build/``
    are preserved strictly as historical snapshots.
 
 Overview / Обзор
@@ -18,17 +18,19 @@ Overview / Обзор
 
 **Django EDW (0.2.0)** — это семантическое операционно-аналитическое ядро
 (**Operational Semantic MDM, Faceted DataMart Engine & Native MCP Layer**) для
-**Django 5.2**, **DRF 3.18** и **PostgreSQL**:
+**Django 5.2–6.1**, **DRF 3.18** и **PostgreSQL 16**:
 
 - **Entity** — полиморфные мастер-сущности с состояниями ``django-fsm-2``, графом связей
-  ``EntityRelation`` и пакетной предзагрузкой характеристик без ``N+1``.
+  ``EntityRelation``, вложениями ``EntityFile`` / ``EntityImage`` и пакетной предзагрузкой характеристик без ``N+1``.
 - **Term** — булево дерево классификации MPTT с правилами групп ``OR`` / ``XOR`` / ``AND``,
   оператором исключения первого класса ``NOT`` (``SemanticNode('not')`` → ``NOT EXISTS``)
   и системным флагом ``exact_match`` для асимметричных DAG-онтологий.
 - **DataMart** — декларативные витрины данных (``terms`` + ``exclude_terms``), работающие
-  одновременно как веб-интерфейс, аналитический REST API (``/pivot/``, ``/facet-counts/``)
+  одновременно как веб-интерфейс, аналитический REST API (``/pivot/``, ``/facet-counts/``, ``/similar/``)
   и граница песочницы ИИ-агента (``EDW_REST['data_mart_principal_scope']``).
-- **edw-mcp ("Graft for EDW")** — штатный аналитический MCP-сервер (``mcp/edw_mcp/``)
+- **edw.ai ("System-One")** — штатный нейро-символический сопроцессор онтологической классификации,
+  маршрутизации и дистилляции ``Laya ONNX`` с гарантией ``Zero-PII``.
+- **edw-mcp ("Graft for EDW")** — штатный аналитический, CRUD- и S1-сервер MCP (``mcp/edw_mcp/``, 14 базовых инструментов)
   с интерактивным виджетом ``ui://edw-mcp/analytics.html``, телеметрией экономии токенов
   и плагинным механизмом доменных расширений ``EDW_MCP_EXTENSIONS``.
 

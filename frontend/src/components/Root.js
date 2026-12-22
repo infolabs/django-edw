@@ -1,24 +1,12 @@
 import BaseRoot from 'components/BaseRoot';
 
+/**
+ * Default Root container entry point.
+ * Downstream projects may wrap or subclass `BaseRoot` and override `static getTemplates()`
+ * to customize root layout templates.
+ */
 const Root = BaseRoot;
 export default Root;
-
-
-
-// import React, { Component } from 'react';
-// import BaseRoot from 'containers/BaseRoot';
-//
-//
-// export default class Root extends Component {
-//
-//     static getTemplates() {
-//         return BaseRoot.getTemplates();
-//     }
-//
-//     render() {
-//         return <BaseRoot {...this.props} getTemplates={Root.getTemplates}/>
-//     }
-// }
 
 
 

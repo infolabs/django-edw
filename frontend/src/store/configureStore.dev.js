@@ -1,13 +1,9 @@
 import { createStore, applyMiddleware } from 'redux';
 import rootReducer from 'reducers';
-// import logger from 'redux-logger';
 import ReduxThunk from 'redux-thunk';
 
 
-let createStoreWithMiddleware = applyMiddleware(ReduxThunk)(
-    // applyMiddleware(logger)(createStore),
-    createStore
-);
+let createStoreWithMiddleware = applyMiddleware(ReduxThunk)(createStore);
 
 export default function configureStore(initialState) {
 
