@@ -22,7 +22,9 @@ from django.conf import settings
 from social_core.backends.oauth import BaseOAuth2
 from social_core.backends.vk import VKOAuth2
 from social_core.backends.telegram import TelegramAuth as TelegramAuthBase
-from social_core.exceptions import AuthFailed, AuthMissingParameter
+from social_core.exceptions import (
+    AuthCanceled, AuthFailed, AuthForbidden, AuthMissingParameter, AuthStateForbidden, AuthStateMissing,
+    AuthTokenError, AuthUnreachableProvider)
 
 from edw.utils.hash_helpers import create_hash
 
@@ -30,6 +32,7 @@ from social_core.utils import handle_http_errors
 
 import logging
 auth_logger = logging.getLogger('logauth')
+esia_logger = logging.getLogger('esia')
 
 
 URL_ERROR_PATTERN = '/cabinet/error/?code={}&ajax=1'
@@ -270,6 +273,29 @@ class EsiaOAuth2(BaseOAuth2):
             params = unquote(params)
         return f"{self.authorization_url()}?{params}"
 
+    # Ошибки возврата из ЕСИА: ответ ЕСИА с error, state, обмен кода на маркер. Исключения пайплайна
+    # (например, аккаунт уже привязан) сюда не входят и обрабатываются как раньше.
+    RETURN_ERRORS = (AuthCanceled, AuthFailed, AuthForbidden, AuthMissingParameter, AuthStateForbidden,
+                     AuthStateMissing, AuthTokenError, AuthUnreachableProvider, RequestException)
+
+    def auth_complete(self, *args, **kwargs):
+        """
+        Без этой обработки ошибки возврата уходят в SocialAuthExceptionMiddleware: редирект на
+        LOGIN_ERROR_URL без объяснений (Django messages портал не выводит), при DEBUG — 500.
+        """
+        try:
+            return self.esia_auth_complete(*args, **kwargs)
+        except self.RETURN_ERRORS as exc:
+            error = self.data.get('error') or ''
+            if 'denied' in error or 'cancelled' in error:
+                esia_logger.info('%s auth_complete: cancelled by user, error=%s', self.name, error)
+                return HttpResponseRedirect(self.setting('LOGIN_ERROR_URL') or '/')
+            esia_logger.warning('%s auth_complete: %s: %s', self.name, type(exc).__name__, exc)
+            return HttpResponseRedirect(URL_ERROR_PATTERN.format(ERROR_CODES.ESIA_AUTH))
+
+    def esia_auth_complete(self, *args, **kwargs):
+        return super(EsiaOAuth2, self).auth_complete(*args, **kwargs)
+
     def add_and_sign_params(self, params):
         params['timestamp'] = get_timestamp()
         params.update(self.get_scope_argument())
@@ -344,23 +370,21 @@ class EsiaOAuth2(BaseOAuth2):
 
         base_url = '{base}{info}/{oid}'.format(base=self.BASE_URL, info=self.USER_INFO_PATH, oid=oid)
 
-        try:
-            info = self.get_json(base_url, headers=headers)
-            contacts = self.get_json(base_url + '/ctts?embed=(elements)', headers=headers)
-            elements = contacts['elements']
+        # RequestException не перехватывается: do_auth ждёт dict, страницу ошибки вернёт auth_complete.
+        info = self.get_json(base_url, headers=headers)
+        contacts = self.get_json(base_url + '/ctts?embed=(elements)', headers=headers)
+        elements = contacts['elements']
 
-            if 'contacts' in self.get_scope():
-                addresses = self.get_json(base_url + '/addrs?embed=(elements)', headers=headers)
-                elements.extend(addresses['elements'])
-            elif 'addresses' in self.get_scope():
-                addresses = self.get_json(base_url + '/addrs?embed=(elements)', headers=headers)
-                elements.extend(addresses['elements'])
-            if 'usr_org' in self.get_scope():
-                orgs = self.get_json(base_url + '/roles', headers=headers)
-                if orgs and orgs.get('elements') and len(orgs.get('elements')) > 0:
-                    ret['organisations'] = orgs.get('elements')
-        except RequestException:
-            return HttpResponseRedirect(URL_ERROR_PATTERN.format(ERROR_CODES.ESIA_AUTH))
+        if 'contacts' in self.get_scope():
+            addresses = self.get_json(base_url + '/addrs?embed=(elements)', headers=headers)
+            elements.extend(addresses['elements'])
+        elif 'addresses' in self.get_scope():
+            addresses = self.get_json(base_url + '/addrs?embed=(elements)', headers=headers)
+            elements.extend(addresses['elements'])
+        if 'usr_org' in self.get_scope():
+            orgs = self.get_json(base_url + '/roles', headers=headers)
+            if orgs and orgs.get('elements') and len(orgs.get('elements')) > 0:
+                ret['organisations'] = orgs.get('elements')
 
         for k, v in self.DETAILS_MAP['info'].items():
             ret[k] = info.get(v, '')

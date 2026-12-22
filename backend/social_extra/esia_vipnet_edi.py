@@ -92,8 +92,8 @@ class EsiaVipnetEdiOAuth2(EsiaOAuth2):
         self.strategy.session_set(self.CODE_VERIFIER_SESSION_KEY, data['code_verifier'])
         return url
 
-    # --- завершение входа -------------------------------------------------------------------------
-    def auth_complete(self, *args, **kwargs):
+    # --- завершение входа (ошибки ЕСИА и state обрабатывает EsiaOAuth2.auth_complete) -----------
+    def esia_auth_complete(self, *args, **kwargs):
         self.process_error(self.data)
         self.validate_state()
         code_verifier = self.strategy.session_get(self.CODE_VERIFIER_SESSION_KEY)
