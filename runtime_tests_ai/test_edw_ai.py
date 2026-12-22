@@ -430,3 +430,198 @@ def test_rest_api_endpoints_and_edw_autotag_s1_command():
         d_resp = client.get("/edw/api/ai/dataset/?only_gold=1")
         assert d_resp.status_code == 200
         assert d_resp.json()["summary"]["gold_traces"] >= 1
+
+
+@pytest.mark.django_db
+def test_full_ancestor_breadcrumbs_attributes_marks_relations_deep_flat_and_exact_match():
+    from edw.ai.state import build_entity_s1_state
+    from edw_ai_app.models import AdditionalEntityCharacteristicOrMark, EntityRelation
+
+    wrapper = Term.objects.create(name="Тематическая модель", slug="topic-wrapper", semantic_rule=Term.AND_RULE, active=True)
+
+    # 1. Deep 4-level OR tree + nested AND_RULE inside XOR_RULE + full ancestor breadcrumb chain
+    infra_root = Term.objects.create(name="Городское хозяйство", slug="urban-root", parent=wrapper, semantic_rule=Term.OR_RULE, active=True)
+    l2_roads = Term.objects.create(name="Дорожная сеть", slug="roads-net", parent=infra_root, semantic_rule=Term.OR_RULE, active=True)
+    l3_bridges = Term.objects.create(name="Мосты и путепроводы", slug="bridges", parent=l2_roads, semantic_rule=Term.OR_RULE, active=True)
+    l4_lighting = Term.objects.create(
+        name="Освещение",
+        slug="bridge-lighting",
+        description="Неисправность фонарей и опор освещения на мосту",
+        parent=l3_bridges,
+        semantic_rule=Term.OR_RULE,
+        active=True,
+    )
+
+    xor_parent = Term.objects.create(name="Канал обращения", slug="intake-chan", parent=wrapper, semantic_rule=Term.XOR_RULE, active=True)
+    ch_portal = Term.objects.create(name="Портал", slug="chan-portal", parent=xor_parent, active=True)
+    ch_phone = Term.objects.create(name="Телефон", slug="chan-phone", parent=xor_parent, active=True)
+    nested_and = Term.objects.create(name="Доп. оси канала", slug="chan-extra-and", parent=xor_parent, semantic_rule=Term.AND_RULE, active=True)
+    nested_sla = Term.objects.create(
+        name="Контроль SLA",
+        slug="chan-sla",
+        parent=nested_and,
+        attributes=Term.attributes.is_mark,
+        active=True,
+    )
+
+    # 2. Term.attributes:
+    #    - Enumerated `is_characteristic` branch (`Материал конструкции` -> `Железобетон`, `Сталь`)
+    #    - Valueless scalar `is_characteristic` leaf (`Площадь объекта, м²` under an ordinary container) -> skipped!
+    #    - Boolean `is_mark` leaf (`Требует выезда бригады`) -> compiled with mark prompt!
+    #    - `is_relation` leaf (`Ответственный подрядчик`) -> excluded from Entity.terms tagging!
+    char_enum = Term.objects.create(
+        name="Материал конструкции",
+        slug="struct-material",
+        parent=infra_root,
+        semantic_rule=Term.XOR_RULE,
+        attributes=Term.attributes.is_characteristic,
+        active=True,
+    )
+    mat_concrete = Term.objects.create(
+        name="Железобетон",
+        slug="mat-concrete",
+        parent=char_enum,
+        attributes=Term.attributes.is_characteristic,
+        active=True,
+    )
+    mat_steel = Term.objects.create(
+        name="Сталь",
+        slug="mat-steel",
+        parent=char_enum,
+        attributes=Term.attributes.is_characteristic,
+        active=True,
+    )
+    scalar_key = Term.objects.create(
+        name="Площадь объекта, м²",
+        slug="area-sqm-key",
+        parent=infra_root,
+        attributes=Term.attributes.is_characteristic,
+        active=True,
+    )
+    mark_urgent = Term.objects.create(
+        name="Требует выезда бригады",
+        slug="urgent-crew-mark",
+        parent=infra_root,
+        attributes=Term.attributes.is_mark,
+        active=True,
+    )
+    rel_contractor = Term.objects.create(
+        name="Ответственный подрядчик",
+        slug="rel-contractor",
+        parent=infra_root,
+        attributes=Term.attributes.is_relation,
+        active=True,
+    )
+
+    flat_qs, flat_slots = compiler.compile_questions([infra_root, xor_parent], with_quality=False)
+
+    # Depth-4 leaf MUST be compiled (no depth < 2 truncation) and carry full ancestor breadcrumb (without 'Тематическая модель')
+    q_light = flat_qs[f"t{l4_lighting.pk}"]
+    assert "Городское хозяйство › Дорожная сеть › Мосты и путепроводы" in q_light.instructions
+    assert "Тематическая модель ›" not in q_light.instructions
+
+    # Nested AND_RULE inside XOR_RULE must NOT be collapsed into the XOR choice options; compiled as its own mark question
+    xor_q = flat_qs[f"t{xor_parent.pk}"]
+    assert set(xor_q.criteria.keys()) == {"chan-portal", "chan-phone"}
+    assert f"t{nested_sla.pk}" in flat_qs
+    assert "метка (особенность)" in flat_qs[f"t{nested_sla.pk}"].instructions
+
+    # Enumerated characteristic compiled with characteristic prompt, mark compiled with mark prompt,
+    # while scalar characteristic key and relation term are excluded from Entity.terms slots!
+    assert "значение характеристики «Материал конструкции»" in flat_qs[f"t{char_enum.pk}"].instructions
+    assert {mat_concrete.pk, mat_steel.pk} == set(flat_slots[f"t{char_enum.pk}"].term_ids.values())
+    assert "метка (особенность)" in flat_qs[f"t{mark_urgent.pk}"].instructions
+
+    all_compiled_tids = {tid for sl in flat_slots.values() for tid in sl.term_ids.values()}
+    assert scalar_key.pk not in all_compiled_tids
+    assert rel_contractor.pk not in all_compiled_tids
+
+    # 3. Cascade & Hybrid Rerank full ancestor breadcrumbs
+    captured_cascade_ins: list[str] = []
+
+    def _spy_cascade_decide(st, qs):
+        for q in qs.values():
+            captured_cascade_ins.append(q.instructions)
+        return compiler.backends.StubBackend().decide(st, qs)
+
+    cas_state = {"title": "Освещение на путепроводе", "text": "Дорожная сеть, мосты и путепроводы: неисправность фонарей и освещения."}
+    compiler.run_cascade_classification(
+        cas_state,
+        infra_root,
+        decide_fn=_spy_cascade_decide,
+        policy={"mode": "cascade", "branch_threshold": 0.35, "beam_width": 4, "max_depth": 5},
+        min_confidence=0.40,
+    )
+    assert any("Городское хозяйство › Дорожная сеть › Мосты и путепроводы" in ins for ins in captured_cascade_ins)
+
+    captured_hyb_ins: list[str] = []
+
+    def _spy_hyb_decide(st, qs):
+        for q in qs.values():
+            captured_hyb_ins.append(q.instructions)
+        return compiler.backends.StubBackend().decide(st, qs)
+
+    compiler.run_hybrid_rerank_classification(
+        cas_state,
+        infra_root,
+        decide_fn=_spy_hyb_decide,
+        policy={"mode": "hybrid_rerank", "hybrid_max_candidates": 10},
+        min_confidence=0.40,
+    )
+    assert any("Городское хозяйство › Дорожная сеть › Мосты и путепроводы" in ins for ins in captured_hyb_ins)
+
+    # 4. State enrichment with AdditionalEntityCharacteristicOrMark & EntityRelation (Zero-PII scrubbed, zero editable target leakage)
+    contractor_ent = AIEntity.objects.create(title="ГорМостСтрой железобетон", text="Подрядная организация", active=True)
+    bridge_ent = AIEntity.objects.create(
+        title="Заявка Иванов Иван Иванович по путепроводу",
+        text="Требуется осмотр опоры.",
+        active=True,
+    )
+    # Attach an editable term (`mat_steel`) to verify it is NOT leaked into input state, plus a saved mark & relation
+    bridge_ent.terms.add(mat_steel)
+    AdditionalEntityCharacteristicOrMark.objects.create(
+        entity=bridge_ent,
+        term=scalar_key,
+        value="450 м², железобетон, контакт +7 (916) 123-45-67",
+    )
+    EntityRelation.objects.create(
+        term=rel_contractor,
+        from_entity=bridge_ent,
+        to_entity=contractor_ent,
+    )
+
+    built_st = build_entity_s1_state(bridge_ent, scrub=True)
+    assert "Площадь объекта, м²: 450 м², железобетон" in built_st["text"]
+    assert "Ответственный подрядчик → ГорМостСтрой железобетон" in built_st["text"]
+    # Contact phone inside AdditionalEntityCharacteristicOrMark value is scrubbed by Zero-PII scrubber!
+    assert "123-45-67" not in built_st["text"]
+    # Editable working term `Сталь` must NOT leak into state
+    assert "Сталь" not in built_st["text"]
+
+    # Live draft marks override DB marks in `analyze_draft_payload` allowing S1 classification directly from attributes!
+    with override_settings(EDW_AI={"enabled": True, "decision_chain": ["stub"], "tag_roots": ["urban-root"]}):
+        draft_rep = service.analyze_draft_payload({
+            "title": "Паспорт сооружения",
+            "text": "",
+            "marks": [{"term_id": scalar_key.pk, "value": "Неисправность фонарей освещения на мосту, сталь"}],
+        })
+    draft_accepted = {t["term_id"] for t in draft_rep["terms"] if t["accepted"]}
+    assert l4_lighting.pk in draft_accepted
+    assert mat_steel.pk in draft_accepted
+
+    # 5. `exact_match` parent is NOT superseded when both parent and child are accepted
+    exact_parent = Term.objects.create(
+        name="Реестровый объект",
+        slug="exact-parent",
+        parent=wrapper,
+        system_flags=Term.system_flags.exact_match,
+        active=True,
+    )
+    exact_child = Term.objects.create(name="Уточнённый подобъект", slug="exact-child", parent=exact_parent, active=True)
+    norm = compiler.normalize_mptt_specificity([
+        {"term_id": exact_parent.pk, "slug": exact_parent.slug, "name": exact_parent.name, "confidence": 0.88, "accepted": True, "polarity": "present"},
+        {"term_id": exact_child.pk, "slug": exact_child.slug, "name": exact_child.name, "confidence": 0.91, "accepted": True, "polarity": "present"},
+    ])
+    norm_accepted = {s["term_id"] for s in norm if s["accepted"]}
+    assert exact_parent.pk in norm_accepted
+    assert exact_child.pk in norm_accepted

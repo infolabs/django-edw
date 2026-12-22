@@ -11,7 +11,12 @@ from django.utils import timezone
 from . import backends, compiler, conf, dataset, registry
 from .protocol import Answer, DecisionResult
 from .scrubbers import scrub_state
-from .state import build_entity_s1_state, infer_entity_trace_kind
+from .state import (
+    build_entity_s1_state,
+    collect_entity_edw_metadata_lines,
+    infer_entity_trace_kind,
+    merge_edw_metadata_into_state,
+)
 
 log = logging.getLogger(__name__)
 
@@ -185,17 +190,37 @@ def analyze_draft_payload(payload: dict[str, Any]) -> dict[str, Any]:
         except (TypeError, ValueError):
             ent = None
 
+    draft_marks = payload.get("marks") if isinstance(payload.get("marks"), list) else None
+    draft_relations = payload.get("relations") if isinstance(payload.get("relations"), list) else None
     has_draft_text = any(str(payload.get(k) or "").strip() for k in ("title", "subtitle", "lead", "text"))
-    if ent is not None and not has_draft_text:
+    if ent is not None and not has_draft_text and draft_marks is None and draft_relations is None:
         state = build_entity_s1_state(ent, scrub=True)
     else:
-        base_state = build_entity_s1_state(ent, scrub=False) if ent is not None else {}
-        merged = {
+        base_state = (
+            build_entity_s1_state(
+                ent,
+                scrub=False,
+                draft_marks=draft_marks,
+                draft_relations=draft_relations,
+            )
+            if ent is not None
+            else {}
+        )
+        merged: dict[str, Any] = {
             "title": str(payload.get("title") or base_state.get("title") or "")[:300],
             "subtitle": str(payload.get("subtitle") or base_state.get("subtitle") or "")[:240],
             "lead": str(payload.get("lead") or base_state.get("lead") or "")[:600],
             "text": str(payload.get("text") or payload.get("lead") or base_state.get("text") or "")[:3600],
         }
+        if conf.ai("include_entity_attributes") is not False and (
+            ent is None or has_draft_text or draft_marks is not None or draft_relations is not None
+        ):
+            meta_lines = collect_entity_edw_metadata_lines(
+                ent,
+                draft_marks=draft_marks,
+                draft_relations=draft_relations,
+            )
+            merged = merge_edw_metadata_into_state(merged, meta_lines)
         state = scrub_state(merged)
 
     root_refs = payload.get("term_roots")

@@ -29,10 +29,23 @@ def collect_ontology_description_hints(roots: list[Any], *, include_restricted: 
     hints: list[dict[str, Any]] = []
     seen: set[int] = set()
 
-    def _walk(node: Any, depth: int = 0) -> None:
-        kids = compiler._children(node, include_restricted=include_restricted)
+    def _walk(node: Any, depth: int = 0, inherited_attrs: int = 0, pol: dict[str, Any] | None = None) -> None:
+        if compiler._is_pure_relation_term(node):
+            return
+        eff_pol = pol or {}
+        inc_rel = bool(eff_pol.get("include_relations", False))
+        inc_scal = bool(eff_pol.get("include_scalar_characteristics", False))
+        max_d = max(2, int(eff_pol.get("max_depth") or 6))
+        kids = compiler._children(node, include_restricted=include_restricted, include_relations=inc_rel)
         if not kids:
             if depth > 0 and node.pk not in seen:
+                if compiler._is_scalar_characteristic_key(
+                    node,
+                    has_children=False,
+                    inherited_attrs=inherited_attrs,
+                    include_scalar=inc_scal,
+                ):
+                    return
                 seen.add(node.pk)
                 if not (getattr(node, "description", "") or "").strip():
                     hints.append({
@@ -42,14 +55,15 @@ def collect_ontology_description_hints(roots: list[Any], *, include_restricted: 
                         "path": getattr(node, "path", node.slug),
                     })
             return
-        if depth >= 2:
+        if depth >= max_d:
             return
+        cur_attrs = inherited_attrs | compiler._term_attrs(node)
         for ch in kids:
-            _walk(ch, depth + 1)
+            _walk(ch, depth + 1, cur_attrs, eff_pol)
 
     for rt in roots or []:
         pol = compiler.get_root_policy(rt)
-        _walk(rt, 0 if not pol.get("include_restricted") else 0)
+        _walk(rt, 0, 0, pol)
     return hints[:20]
 
 

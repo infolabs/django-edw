@@ -73,6 +73,32 @@
     return '';
   }
 
+  function readDraftEdwAttributes(scopeRoot) {
+    const root = scopeRoot || document;
+    const out = { marks: null, relations: null };
+    const attrsInput = root.querySelector('.edw-entity-attrs-wrap input[data-role="payload-input"]');
+    if (attrsInput && attrsInput.value) {
+      try {
+        const parsed = JSON.parse(attrsInput.value);
+        if (parsed && typeof parsed === 'object') {
+          if (Array.isArray(parsed.marks)) out.marks = parsed.marks;
+          if (Array.isArray(parsed.relations)) out.relations = parsed.relations;
+        }
+      } catch (_e) {
+        /* ignore malformed draft JSON */
+      }
+    }
+    const marksJsonIn = root.querySelector('input[name="marks_json"]');
+    if (out.marks === null && marksJsonIn && marksJsonIn.value) {
+      out.marks = safeParse(marksJsonIn.value, null);
+    }
+    const relsJsonIn = root.querySelector('input[name="relations_json"]');
+    if (out.relations === null && relsJsonIn && relsJsonIn.value) {
+      out.relations = safeParse(relsJsonIn.value, null);
+    }
+    return out;
+  }
+
   function mountS1Autotagger(ctx) {
     const widget = ctx.widget;
     const toolbar = widget.querySelector('.edw-tree-toolbar');
@@ -603,6 +629,7 @@
       } else {
         const entityId = widget.dataset.entityId || '';
         const mode = widget.dataset.s1Mode || (/\/analyze\/\d+\/?$/.test(reqUrl) ? 'entity' : 'draft');
+        const draftAttrs = readDraftEdwAttributes(widget.closest('form') || document);
         if (mode === 'entity') {
           reqPayload = {};
         } else {
@@ -613,8 +640,12 @@
             lead: readFormField(['lead', 'headline', 'short_description', 'summary']),
             text: readFormField(['text', 'description', 'content', 'body', 'bio', 'notes']),
           };
-          if (!reqPayload.entity_id && !reqPayload.title && !reqPayload.lead && !reqPayload.text) {
-            s1Status.textContent = 'Сначала заполните название или описание объекта.';
+          if (Array.isArray(draftAttrs.marks)) reqPayload.marks = draftAttrs.marks;
+          if (Array.isArray(draftAttrs.relations)) reqPayload.relations = draftAttrs.relations;
+          const hasMarks = Array.isArray(reqPayload.marks) && reqPayload.marks.length > 0;
+          const hasRels = Array.isArray(reqPayload.relations) && reqPayload.relations.length > 0;
+          if (!reqPayload.entity_id && !reqPayload.title && !reqPayload.lead && !reqPayload.text && !hasMarks && !hasRels) {
+            s1Status.textContent = 'Сначала заполните название, описание или характеристики объекта.';
             return;
           }
         }
