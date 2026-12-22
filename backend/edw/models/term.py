@@ -2,6 +2,9 @@
 import inspect
 
 from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
     Union,
     Iterable,
     List,
@@ -331,6 +334,13 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
 
     # Whether the node type allows to have children.
     can_have_children = True
+
+    if TYPE_CHECKING:
+        _mptt_meta: ClassVar[Any]
+        _tree_manager: ClassVar[Any]
+        materialized: ClassVar[type["BaseTerm"]]
+        attributes: Any
+        system_flags: Any
 
     class Meta:
         """

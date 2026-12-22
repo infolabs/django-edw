@@ -87,7 +87,7 @@ def get_ai_model(kind: str):
     if proxy is None:
         return None
     try:
-        return proxy._model  # type: ignore[attr-defined]
+        return getattr(proxy, "materialized", proxy)
     except (ImproperlyConfigured, AttributeError, RuntimeError):
         return None
 

@@ -101,7 +101,7 @@ class BaseAIDecisionTrace(models.Model, metaclass=deferred.ForeignKeyBuilder):
         return f"AIDecisionTrace #{self.pk or 'new'} [{self.trace_kind}]"
 
 
-class BaseAIModelArtifact(models.Model):
+class BaseAIModelArtifact(models.Model, metaclass=deferred.ForeignKeyBuilder):
     """Versioned ONNX System-One (`Laya`) model registry record with `RegressionGate` audit & Hot-Swap pointer."""
 
     STATUS_CHOICES = (

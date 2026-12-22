@@ -2,6 +2,7 @@
  source: https://github.com/awesto/django-shop/blob/7778a4b9cca268ec6ac0df1cbac92fff0d9e886b/shop/deferred.py
 """
 import copy
+from typing import TYPE_CHECKING, Any
 from django.core.exceptions import ImproperlyConfigured
 from django.db.models.base import ModelBase
 from django.db import models
@@ -214,6 +215,10 @@ class ForeignKeyBuilder(ModelBase):
             pm = cls._pending_mappings
             raise ImproperlyConfigured(msg.format(pm[0][0].__name__, pm[0][1]))
 
+    if TYPE_CHECKING:
+        @property
+        def materialized(cls) -> type[Any]: ...
+
 
 class PolymorphicForeignKeyBuilder(ForeignKeyBuilder, PolymorphicModelBase):
     pass
@@ -273,3 +278,11 @@ class MaterializedModel(LazyObject):
         if self._wrapped is empty:
             self._setup()
         return self._wrapped
+
+
+if TYPE_CHECKING:
+    OneToOneField = models.OneToOneField
+    ForeignKey = models.ForeignKey
+
+    def ManyToManyField(*args: Any, **kwargs: Any) -> Any: ...
+    def MaterializedModel[T](base_model: type[T]) -> type[T]: ...

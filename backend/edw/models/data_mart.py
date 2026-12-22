@@ -1,4 +1,6 @@
 
+from typing import TYPE_CHECKING, Any, ClassVar
+
 from bitfield import BitField
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
@@ -145,6 +147,10 @@ class BaseDataMart(MPTTModelSignalSenderMixin, MPTTModel, PolymorphicModel, meta
 
     ENTITIES_VIEW_COMPONENT_LIST = 'list'
 
+    ENTITIES_VIEW_COMPONENTS = (
+        (ENTITIES_VIEW_COMPONENT_LIST, _('List view')),
+    )
+
     SYSTEM_FLAGS = {
         0: ('delete_restriction', messages['delete_restriction']),
         1: ('change_parent_restriction', messages['change_parent_restriction']),
@@ -200,6 +206,13 @@ class BaseDataMart(MPTTModelSignalSenderMixin, MPTTModel, PolymorphicModel, meta
 
     # Whether the node type allows to have children.
     can_have_children = True
+
+    if TYPE_CHECKING:
+        _mptt_meta: ClassVar[Any]
+        _tree_manager: ClassVar[Any]
+        _rest_meta: ClassVar[Any]
+        materialized: ClassVar[type["BaseDataMart"]]
+        system_flags: Any
 
     class Meta:
         """

@@ -7,6 +7,8 @@ from functools import reduce
 from operator import __or__ as OR, __and__ as AND
 
 from typing import (
+    TYPE_CHECKING,
+    ClassVar,
     Union,
     Type,
     Iterable,
@@ -1670,6 +1672,11 @@ class BaseEntity(PolymorphicModel, metaclass=PolymorphicEntityMetaclass):
         abstract = True
         verbose_name = _("Entity")
         verbose_name_plural = _("Entities")
+
+    if TYPE_CHECKING:
+        _rest_meta: ClassVar[Any]
+        _validate_term_model_cache: ClassVar[dict[str, Any]]
+        materialized: ClassVar[type["BaseEntity"]]
 
     def __str__(self):
         return self.entity_name
