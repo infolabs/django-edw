@@ -3,8 +3,10 @@
 Виртуальный шлюз ViPNet ЭДО Шлюз безопасности 3 для разработки без стенда.
 
 Повторяет то, чем пользуется портал: /auth/new, /auth/expand, /auth/revoke и методы getAuthUrl, auth,
-getPerson, getOrganization, extendToken модуля ЕСИА — с теми же путями, телом {"data"} / {"error"},
-заголовками X-G2G-* и HTTP 401 на просроченный JWT. Подписи JWT ненастоящие, коды ошибок шлюза условные.
+getPerson, getOrganization, extendToken модуля ЕСИА — с теми же путями, заголовками X-G2G-* и HTTP 401
+на просроченный JWT. Результат метода — объект без обёртки, как на стенде шлюза; при
+SOCIAL_AUTH_ESIA_VIPNET_EDI_FAKE_WRAP_DATA — {"data": …}, как в справочнике. Ошибка ЕСИА — {"error": …}.
+Подписи JWT ненастоящие, коды ошибок шлюза условные.
 
 Как в EsiaOAuth2Test, шаг входа в ЕСИА пропускается: getAuthUrl сразу возвращает адрес возврата портала
 с выданным code и state. Пользователь — профиль SOCIAL_AUTH_ESIA_VIPNET_EDI_FAKE_PROFILE из PROFILES
@@ -173,7 +175,9 @@ class FakeGateway:
 
     @staticmethod
     def data(value):
-        return Reply(200, json.dumps({'data': value}, ensure_ascii=False))
+        if getattr(settings, 'SOCIAL_AUTH_ESIA_VIPNET_EDI_FAKE_WRAP_DATA', False):
+            value = {'data': value}
+        return Reply(200, json.dumps(value, ensure_ascii=False))
 
     @staticmethod
     def esia_error(code, message, http_status):

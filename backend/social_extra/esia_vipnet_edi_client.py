@@ -181,7 +181,7 @@ class VipnetEdiClient:
             body = json.loads(response.text)
         except (TypeError, ValueError):
             body = None
-        if not isinstance(body, dict) or not ('data' in body or 'error' in body):
+        if not isinstance(body, dict) or not body:
             esia_logger.warning('vipnet_edi %s: unexpected response body, HTTP %s uri=%s', method,
                                 response.status_code, response.headers.get('X-Uri'))
             raise VipnetEdiError(message='%s: unexpected response' % method, http_status=response.status_code,
@@ -195,7 +195,8 @@ class VipnetEdiClient:
             esia_logger.warning('vipnet_edi %s: ESIA error code=%s http_status=%s uri=%s message=%s', method,
                                 result.code, result.http_status, response.headers.get('X-Uri'), result.message)
             raise result
-        return body['data']
+        # Справочник оборачивает результат в {"data": …}, стенд шлюза отдаёт его без обёртки.
+        return body['data'] if 'data' in body else body
 
     def _require(self, data, method, *keys):
         if not isinstance(data, dict) or any(not data.get(key) for key in keys):
