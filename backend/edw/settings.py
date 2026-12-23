@@ -246,6 +246,7 @@ SEMANTIC_SIMILARITY_DEFAULTS = {
     'max_sibling_expansion': 16,
     'xor_conflict_weight': 0.6,
     'routing_axis_exponent': 0.5,
+    'routing_breadth_damping': 0.0,
     'similarity_axis_exponent': 0.25,
     'symmetric_axis_exponent': 0.25,
     'axis_scoped_excess': True,

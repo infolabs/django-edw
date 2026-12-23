@@ -1360,24 +1360,41 @@ def _execute_similarity_pipeline(
 
     db_alias = entities_qs.db
     ic_table = get_term_ic_table(db_alias=db_alias)
-
     auth_terms_qs = authorized_active_terms(request=request, view=view).using(db_alias)
-    if edw_settings.get_rest_setting('term_queryset_filter') is not None:
-        auth_term_ids = set(auth_terms_qs.values_list('pk', flat=True))
-    else:
-        auth_term_ids = {t for t in ic_table.ic.keys() if t > 0}
 
-    # Relevant profile terms (excludes technical date mixins, polymorphic class wrappers,
-    # and any project-specific operational status axes via similarity_profile_term_filter).
-    non_tech_auth_ids = {tid for tid in auth_term_ids if not ic_table.is_default_technical.get(tid, False)}
-    if edw_settings.get_rest_setting('similarity_profile_term_filter') is not None and non_tech_auth_ids:
-        profile_qs = TermModel.objects.using(db_alias).filter(pk__in=non_tech_auth_ids)
-        profile_qs = edw_settings.filter_rest_queryset(
-            'similarity_profile_term_filter', profile_qs, request=request, view=view
-        )
-        profile_term_ids = set(profile_qs.values_list('pk', flat=True))
+    term_filter_hook = edw_settings.get_rest_setting('term_queryset_filter')
+    profile_filter_hook = edw_settings.get_rest_setting('similarity_profile_term_filter')
+    can_memo_headless = request is None and view is None
+    headless_sig = (term_filter_hook, profile_filter_hook)
+    cached_headless = getattr(ic_table, '_headless_term_scope', None) if can_memo_headless else None
+
+    if cached_headless is not None and cached_headless[2] == headless_sig:
+        auth_term_ids = set(cached_headless[0])
+        profile_term_ids = set(cached_headless[1])
     else:
-        profile_term_ids = set(non_tech_auth_ids)
+        if term_filter_hook is not None:
+            auth_term_ids = set(auth_terms_qs.values_list('pk', flat=True))
+        else:
+            auth_term_ids = {t for t in ic_table.ic.keys() if t > 0}
+
+        # Relevant profile terms (excludes technical date mixins, polymorphic class wrappers,
+        # and any project-specific operational status axes via similarity_profile_term_filter).
+        non_tech_auth_ids = {tid for tid in auth_term_ids if not ic_table.is_default_technical.get(tid, False)}
+        if profile_filter_hook is not None and non_tech_auth_ids:
+            profile_qs = TermModel.objects.using(db_alias).filter(pk__in=non_tech_auth_ids)
+            profile_qs = edw_settings.filter_rest_queryset(
+                'similarity_profile_term_filter', profile_qs, request=request, view=view
+            )
+            profile_term_ids = set(profile_qs.values_list('pk', flat=True))
+        else:
+            profile_term_ids = set(non_tech_auth_ids)
+
+        if can_memo_headless:
+            ic_table._headless_term_scope = (
+                frozenset(auth_term_ids),
+                frozenset(profile_term_ids),
+                headless_sig,
+            )
 
     active_rel_tids = ()
     if ic_table.rel_term_ids and ic_table.rel_table_meta is not None:
@@ -1693,6 +1710,7 @@ def _execute_similarity_pipeline(
                     cand_raw_terms[int(feid_val)].add(v_id)
 
     routing_decay = float(cfg['routing_ancestor_decay'])
+    routing_breadth_damping = max(0.0, float(cfg.get('routing_breadth_damping', 0.0) or 0.0))
     min_ratio = float(cfg['min_match_ratio'])
     xor_lambda = float(cfg['xor_conflict_weight'])
     if mode == 'routing':
@@ -1840,6 +1858,9 @@ def _execute_similarity_pipeline(
         covered_axes_cnt = len(covered_axes_set)
         c_axes = ((float(covered_axes_cnt) / float(total_axes)) ** axis_exp) if total_axes > 1 else 1.0
         denom = theta * s_query + (1.0 - theta) * max(s_cand, s_matched) + s_xor
+        if mode == 'routing' and routing_breadth_damping > 0.0 and s_cand > s_matched and s_query > 0.0:
+            excess_ratio = (s_cand - s_matched) / max(s_query, 1.0)
+            denom += routing_breadth_damping * s_query * math.log1p(excess_ratio)
         score = (c_axes * s_matched / denom) if denom > 0.0 else 0.0
         score = min(1.0, max(0.0, score))
         if score < min_score_val:

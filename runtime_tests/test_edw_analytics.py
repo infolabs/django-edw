@@ -730,6 +730,27 @@ def test_semantic_routing_jinn_multi_axis_xor_and_boolean_bounds(api_client, reg
         )
         assert denied_src.status_code == 404
 
+    # Opt-in `routing_breadth_damping` prefers a focused specialist over an equally matching mega-generalist
+    extra_topics = [
+        Term.objects.create(name=f'Extra Topic {i}', slug=f'jinn-extra-{i}', parent=topic, active=True)
+        for i in range(8)
+    ]
+    exec_focused = ContractEntity.objects.create(name='Exec Focused Specialist', active=True)
+    exec_focused.terms.add(lenina, elevator, roof, on_duty)
+    exec_hairball = ContractEntity.objects.create(name='Exec Hairball Generalist', active=True)
+    exec_hairball.terms.add(lenina, elevator, roof, roads, on_duty, *extra_topics)
+
+    with override_settings(EDW_SEMANTIC_SIMILARITY={'routing_breadth_damping': 0.2}):
+        damped_resp = api_client.get(
+            '/edw/api/data-marts/{}/entities/similar/'.format(exec_mart.pk),
+            {'similar_to': str(complaint.pk), 'mode': 'routing', 'exclude_terms': 'jinn-vacation'},
+        )
+        assert damped_resp.status_code == 200
+        damped_body = damped_resp.json()
+        assert damped_body['asymmetry_theta'] == 1.0
+        damped_by_id = {r['entity']['id']: r['similarity']['score'] for r in damped_body['results']}
+        assert damped_by_id[exec_focused.pk] > damped_by_id[exec_hairball.pk]
+
 
 def test_semantic_similarity_entity_relations_and_axis_scoped_excess(api_client, entity_types):
     from edw.models.related import EntityRelationModel
