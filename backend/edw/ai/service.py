@@ -91,6 +91,7 @@ def analyze_state(
     open_world: bool = False,
     record_decision_trace: bool = True,
     trace_kind: str = "",
+    respect_root_skip: bool = True,
 ) -> dict[str, Any]:
     """Run Zero-PII System-One evaluation (`flat` / `cascade` / `hybrid_rerank`) on a `state` payload."""
     clean_state = scrub_state(state)
@@ -100,6 +101,25 @@ def analyze_state(
         else compiler.resolve_roots(root_refs, entity=entity, include_all_editable_if_unset=True)
     )
     ent_id = getattr(entity, "pk", None) if entity is not None else None
+
+    eff_roots, skipped_roots = apply_root_skip_policy(entity, eff_roots) if respect_root_skip else (eff_roots, [])
+    if skipped_roots and not eff_roots:
+        return {
+            "entity_id": ent_id,
+            "backend": "skipped",
+            "worker": "",
+            "model": "",
+            "latency_ms": 0.0,
+            "waves": 0,
+            "questions_asked": 0,
+            "terms": [],
+            "excluded_terms": [],
+            "family_terms": [],
+            "quality": None,
+            "routing": {},
+            "trace_id": None,
+            "skipped_roots": skipped_roots,
+        }
 
     with backends.entity_context(ent_id):
         ev = compiler.evaluate_taxonomy(
@@ -152,7 +172,72 @@ def analyze_state(
         "quality": ev["quality"],
         "routing": routing_info,
         "trace_id": trace_id,
+        "skipped_roots": skipped_roots,
     }
+
+
+def apply_root_skip_policy(entity: Any, roots: list[Any]) -> tuple[list[Any], list[dict[str, str]]]:
+    """Drop taxonomy roots that a domain derives deterministically (`EDW_AI['root_skip_resolver']`).
+
+    The resolver receives `(entity, root)` and returns a falsy value to keep the root, or a truthy
+    value (preferably a short reason string) to skip it, e.g. when clinical sections are already
+    projected from a controlled diagnosis dictionary and must not be re-guessed by System-One.
+    """
+    if entity is None or not roots:
+        return list(roots or []), []
+    skip_fn = conf.resolve_callable(conf.ai("root_skip_resolver"))
+    if skip_fn is None:
+        return list(roots), []
+    kept: list[Any] = []
+    skipped: list[dict[str, str]] = []
+    for rt in roots:
+        try:
+            reason = skip_fn(entity, rt)
+        except Exception as exc:
+            log.warning("EDW_AI root_skip_resolver error: %s", exc)
+            reason = None
+        if reason:
+            skipped.append({
+                "root": str(getattr(rt, "path", "") or getattr(rt, "slug", "") or rt),
+                "reason": reason if isinstance(reason, str) else "derived",
+            })
+        else:
+            kept.append(rt)
+    return kept, skipped
+
+
+def purge_expired_jobs(*, retention_hours: float | None = None, now: Any = None) -> int:
+    """Delete finished or abandoned non-training `AIJob` rows older than `EDW_AI['job_retention_hours']`.
+
+    Job payloads carry scrubbed clinical/editorial text, so they must not be retained indefinitely.
+    `distill_train` jobs are kept because the model registry references them.
+    """
+    from datetime import timedelta
+
+    Job = conf.get_ai_model("job")
+    if Job is None:
+        return 0
+    hours = float(conf.ai("job_retention_hours", 24) if retention_hours is None else retention_hours)
+    if hours <= 0:
+        return 0
+    cutoff = (now or timezone.now()) - timedelta(hours=hours)
+    qs = Job.objects.filter(updated_at__lt=cutoff).exclude(kind="distill_train")
+    finished = qs.filter(state__in=("done", "failed"))
+    abandoned = qs.filter(kind="sync_decide", state__in=("queued", "taken"))
+    deleted, _ = finished.delete()
+    deleted_abandoned, _ = abandoned.delete()
+    return int(deleted) + int(deleted_abandoned)
+
+
+def maybe_purge_expired_jobs(throttle_seconds: int = 600) -> int:
+    """Run `purge_expired_jobs` at most once per `throttle_seconds` (safe to call on every worker poll)."""
+    if not cache.add("edw:ai:job_purge_lock", 1, timeout=max(30, int(throttle_seconds))):
+        return 0
+    try:
+        return purge_expired_jobs()
+    except Exception as exc:
+        log.warning("EDW_AI job purge skipped: %s", exc)
+        return 0
 
 
 def analyze_entity(
@@ -162,6 +247,7 @@ def analyze_entity(
     mode_override: str | None = None,
     min_confidence: float | None = None,
     record_decision_trace: bool = True,
+    respect_root_skip: bool = True,
 ) -> dict[str, Any]:
     """Build Zero-PII `state` for `entity` and evaluate EDW taxonomy terms with System-One."""
     real = entity.get_real_instance() if hasattr(entity, "get_real_instance") else entity
@@ -173,6 +259,7 @@ def analyze_entity(
         mode_override=mode_override,
         min_confidence=min_confidence,
         record_decision_trace=record_decision_trace,
+        respect_root_skip=respect_root_skip,
     )
 
 

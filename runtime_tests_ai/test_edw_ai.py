@@ -738,6 +738,65 @@ def test_stub_subclause_polarity_generic_medical_stems_and_worker_token_file(tmp
     assert "заболе" not in disc[1]
     assert any(w.startswith("миопа") for w in disc[1])
 
+
+def _skip_dictionary_derived_root(entity, root):
+    return "derived_from_dictionary" if getattr(root, "slug", "") == "skip-derived" else None
+
+
+@pytest.mark.django_db
+def test_root_skip_policy_neural_vs_lexical_fields_and_job_retention_purge():
+    from datetime import timedelta
+    from django.utils import timezone
+
+    derived = Term.objects.create(name="Клинические разделы", slug="skip-derived", semantic_rule=Term.OR_RULE, active=True)
+    for idx, nm in enumerate(("Неврология", "Кардиология", "Нефрология")):
+        Term.objects.create(name=nm, slug=f"skip-derived-{idx}", parent=derived, active=True)
+    kept = Term.objects.create(name="Инфраструктура", slug="keep-infra", semantic_rule=Term.XOR_RULE, active=True)
+    Term.objects.create(name="Мосты и путепроводы", slug="keep-bridges", parent=kept, active=True)
+    Term.objects.create(name="Дороги и тротуары", slug="keep-roads", parent=kept, active=True)
+    ent = AIEntity.objects.create(title="Обращение", text="Мосты и путепроводы: трещины опор.", active=True)
+    state = {"title": "Обращение", "text": "Мосты и путепроводы: трещины опор."}
+
+    ai_cfg = {
+        "enabled": True,
+        "job_model": "edw_ai_test.AIJob",
+        "trace_model": "edw_ai_test.AIDecisionTrace",
+        "artifact_model": "edw_ai_test.AIModelArtifact",
+        "decision_chain": ["stub"],
+        "min_confidence": 0.45,
+        "root_skip_resolver": "test_edw_ai._skip_dictionary_derived_root",
+        "job_retention_hours": 24,
+    }
+    with override_settings(EDW_AI=ai_cfg):
+        rep = service.analyze_state(state, root_refs=["skip-derived", "keep-infra"], entity=ent, record_decision_trace=False)
+        assert [s["reason"] for s in rep["skipped_roots"]] == ["derived_from_dictionary"]
+        assert rep["terms"], "the kept root must still be evaluated"
+        assert all(t["slug"].startswith("keep-") for t in rep["terms"])
+        assert all("neural_p" in t and "lexical_prior" in t for t in rep["terms"])
+
+        only_derived = service.analyze_state(state, root_refs=["skip-derived"], entity=ent, record_decision_trace=False)
+        assert only_derived["backend"] == "skipped"
+        assert only_derived["terms"] == [] and only_derived["questions_asked"] == 0
+
+        # Benchmarks must be able to bypass the policy explicitly
+        bench = service.analyze_state(
+            state, root_refs=["skip-derived"], entity=ent, record_decision_trace=False, respect_root_skip=False,
+        )
+        assert bench["skipped_roots"] == [] and bench["backend"] == "stub"
+
+        # Retention: finished + abandoned `sync_decide` rows past TTL are purged, training jobs are kept
+        old_done = AIJob.objects.create(kind="sync_decide", state="done", payload={"state": {"text": "scrubbed"}})
+        old_taken = AIJob.objects.create(kind="sync_decide", state="taken")
+        old_train = AIJob.objects.create(kind="distill_train", state="done")
+        fresh_done = AIJob.objects.create(kind="analyze", state="done")
+        past = timezone.now() - timedelta(hours=48)
+        AIJob.objects.filter(pk__in=[old_done.pk, old_taken.pk, old_train.pk]).update(updated_at=past)
+        assert service.purge_expired_jobs() == 2
+        remaining = set(AIJob.objects.values_list("pk", flat=True))
+        assert {old_train.pk, fresh_done.pk} <= remaining
+        assert not ({old_done.pk, old_taken.pk} & remaining)
+        assert service.purge_expired_jobs(retention_hours=0) == 0
+
     # TLS transport configuration reset
     pull_worker.configure_http_transport(insecure_tls=True, host_header="mdm-stand.test:18181")
     assert pull_worker._SSL_CONTEXT is not None

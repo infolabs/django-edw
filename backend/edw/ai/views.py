@@ -353,6 +353,7 @@ def worker_next_job_view(request: HttpRequest) -> JsonResponse:
     worker_id, active_model, training_busy = _record_heartbeat(request)
     registry.ensure_baseline_artifact(worker_id=worker_id, worker_model=active_model)
     desired = registry.desired_model_payload()
+    service.maybe_purge_expired_jobs()
     job = service.claim_next_job(worker_id, training_busy=training_busy)
     return JsonResponse({"job": job, "desired_model": desired})
 

@@ -429,6 +429,9 @@ class PullWorkerBackend(DecisionBackend):
         finally:
             if transient:
                 Job.objects.filter(pk=job.pk).delete()
+            elif conf.ai("pull_worker_delete_transient_jobs", True):
+                # `sync_decide` rows only transport a scrubbed state; never retain them after the answer.
+                Job.objects.filter(pk=job.pk).exclude(state="taken").delete()
             else:
                 Job.objects.filter(pk=job.pk, state="queued").delete()
 
