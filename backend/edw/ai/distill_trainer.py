@@ -270,16 +270,16 @@ def build_items(
 def balance_clinical_polarity_train_items(
     items: list[dict[str, Any]],
     *,
-    max_majority_per_entity_track: int = 3,
-    max_minority_oversample: int = 8,
+    max_majority_per_entity_track: int = 2,
+    max_minority_oversample: int = 12,
     seed: int = 42,
 ) -> list[dict[str, Any]]:
     """Balance 4-class clinical HPO polarity items in the training split only.
 
-    Caps redundant majority (`present` / `not_applicable`) items per `(entity_id, track)` so verbose
-    epicrises do not drown minority classes, and deterministically oversamples rare clinician-verified
-    `absent` and `family_or_history` items so every gradient accumulation step sees all 4 classes.
-    Held-out evaluation items MUST NOT be passed through this function.
+    Caps redundant majority (`present` / `not_applicable`) items per `(entity_id, label)` across
+    all tracks so verbose epicrises do not drown minority classes, and deterministically oversamples
+    rare clinician-verified `absent` and `family_or_history` items to near-parity so every gradient
+    accumulation step sees all 4 classes. Held-out evaluation items MUST NOT be passed here.
     """
     import random
 
@@ -289,7 +289,7 @@ def balance_clinical_polarity_train_items(
     other_items = [it for it in items if not it.get("clinical_polarity")]
 
     rng = random.Random(seed)
-    maj_buckets: dict[tuple[int, str, int], list[dict[str, Any]]] = defaultdict(list)
+    maj_buckets: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
     min_by_cls: dict[int, list[dict[str, Any]]] = {1: [], 2: []}
 
     for it in clin_items:
@@ -297,19 +297,30 @@ def balance_clinical_polarity_train_items(
         if lbl in (1, 2):
             min_by_cls[lbl].append(it)
         else:
-            key = (int(it.get("entity_id") or 0), str(it.get("track") or ""), lbl)
+            key = (int(it.get("entity_id") or 0), lbl)
             maj_buckets[key].append(it)
 
     kept_by_cls: dict[int, list[dict[str, Any]]] = {0: [], 1: list(min_by_cls[1]), 2: list(min_by_cls[2]), 3: []}
-    for (_eid, _tr, lbl), bucket in sorted(maj_buckets.items()):
+    for (_eid, lbl), bucket in sorted(maj_buckets.items()):
         if len(bucket) <= max_majority_per_entity_track:
             kept_by_cls[lbl].extend(bucket)
         else:
-            idxs = sorted(rng.sample(range(len(bucket)), max_majority_per_entity_track))
-            kept_by_cls[lbl].extend(bucket[i] for i in idxs)
+            # Prefer keeping at least one window item and one document item when both exist on the entity
+            win_sub = [x for x in bucket if "span_polarity" in str(x.get("track") or "")]
+            doc_sub = [x for x in bucket if "span_polarity" not in str(x.get("track") or "")]
+            if win_sub and doc_sub and max_majority_per_entity_track >= 2:
+                picked = [rng.choice(win_sub), rng.choice(doc_sub)]
+                rem_pool = [x for x in bucket if x is not picked[0] and x is not picked[1]]
+                need_more = max_majority_per_entity_track - 2
+                if need_more > 0 and rem_pool:
+                    picked.extend(rng.sample(rem_pool, min(need_more, len(rem_pool))))
+                kept_by_cls[lbl].extend(picked)
+            else:
+                idxs = sorted(rng.sample(range(len(bucket)), max_majority_per_entity_track))
+                kept_by_cls[lbl].extend(bucket[i] for i in idxs)
 
     maj_ref = max(len(kept_by_cls[0]), len(kept_by_cls[3]), 1)
-    target_min = max(1, int(round(0.35 * maj_ref)))
+    target_min = max(1, int(round(0.75 * maj_ref)))
 
     balanced_clin: list[dict[str, Any]] = list(kept_by_cls[0]) + list(kept_by_cls[3])
     for c_lbl in (1, 2):
@@ -325,8 +336,7 @@ def balance_clinical_polarity_train_items(
             if rem > 0:
                 extra_idxs = sorted(rng.sample(range(len(pool)), rem))
                 chosen.extend(pool[i] for i in extra_idxs)
-            # Remove extra 1.45x static boost when oversampled >= 2x so class weight comes cleanly from frequency
-            norm_factor = (1.0 / 1.45) if full_reps >= 2 else 1.0
+            norm_factor = (1.10 / 1.45) if full_reps >= 2 else 1.0
             for orig in chosen:
                 cp = dict(orig)
                 cp["weight"] = round(float(orig["weight"]) * norm_factor, 4)
@@ -797,8 +807,9 @@ def run_distillation(args: argparse.Namespace) -> int:
         eff_batch_size = int(job_payload.get("batch_size") or args.batch_size)
         eff_grad_accum = int(job_payload.get("grad_accum") or args.grad_accum)
         if free_gb < 12.0 and eff_batch_size > 4 and "batch_size" not in job_payload:
-            # Unified Memory budget guard (e.g. NVIDIA GB10 sharing memory with sglang)
-            eff_grad_accum = max(eff_grad_accum, math.ceil((eff_batch_size * eff_grad_accum) / 4))
+            # Unified Memory budget guard (e.g. NVIDIA GB10 sharing memory with sglang):
+            # keep effective batch = 16 (`4 * 4`) so ~1,800 balanced items receive ~110 optimizer updates/epoch.
+            eff_grad_accum = min(max(4, eff_grad_accum), 6)
             eff_batch_size = 4
 
         agent = Agent(base_ckpt, compile=False, device="cuda")
@@ -839,8 +850,9 @@ def run_distillation(args: argparse.Namespace) -> int:
         elif hasattr(model.encoder, "layers"):
             enc_layers = model.encoder.layers
         unfrozen_enc = []
+        n_unfreeze = 2 if not replay_items else 3
         if enc_layers is not None:
-            for layer in list(enc_layers)[-3:]:
+            for layer in list(enc_layers)[-n_unfreeze:]:
                 for p in layer.parameters():
                     p.requires_grad = True
                     unfrozen_enc.append(p)
@@ -850,15 +862,17 @@ def run_distillation(args: argparse.Namespace) -> int:
                 unfrozen_enc.append(p)
         head_params = [p for n, p in model.named_parameters() if not n.startswith("encoder.") and p.requires_grad]
 
+        eff_lr_head = float(job_payload.get("lr_head") or (max(args.lr_head, 1.4e-4) if not replay_items else args.lr_head))
+        eff_lr_enc = float(job_payload.get("lr_enc") or (max(args.lr_enc, 2.8e-5) if not replay_items else args.lr_enc))
         optimizer = torch.optim.AdamW(
-            [{"params": head_params, "lr": args.lr_head}, {"params": unfrozen_enc, "lr": args.lr_enc}],
+            [{"params": head_params, "lr": eff_lr_head}, {"params": unfrozen_enc, "lr": eff_lr_enc}],
             weight_decay=0.01,
         )
         rng = np.random.default_rng(42)
         micro_steps = math.ceil(len(train_items) / eff_batch_size)
         opt_steps = math.ceil(micro_steps / eff_grad_accum)
         scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-            optimizer, T_max=max(1, epochs * opt_steps), eta_min=args.lr_enc * 0.15
+            optimizer, T_max=max(1, epochs * opt_steps), eta_min=eff_lr_enc * 0.15
         )
 
         history = []
