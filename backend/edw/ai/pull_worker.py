@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -25,6 +26,29 @@ import urllib.request
 from .protocol import canonicalize_s1_payload
 
 DEFAULT_HF_REPO = "EagerBeager/laya-edw-s1"
+
+_SSL_CONTEXT: ssl.SSLContext | None = None
+_HOST_HEADER: str = ""
+
+
+def configure_http_transport(
+    *,
+    ca_cert: str = "",
+    insecure_tls: bool = False,
+    host_header: str = "",
+) -> None:
+    """Configure optional custom CA bundle / self-signed TLS and explicit Host header for local stand proxies."""
+    global _SSL_CONTEXT, _HOST_HEADER
+    _HOST_HEADER = (host_header or "").strip()
+    if insecure_tls:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        _SSL_CONTEXT = ctx
+    elif ca_cert:
+        _SSL_CONTEXT = ssl.create_default_context(cafile=ca_cert)
+    else:
+        _SSL_CONTEXT = None
 
 
 def resolve_ai_api_base(site_url: str) -> str:
@@ -44,6 +68,8 @@ def _http_json(
     timeout: float = 35.0,
 ) -> dict[str, Any]:
     hdrs = {"Accept": "application/json", "User-Agent": "django-edw-laya-worker/0.3"}
+    if _HOST_HEADER:
+        hdrs["Host"] = _HOST_HEADER
     if headers:
         hdrs.update(headers)
     data = None
@@ -51,7 +77,10 @@ def _http_json(
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         hdrs["Content-Type"] = "application/json; charset=utf-8"
     req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    open_kwargs: dict[str, Any] = {"timeout": timeout}
+    if _SSL_CONTEXT is not None and url.lower().startswith("https://"):
+        open_kwargs["context"] = _SSL_CONTEXT
+    with urllib.request.urlopen(req, **open_kwargs) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -517,6 +546,14 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("EDW_AI_SITE_URL") or os.environ.get("EDW_PUBLISHER_SITE_URL", "http://127.0.0.1:8000"),
     )
     p.add_argument("--token", default=os.environ.get("AI_WORKER_TOKEN", ""))
+    p.add_argument("--token-file", default=os.environ.get("AI_WORKER_TOKEN_FILE", ""))
+    p.add_argument("--ca-cert", default=os.environ.get("EDW_AI_CA_CERT", ""))
+    p.add_argument(
+        "--insecure-tls",
+        action="store_true",
+        default=str(os.environ.get("EDW_AI_INSECURE_TLS", "")).lower() in ("1", "true", "yes"),
+    )
+    p.add_argument("--host-header", default=os.environ.get("EDW_AI_HOST_HEADER", ""))
     p.add_argument("--extra-site", action="append", default=[])
     p.add_argument(
         "--sites-file",
@@ -541,11 +578,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-jobs", type=int, default=0)
     args = p.parse_args(argv)
 
+    primary_tok = args.token
+    if not primary_tok and args.token_file:
+        primary_tok = Path(args.token_file).read_text(encoding="utf-8").strip()
+
+    configure_http_transport(
+        ca_cert=args.ca_cert,
+        insecure_tls=bool(args.insecure_tls),
+        host_header=args.host_header,
+    )
+
     raw_extras = os.environ.get("EDW_AI_EXTRA_SITES") or os.environ.get("EDW_PUBLISHER_EXTRA_SITES", "")
     env_extras = [s for s in raw_extras.split(",") if s.strip()]
     targets = parse_site_targets(
         args.site_url,
-        args.token,
+        primary_tok,
         extra_sites=[*(args.extra_site or []), *env_extras],
         sites_file=args.sites_file,
     )

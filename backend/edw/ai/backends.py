@@ -217,7 +217,10 @@ class StubBackend(DecisionBackend):
         "област", "респуб", "район", "районн", "округ", "город", "городс",
         "систем", "портал", "проект", "работа", "докуме", "информ", "платфо",
         "регион", "призна", "пациен", "клинич", "статус", "описан", "осмотр",
-        "раздел", "характ", "относи", "матери",
+        "раздел", "характ", "относи", "матери", "редкие", "редкий", "редкая",
+        "наслед", "заболе", "болезн", "синдро", "патоло", "орфанн", "наруше",
+        "пораже", "врожде", "врождё", "хронич", "первич", "вторич", "генети",
+        "моноге", "формы", "форма",
     })
     _NEGATION_MARKERS = (
         "нет ", "не выявл", "отрица", "исключ", "отсутств", "без ", "не отм", "не наблюд", "no ", "denies ", "absent",
@@ -251,25 +254,33 @@ class StubBackend(DecisionBackend):
                 confidence=0.85,
                 probabilities={"present": 0.05, "absent": 0.05, "family_or_history": 0.05, "not_applicable": 0.85},
             )
-        clauses = [c.strip().lower() for c in re.split(r"[.!?\n;]+", full_text or "") if c.strip()]
+        sentences = [s.strip().lower() for s in re.split(r"[.!?\n;]+", full_text or "") if s.strip()]
         best_polarity: str | None = None
         best_hits = 0
-        for clause in clauses:
-            c_stems = cls._words(clause)
-            hits = len(c_stems & target_stems)
-            if hits <= 0:
-                continue
-            padded = f" {clause} "
-            if any(m in padded for m in cls._NEGATION_MARKERS):
-                pol = "absent"
-            elif any(m in padded for m in cls._FAMILY_MARKERS):
-                pol = "family_or_history"
-            else:
-                pol = "present"
-            # Prefer higher stem overlap; if tied, explicit patient assertion beats family mention
-            if hits > best_hits or (hits == best_hits and best_polarity == "family_or_history" and pol != "family_or_history"):
-                best_hits = hits
-                best_polarity = pol
+        for sentence in sentences:
+            subclauses = [c.strip() for c in re.split(r"(?:,\s*|\s+[—–]\s+)", sentence) if c.strip()]
+            prev_negated = False
+            for sub in subclauses:
+                padded = f" {sub} "
+                has_own_neg = any(m in padded for m in cls._NEGATION_MARKERS)
+                carried_neg = prev_negated and (sub.startswith("ни ") or sub.startswith("а также "))
+                is_neg = has_own_neg or carried_neg
+                is_fam = any(m in padded for m in cls._FAMILY_MARKERS)
+                prev_negated = is_neg
+                c_stems = cls._words(sub)
+                hits = len(c_stems & target_stems)
+                if hits <= 0:
+                    continue
+                if is_neg:
+                    pol = "absent"
+                elif is_fam:
+                    pol = "family_or_history"
+                else:
+                    pol = "present"
+                # Prefer higher stem overlap; if tied, explicit patient assertion beats family mention
+                if hits > best_hits or (hits == best_hits and best_polarity == "family_or_history" and pol != "family_or_history"):
+                    best_hits = hits
+                    best_polarity = pol
 
         if best_polarity is None:
             probs = {"present": 0.06, "absent": 0.04, "family_or_history": 0.04, "not_applicable": 0.86}

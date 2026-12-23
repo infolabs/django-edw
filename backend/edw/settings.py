@@ -301,6 +301,7 @@ AI_DEFAULTS = {
     'extra_trace_exporter': None,
     'expected_trace_kinds': [],
     'worker_token': '',
+    'worker_token_file': '',
     'pull_worker_wait_timeout': 4.5,
     'pull_worker_heartbeat_ttl': 20.0,
     'auto_distill_enabled': False,

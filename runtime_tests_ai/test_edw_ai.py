@@ -681,3 +681,48 @@ def test_wave1_and_wave3_ty_ruff_fixes_and_mptt_batch_preload():
         qs, slots = compiler.compile_questions([root], with_quality=False)
     assert len(slots) == 24
     assert len(ctx.captured_queries) <= 5
+
+
+@pytest.mark.django_db
+def test_stub_subclause_polarity_generic_medical_stems_and_worker_token_file(tmp_path):
+    from django.test import RequestFactory, override_settings
+    from edw.ai import backends, pull_worker
+    from edw.ai.views import _verify_worker_bearer
+
+    stub = backends.StubBackend()
+    mixed_sentence = (
+        "Подросток 14 лет, жалобы на мышечную слабость и нарушение походки, "
+        "аутосомно-рецессивный тип наследования, тугоухость отрицается, у матери умеренный сколиоз."
+    )
+    assert stub._polarity_for_target(mixed_sentence, "Мышечная слабость").choice == "present"
+    assert stub._polarity_for_target(mixed_sentence, "Нарушение походки").choice == "present"
+    assert stub._polarity_for_target(mixed_sentence, "Нейросенсорная тугоухость").choice == "absent"
+    assert stub._polarity_for_target(mixed_sentence, "Сколиоз позвоночника").choice == "family_or_history"
+
+    coord_neg = "В неврологическом статусе нет ни эпилептических приступов, ни мозжечковой атаксии."
+    assert stub._polarity_for_target(coord_neg, "Эпилептические приступы").choice == "absent"
+    assert stub._polarity_for_target(coord_neg, "Мозжечковая атаксия").choice == "absent"
+
+    # Generic rubric words ("Редкие наследственные болезни / заболевания") must not falsely match
+    unrelated_stems = stub._words("Редкие наследственные болезни обмена веществ: наследственные патологии")
+    assert "наслед" not in unrelated_stems
+    assert "болезн" not in unrelated_stems
+    assert "обмена" in unrelated_stems
+
+    # Secret file support for air-gapped Docker Compose (`worker_token_file`)
+    secret_file = tmp_path / "s1_worker_token"
+    secret_file.write_text("top-secret-stand-token-99\n", encoding="utf-8")
+    rf = RequestFactory()
+    with override_settings(EDW_AI={"enabled": True, "worker_token": "", "worker_token_file": str(secret_file)}):
+        ok_req = rf.get("/edw/api/ai/worker/jobs/next/", HTTP_AUTHORIZATION="Bearer top-secret-stand-token-99")
+        bad_req = rf.get("/edw/api/ai/worker/jobs/next/", HTTP_AUTHORIZATION="Bearer wrong-token")
+        assert _verify_worker_bearer(ok_req) == (True, "")
+        assert _verify_worker_bearer(bad_req)[0] is False
+
+    # TLS transport configuration reset
+    pull_worker.configure_http_transport(insecure_tls=True, host_header="mdm-stand.test:18181")
+    assert pull_worker._SSL_CONTEXT is not None
+    assert pull_worker._HOST_HEADER == "mdm-stand.test:18181"
+    pull_worker.configure_http_transport()
+    assert pull_worker._SSL_CONTEXT is None
+    assert pull_worker._HOST_HEADER == ""
