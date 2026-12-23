@@ -313,20 +313,7 @@ class ReloadModelView(EdwAiBaseAPIView):
 # ==============================================================================
 
 def _resolve_expected_worker_token() -> str:
-    raw = conf.ai("worker_token")
-    if callable(raw):
-        return str(raw() or "").strip()
-    expected = str(raw or "").strip()
-    if expected:
-        return expected
-    tok_file = str(conf.ai("worker_token_file") or "").strip()
-    if tok_file:
-        try:
-            with open(tok_file, "r", encoding="utf-8") as fh:
-                return fh.read().strip()
-        except OSError:
-            return ""
-    return ""
+    return conf.resolve_worker_token()
 
 
 def _verify_worker_bearer(request: HttpRequest) -> tuple[bool, str]:

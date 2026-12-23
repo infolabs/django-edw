@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import ssl
 import subprocess
@@ -147,6 +148,17 @@ def resolve_hf_onnx_bundle(
     if not onnx_file.is_file():
         raise FileNotFoundError(f"ONNX file {onnx_rel!r} not found in snapshot {snap_dir}")
 
+    # `onnxruntime >= 1.30` rejects external `<model>.onnx.data` when `huggingface_hub` symlinks
+    # `.onnx` and `.onnx.data` into sibling `blobs/<xx>` directories. Materialize dereferenced files.
+    ext_data = Path(str(onnx_file) + ".data")
+    if ext_data.is_file() and onnx_file.resolve().parent != ext_data.resolve().parent:
+        deref_dir = snap_dir.parent / f"{snap_dir.name}-deref"
+        deref_onnx = deref_dir / onnx_rel
+        if not deref_onnx.is_file():
+            shutil.copytree(snap_dir, deref_dir, symlinks=False, dirs_exist_ok=True)
+        snap_dir = deref_dir
+        onnx_file = deref_onnx
+
     version_str = (revision or "main").strip()
     manifest_file = snap_dir / "onnx" / "manifest.json"
     if manifest_file.is_file():
@@ -207,8 +219,8 @@ class InProcessOnnxRunner:
         onnx_path: str,
         model: str = DEFAULT_HF_REPO,
         threads: int = 8,
-        max_len: int = 384,
-        head_max_len: int = 192,
+        max_len: int | None = None,
+        head_max_len: int | None = None,
         *,
         version_tag: str = "",
         agent_builder: Callable[[str, str, int], Any] | None = None,

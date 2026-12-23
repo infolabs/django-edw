@@ -285,6 +285,7 @@ AI_DEFAULTS = {
     'jev_timeout': 25.0,
     'min_confidence': 0.52,
     'max_questions': 256,
+    'max_choice_options': 6,
     'tag_roots': [],
     'default_compile_mode': 'flat',
     'cascade_branch_threshold': 0.42,

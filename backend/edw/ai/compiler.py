@@ -545,6 +545,26 @@ def compile_polarity_questions(
     return questions, slots
 
 
+def compute_discriminative_slot_stems(descriptions_by_tid: dict[int, str]) -> dict[int, set[str]]:
+    """Compute per-option stems stripped of sibling-ubiquitous boilerplate (appearing in >25% of >=5 siblings)."""
+    from collections import Counter
+
+    raw_map = {int(tid): domain_stems(desc) for tid, desc in descriptions_by_tid.items()}
+    n_opts = len(raw_map)
+    if n_opts < 5:
+        return raw_map
+    df: Counter[str] = Counter()
+    for stms in raw_map.values():
+        for w in stms:
+            df[w] += 1
+    max_df = max(2, int(n_opts * 0.25))
+    out: dict[int, set[str]] = {}
+    for tid, stms in raw_map.items():
+        filtered = {w for w in stms if df[w] <= max_df}
+        out[tid] = filtered if filtered else stms
+    return out
+
+
 def compile_questions(
     roots: list[Any],
     with_quality: bool = True,
@@ -553,11 +573,18 @@ def compile_questions(
     open_world: bool = False,
     folder_compiler_hook: Callable[..., bool] | None = None,
     context: dict[str, Any] | None = None,
+    state: Any = None,
 ) -> tuple[dict[str, Question], dict[str, TermSlot]]:
     """Compile `flat` EDW taxonomy branches into System-One `Question` and `TermSlot` maps."""
     TermModel = _term_model()
     budget = int(budget or conf.ai("max_questions") or 256)
     hook = folder_compiler_hook or conf.resolve_callable(conf.ai("folder_compiler_hook"))
+    state_txt = ""
+    if isinstance(state, dict):
+        state_txt = " ".join(str(state.get(k) or "") for k in ("title", "subtitle", "lead", "text"))
+    elif state is not None:
+        state_txt = str(state)
+    state_doc_stems = domain_stems(state_txt) if state_txt else set()
 
     if open_world:
         qs, sl = compile_open_world_noul(roots, allow_catchall=True, max_questions=budget)
@@ -685,10 +712,20 @@ def compile_questions(
                 parent_is_xor=True,
             )
             if len(leaf_pairs) >= 2:
+                max_opts = int(root_pol.get("max_choice_options") or conf.ai("max_choice_options") or 6)
+                eff_pairs = leaf_pairs
+                if state_doc_stems and len(leaf_pairs) > max_opts:
+                    desc_map = {c.pk: describe_term(c, prefix=rp) for rp, c in leaf_pairs}
+                    disc_map = compute_discriminative_slot_stems(desc_map)
+                    if any(len(state_doc_stems & disc_map[c.pk]) > 0 for _rp, c in leaf_pairs):
+                        eff_pairs = sorted(
+                            leaf_pairs,
+                            key=lambda pair: (-len(state_doc_stems & disc_map[pair[1].pk]), pair[1].pk),
+                        )[:max_opts]
                 key = f"t{term.pk}"
                 criteria = {
                     (c.slug or f"t{c.pk}"): describe_term(c, prefix=rel_pfx)
-                    for rel_pfx, c in leaf_pairs
+                    for rel_pfx, c in eff_pairs
                 }
                 q_text = (
                     f"Выбери наиболее подходящее значение характеристики «{term.name}»{parent_ctx}"
@@ -699,12 +736,12 @@ def compile_questions(
                 slots[key] = TermSlot(
                     key=key,
                     kind="choice",
-                    term_ids={(c.slug or f"t{c.pk}"): c.pk for _rp, c in leaf_pairs},
-                    names={c.pk: c.name for _rp, c in leaf_pairs},
-                    slugs={c.pk: c.slug for _rp, c in leaf_pairs},
+                    term_ids={(c.slug or f"t{c.pk}"): c.pk for _rp, c in eff_pairs},
+                    names={c.pk: c.name for _rp, c in eff_pairs},
+                    slugs={c.pk: c.slug for _rp, c in eff_pairs},
                     descriptions={
                         c.pk: describe_term(c, prefix=rp)
-                        for rp, c in leaf_pairs
+                        for rp, c in eff_pairs
                     },
                     root_slug=root_slug,
                 )
@@ -723,10 +760,20 @@ def compile_questions(
                 parent_is_xor=False,
             )
             if len(leaf_pairs) >= 3:
+                max_opts = int(root_pol.get("max_choice_options") or conf.ai("max_choice_options") or 6)
+                eff_pairs = leaf_pairs
+                if state_doc_stems and len(leaf_pairs) > max_opts:
+                    desc_map = {c.pk: describe_term(c, prefix=rp) for rp, c in leaf_pairs}
+                    disc_map = compute_discriminative_slot_stems(desc_map)
+                    if any(len(state_doc_stems & disc_map[c.pk]) > 0 for _rp, c in leaf_pairs):
+                        eff_pairs = sorted(
+                            leaf_pairs,
+                            key=lambda pair: (-len(state_doc_stems & disc_map[pair[1].pk]), pair[1].pk),
+                        )[:max_opts]
                 key = f"tm{term.pk}"
                 criteria = {
                     (c.slug or f"t{c.pk}"): compact_criterion(c, prefix=rel_pfx)
-                    for rel_pfx, c in leaf_pairs
+                    for rel_pfx, c in eff_pairs
                 }
                 q_text = (
                     f"Какие значения характеристики «{term.name}»{parent_ctx} лучше всего соответствуют рассматриваемому описанию?"
@@ -737,12 +784,12 @@ def compile_questions(
                 slots[key] = TermSlot(
                     key=key,
                     kind="choice_multi",
-                    term_ids={(c.slug or f"t{c.pk}"): c.pk for _rp, c in leaf_pairs},
-                    names={c.pk: c.name for _rp, c in leaf_pairs},
-                    slugs={c.pk: c.slug for _rp, c in leaf_pairs},
+                    term_ids={(c.slug or f"t{c.pk}"): c.pk for _rp, c in eff_pairs},
+                    names={c.pk: c.name for _rp, c in eff_pairs},
+                    slugs={c.pk: c.slug for _rp, c in eff_pairs},
                     descriptions={
                         c.pk: describe_term(c, prefix=rp)
-                        for rp, c in leaf_pairs
+                        for rp, c in eff_pairs
                     },
                     allow_empty=bool(root_pol.get("allow_empty", False)),
                     root_slug=root_slug,
@@ -948,10 +995,15 @@ def decode(
             p_max = max((float(v) for v in probs.values()), default=0.0)
             n_opts = max(1, len(slot.term_ids))
             uniform_p = 1.0 / n_opts
+            is_stub = (result.backend or "") == "stub"
+            slot_desc_map = {
+                tid: (slot.descriptions or {}).get(tid, slot.names.get(tid, ""))
+                for tid in slot.term_ids.values()
+            }
+            disc_stems_by_tid = compute_discriminative_slot_stems(slot_desc_map)
             overlap_by_tid: dict[int, tuple[int, float]] = {}
             for _opt_key, tid in slot.term_ids.items():
-                desc_full = (slot.descriptions or {}).get(tid, slot.names.get(tid, ""))
-                c_stems = domain_stems(desc_full)
+                c_stems = disc_stems_by_tid.get(tid, set())
                 ov = len(doc_stems & c_stems) if (doc_stems and c_stems) else 0
                 cv = ov / max(3, min(5, len(c_stems))) if c_stems else 0.0
                 overlap_by_tid[tid] = (ov, cv)
@@ -962,23 +1014,24 @@ def decode(
                 tslug = (slot.slugs or {}).get(tid, opt_key)
                 overlap, cov = overlap_by_tid[tid]
                 neural_rel = (p_raw / p_max) if p_max > 0 else 0.0
+                neural_ok = is_stub or p_raw >= uniform_p * 0.85 or neural_rel >= 0.22
 
                 if slot.allow_empty:
-                    score = 0.24 * (neural_rel ** 0.5) + 0.44 * min(1.0, cov)
-                    if p_raw == p_max and p_raw >= max(0.46, uniform_p * 2.2) and overlap >= 1:
+                    score = 0.28 * (neural_rel ** 0.5) + (0.38 * min(1.0, cov) if neural_ok else 0.06 * min(1.0, cov))
+                    if p_raw == p_max and p_raw >= max(0.46, uniform_p * 2.0) and (overlap >= 1 or p_raw >= 0.62):
                         score = max(score, min(0.95, 0.66 + 0.28 * p_raw))
                     elif p_raw >= uniform_p * 1.5 and overlap >= 2:
                         score = max(score, min(0.92, 0.56 + 0.32 * neural_rel))
-                    elif overlap >= 2:
-                        score = max(score, min(0.90, 0.50 + 0.12 * overlap + 0.15 * (neural_rel ** 0.5)))
+                    elif neural_ok and overlap >= 2:
+                        score = max(score, min(0.88, 0.48 + 0.10 * overlap + 0.16 * (neural_rel ** 0.5)))
                 else:
-                    score = 0.34 * (neural_rel ** 0.5) + 0.64 * min(1.0, cov)
-                    if p_raw == p_max and p_raw >= uniform_p * 1.8 and (overlap >= 1 or max_slot_overlap == 0 or p_raw >= 0.58):
-                        score = max(score, min(0.97, 0.70 + 0.27 * p_raw))
-                    elif p_raw >= uniform_p * 1.6 and overlap >= 1:
+                    score = 0.38 * (neural_rel ** 0.5) + (0.42 * min(1.0, cov) if neural_ok else 0.08 * min(1.0, cov))
+                    if p_raw == p_max and p_raw >= uniform_p * 1.6 and (overlap >= 1 or max_slot_overlap == 0 or p_raw >= 0.45):
+                        score = max(score, min(0.97, 0.68 + 0.28 * p_raw))
+                    elif p_raw >= uniform_p * 1.5 and overlap >= 1:
                         score = max(score, min(0.92, 0.54 + 0.35 * neural_rel))
-                    elif overlap >= 2:
-                        score = max(score, min(0.91, 0.46 + 0.14 * overlap + 0.18 * (neural_rel ** 0.5)))
+                    elif neural_ok and overlap >= 2:
+                        score = max(score, min(0.89, 0.48 + 0.10 * overlap + 0.18 * (neural_rel ** 0.5)))
                     elif overlap >= 1 and neural_rel >= 0.55:
                         score = max(score, min(0.86, 0.52 + 0.24 * neural_rel))
 
@@ -1630,6 +1683,7 @@ def evaluate_taxonomy(
             open_world=open_world,
             folder_compiler_hook=folder_compiler_hook,
             context=context,
+            state=state,
         )
         if extra_questions:
             f_qs.update(extra_questions)

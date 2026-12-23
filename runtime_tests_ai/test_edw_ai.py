@@ -709,15 +709,34 @@ def test_stub_subclause_polarity_generic_medical_stems_and_worker_token_file(tmp
     assert "болезн" not in unrelated_stems
     assert "обмена" in unrelated_stems
 
-    # Secret file support for air-gapped Docker Compose (`worker_token_file`)
+    # Secret file support for air-gapped Docker Compose (`worker_token_file`) in BOTH views and PullWorkerBackend
+    import time
+    from django.core.cache import cache
+    from edw.ai import compiler
+
     secret_file = tmp_path / "s1_worker_token"
     secret_file.write_text("top-secret-stand-token-99\n", encoding="utf-8")
     rf = RequestFactory()
+    cache.set(backends.WORKER_HEARTBEAT_KEY, {"worker": "test-w1", "ts": time.time()}, timeout=60)
     with override_settings(EDW_AI={"enabled": True, "worker_token": "", "worker_token_file": str(secret_file)}):
         ok_req = rf.get("/edw/api/ai/worker/jobs/next/", HTTP_AUTHORIZATION="Bearer top-secret-stand-token-99")
         bad_req = rf.get("/edw/api/ai/worker/jobs/next/", HTTP_AUTHORIZATION="Bearer wrong-token")
         assert _verify_worker_bearer(ok_req) == (True, "")
         assert _verify_worker_bearer(bad_req)[0] is False
+        assert backends.PullWorkerBackend().available() is True
+
+    # Sibling-IDF boilerplate stem stripping removes ubiquitous rubric prefixes across >=5 siblings
+    disc = compiler.compute_discriminative_slot_stems({
+        1: "Редкие наследственные заболевания нервной системы и миопатии",
+        2: "Редкие наследственные заболевания костной системы и остеохондродисплазии",
+        3: "Редкие наследственные заболевания кожи и генодерматозы",
+        4: "Редкие наследственные заболевания сердца и кардиомиопатии",
+        5: "Редкие наследственные заболевания почек и нефропатии",
+        6: "Редкие наследственные заболевания печени и холестаз",
+    })
+    assert "наслед" not in disc[1]
+    assert "заболе" not in disc[1]
+    assert any(w.startswith("миопа") for w in disc[1])
 
     # TLS transport configuration reset
     pull_worker.configure_http_transport(insecure_tls=True, host_header="mdm-stand.test:18181")

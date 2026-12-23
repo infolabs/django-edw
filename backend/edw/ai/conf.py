@@ -112,3 +112,21 @@ def can_user_manage_models(user: Any) -> bool:
     if hook is not None:
         return bool(hook(user))
     return False
+
+
+def resolve_worker_token() -> str:
+    """Resolve `EDW_AI['worker_token']` (string/callable) or `EDW_AI['worker_token_file']`."""
+    raw = ai("worker_token")
+    if callable(raw):
+        return str(raw() or "").strip()
+    expected = str(raw or "").strip()
+    if expected:
+        return expected
+    tok_file = str(ai("worker_token_file") or "").strip()
+    if tok_file:
+        try:
+            with open(tok_file, "r", encoding="utf-8") as fh:
+                return fh.read().strip()
+        except OSError:
+            return ""
+    return ""

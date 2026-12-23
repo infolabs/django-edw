@@ -355,7 +355,7 @@ class PullWorkerBackend(DecisionBackend):
         return hb if isinstance(hb, dict) else None
 
     def available(self) -> bool:
-        if not conf.ai("worker_token") or conf.get_ai_model("job") is None:
+        if not conf.resolve_worker_token() or conf.get_ai_model("job") is None:
             return False
         hb = self.get_heartbeat()
         if not isinstance(hb, dict):
