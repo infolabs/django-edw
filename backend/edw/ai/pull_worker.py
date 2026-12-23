@@ -9,6 +9,7 @@ Self-Healing Auto-Rollback, and isolated GPU background distillation (`kind='dis
 from __future__ import annotations
 
 import argparse
+import gc
 import hashlib
 import json
 import os
@@ -18,6 +19,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import sysconfig
 import threading
 import time
 from typing import Any, Callable
@@ -85,6 +87,67 @@ def _http_json(
         return json.loads(resp.read().decode("utf-8"))
 
 
+def compute_file_sha256(file_path: str) -> str:
+    """Compute SHA-256 of a single model artifact file (`model.safetensors`, `.onnx`, etc.)."""
+    p = Path(file_path)
+    if not p.is_file():
+        raise FileNotFoundError(f"Artifact file not found: {file_path}")
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def verify_safetensors_sha256(ckpt_dir: str, expected_sha256: str = "") -> str:
+    """Verify `<ckpt_dir>/model.safetensors` exists and matches `expected_sha256` or `onnx/manifest.json`."""
+    root = Path(ckpt_dir)
+    st_file = root / "model.safetensors"
+    if not st_file.is_file():
+        raise FileNotFoundError(f"model.safetensors not found in checkpoint directory: {ckpt_dir!r}")
+    exp = (expected_sha256 or "").strip()
+    if not exp:
+        manifest_file = root / "onnx" / "manifest.json"
+        if manifest_file.is_file():
+            manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+            exp = str((((manifest.get("artifacts") or {}).get("safetensors") or {}).get("sha256") or "")).strip()
+    actual = compute_file_sha256(str(st_file))
+    if exp and actual.lower() != exp.lower():
+        raise ValueError(
+            f"safetensors SHA-256 verification failed for {ckpt_dir}: "
+            f"expected {exp[:16]}..., got {actual[:16]}..."
+        )
+    return actual
+
+
+def prepare_torch_cuda_environment(device: str = "cuda") -> Any:
+    """Harden PyTorch 2.12+ CUDA startup on minimal servers and Unified Memory GPUs (e.g. NVIDIA GB10):
+    1. Disable experimental Triton eager overrides on CUDA when `Python.h` is absent so ATen/cuBLAS
+       precompiled kernels run without invoking `gcc` at runtime.
+    2. Pre-retain the primary CUDA context before reading `model.safetensors` into host pages so UMA
+       allocators do not hit `cuDevicePrimaryCtxRetain -> CUDA_ERROR_OUT_OF_MEMORY`.
+    """
+    import torch  # type: ignore
+
+    inc_dir = sysconfig.get_path("include") or ""
+    if not inc_dir or not os.path.isfile(os.path.join(inc_dir, "Python.h")):
+        native_mod = getattr(torch, "_native", None)
+        reg_mod = getattr(native_mod, "registry", None) if native_mod is not None else None
+        dereg = getattr(reg_mod, "deregister_op_overrides", None) if reg_mod is not None else None
+        if callable(dereg):
+            try:
+                dereg(disable_dispatch_keys="CUDA")
+            except TypeError:
+                pass
+
+    if device.startswith("cuda") and torch.cuda.is_available():
+        _ = torch.empty(1, device=device)
+    return torch
+
+
 def compute_onnx_sha256(onnx_path: str) -> str:
     """Compute combined SHA-256 across `<model>.onnx` and optional external `<model>.onnx.data`."""
     h = hashlib.sha256()
@@ -108,9 +171,10 @@ def resolve_hf_onnx_bundle(
     variant: str = "fp32",
     revision: str = "main",
     cache_dir: str = "",
+    include_safetensors: bool = False,
     snapshot_fn: Callable[..., str] | None = None,
 ) -> tuple[str, str, str]:
-    """Download & SHA-256-verify an ONNX System-One checkpoint from Hugging Face Hub."""
+    """Download & SHA-256-verify an ONNX (and optional `model.safetensors`) System-One checkpoint from HF Hub."""
     clean_repo = (repo_id or DEFAULT_HF_REPO).strip()
     norm_variant = (variant or "fp32").strip().lower()
     if norm_variant not in ("fp32", "int8"):
@@ -125,6 +189,8 @@ def resolve_hf_onnx_bundle(
         "onnx/manifest.json",
         onnx_glob,
     ]
+    if include_safetensors:
+        allow_patterns.append("model.safetensors")
 
     if snapshot_fn is None:
         try:
@@ -175,6 +241,8 @@ def resolve_hf_onnx_bundle(
                     f"SHA-256 verification failed for {clean_repo} ({art_key}): "
                     f"expected {expected_sha[:16]}..., got {actual_sha[:16]}..."
                 )
+        if include_safetensors and (snap_dir / "model.safetensors").is_file():
+            verify_safetensors_sha256(str(snap_dir))
 
     version_tag = f"{clean_repo}@{version_str}-{norm_variant}"
     return str(snap_dir), str(onnx_file), version_tag
@@ -333,6 +401,325 @@ class InProcessOnnxRunner:
         }
 
 
+def _apply_agent_dtype_override(agent: Any, torch_mod: Any, dtype_spec: str) -> None:
+    """Optionally override `laya.agent.Agent` autocast precision (`auto` | `bf16` | `fp16` | `fp32`)."""
+    norm = (dtype_spec or "auto").strip().lower()
+    if norm in ("", "auto"):
+        return
+    if norm == "fp32":
+        agent.amp_enabled = False
+        agent.dtype = torch_mod.float32
+    elif norm in ("bf16", "bfloat16"):
+        agent.amp_enabled = True
+        agent.dtype = torch_mod.bfloat16
+    elif norm in ("fp16", "float16"):
+        agent.amp_enabled = True
+        agent.dtype = torch_mod.float16
+    else:
+        raise ValueError(f"Unsupported --dtype {dtype_spec!r}; expected auto, bf16, fp16, or fp32.")
+
+
+class InProcessTorchRunner:
+    """In-process PyTorch (`laya.agent.Agent`) GPU/CPU System-One runner with Double-Buffered Hot-Swap."""
+
+    def __init__(
+        self,
+        ckpt: str,
+        onnx_path: str = "",
+        model: str = DEFAULT_HF_REPO,
+        *,
+        device: str = "cuda",
+        dtype: str = "auto",
+        strict_device: bool = True,
+        max_len: int | None = None,
+        head_max_len: int | None = None,
+        version_tag: str = "",
+        agent_builder: Callable[[str, str, str], Any] | None = None,
+    ):
+        self._lock = threading.RLock()
+        self.ckpt = ckpt
+        self.onnx_path = onnx_path
+        self.device = (device or "cuda").strip().lower()
+        self.dtype = (dtype or "auto").strip().lower()
+        self.strict_device = bool(strict_device)
+        self.max_len = max_len
+        self.head_max_len = head_max_len
+        self._agent_builder = agent_builder
+        self.model = version_tag or model
+        self.active_version_tag = version_tag or model
+        self.generation = 1
+        self.agent, self.warmup_ms = self._build_and_warmup_agent(ckpt)
+
+    def _actual_device_type(self, agent: Any) -> str:
+        dev = getattr(agent, "device", None)
+        dev_type = getattr(dev, "type", None)
+        if isinstance(dev_type, str) and dev_type:
+            return dev_type.lower()
+        if isinstance(dev, str) and dev:
+            return dev.split(":", 1)[0].lower()
+        return self.device.split(":", 1)[0]
+
+    def _build_and_warmup_agent(self, ckpt: str) -> tuple[Any, float]:
+        t0 = time.perf_counter()
+        torch_mod: Any = None
+        if self._agent_builder is not None:
+            new_agent = self._agent_builder(ckpt, self.device, self.dtype)
+        else:
+            verify_safetensors_sha256(ckpt)
+            torch_mod = prepare_torch_cuda_environment(self.device)
+            from laya.agent import Agent  # type: ignore
+
+            new_agent = Agent(ckpt, device=self.device)
+            _apply_agent_dtype_override(new_agent, torch_mod, self.dtype)
+
+        wanted_base = self.device.split(":", 1)[0]
+        actual_base = self._actual_device_type(new_agent)
+        if self.strict_device and wanted_base in ("cuda", "mps") and actual_base != wanted_base:
+            raise RuntimeError(
+                f"Requested device {self.device!r}, but Laya Agent fell back to {actual_base!r} (likely GPU OOM)."
+            )
+
+        new_agent.system_one(
+            {"title": "Warmup", "subtitle": "", "lead": "", "text": "Warmup"},
+            {"w": {"type": "noul", "instructions": "Warmup?"}},
+            max_len=self.max_len,
+            head_max_len=self.head_max_len,
+        )
+        if torch_mod is not None and actual_base == "cuda" and torch_mod.cuda.is_available():
+            torch_mod.cuda.synchronize()
+        warmup_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        return new_agent, warmup_ms
+
+    def hot_swap(
+        self,
+        *,
+        version_tag: str,
+        ckpt_path: str,
+        onnx_path: str = "",
+        expected_sha256: str = "",
+    ) -> dict[str, Any]:
+        """Verify checkpoint/SHA-256, warm up replacement PyTorch Agent, and atomically swap active reference."""
+        clean_tag = (version_tag or "").strip()
+        if not clean_tag:
+            raise ValueError("Empty version_tag for hot_swap")
+        eff_ckpt = (ckpt_path or self.ckpt).strip()
+        eff_onnx = (onnx_path or self.onnx_path).strip()
+        if not eff_ckpt or not os.path.exists(eff_ckpt):
+            raise FileNotFoundError(f"Checkpoint directory missing on worker: {eff_ckpt!r}")
+        if self._agent_builder is None:
+            if expected_sha256 and eff_onnx and os.path.isfile(eff_onnx):
+                actual_onnx_sha = compute_onnx_sha256(eff_onnx)
+                if actual_onnx_sha.lower() != expected_sha256.strip().lower():
+                    raise ValueError(
+                        f"ONNX SHA-256 mismatch for {clean_tag}: "
+                        f"expected {expected_sha256[:16]}..., got {actual_onnx_sha[:16]}..."
+                    )
+            verify_safetensors_sha256(
+                eff_ckpt,
+                expected_sha256=(expected_sha256 if not eff_onnx else ""),
+            )
+        elif expected_sha256 and eff_onnx and os.path.isfile(eff_onnx):
+            actual_onnx_sha = compute_onnx_sha256(eff_onnx)
+            if actual_onnx_sha.lower() != expected_sha256.strip().lower():
+                raise ValueError(
+                    f"ONNX SHA-256 mismatch for {clean_tag}: "
+                    f"expected {expected_sha256[:16]}..., got {actual_onnx_sha[:16]}..."
+                )
+
+        if os.path.abspath(eff_ckpt) == os.path.abspath(self.ckpt) and (
+            not eff_onnx or not self.onnx_path or os.path.abspath(eff_onnx) == os.path.abspath(self.onnx_path)
+        ):
+            with self._lock:
+                self.active_version_tag = clean_tag
+                self.model = clean_tag
+            return {"swapped": True, "adopted_existing": True, "version_tag": clean_tag, "warmup_ms": 0.0}
+
+        staged_agent, warmup_ms = self._build_and_warmup_agent(eff_ckpt)
+        with self._lock:
+            old_agent = self.agent
+            self.agent = staged_agent
+            self.ckpt = eff_ckpt
+            if eff_onnx:
+                self.onnx_path = eff_onnx
+            self.active_version_tag = clean_tag
+            self.model = clean_tag
+            self.generation += 1
+        del old_agent
+        gc.collect()
+        try:
+            import torch  # type: ignore
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
+        return {
+            "swapped": True,
+            "adopted_existing": False,
+            "version_tag": clean_tag,
+            "warmup_ms": warmup_ms,
+            "generation": self.generation,
+        }
+
+    def infer(self, state: Any, questions: dict[str, Any]) -> dict[str, Any]:
+        c_state, c_questions = canonicalize_s1_payload(state, questions)
+        with self._lock:
+            agent = self.agent
+            active_model = self.active_version_tag
+        dev_type = self._actual_device_type(agent)
+        t0 = time.perf_counter()
+        res = agent.system_one(
+            c_state,
+            c_questions,
+            max_len=self.max_len,
+            head_max_len=self.head_max_len,
+        )
+        ms = round((time.perf_counter() - t0) * 1000, 1)
+        answers = res.get("answers", res) if isinstance(res, dict) else {}
+        backend_name = f"laya_worker_{dev_type}" if dev_type in ("cuda", "mps") else "laya_worker_torch"
+        return {
+            "backend": backend_name,
+            "model": active_model,
+            "latency_ms": ms,
+            "answers": answers,
+        }
+
+
+def _torch_cuda_ready() -> tuple[bool, str]:
+    try:
+        import torch  # type: ignore
+
+        if torch.cuda.is_available():
+            return True, str(torch.cuda.get_device_name(0) or "cuda:0")
+    except Exception:
+        pass
+    return False, ""
+
+
+def build_inprocess_runner(
+    ckpt: str,
+    onnx_path: str = "",
+    *,
+    model: str = DEFAULT_HF_REPO,
+    version_tag: str = "",
+    device: str = "auto",
+    dtype: str = "auto",
+    strict_device: bool = False,
+    threads: int = 8,
+    max_len: int | None = None,
+    head_max_len: int | None = None,
+) -> Any:
+    """Construct the best available in-process runner (`InProcessTorchRunner` on CUDA, else `InProcessOnnxRunner`)."""
+    norm_dev = (device or "auto").strip().lower()
+    has_safetensors = bool(ckpt) and os.path.isfile(os.path.join(ckpt, "model.safetensors"))
+    has_onnx = bool(onnx_path) and os.path.isfile(onnx_path)
+
+    if norm_dev == "onnx":
+        if not has_onnx:
+            raise FileNotFoundError(f"--device=onnx requires a valid --onnx-path (got {onnx_path!r})")
+        return InProcessOnnxRunner(
+            ckpt,
+            onnx_path,
+            model=model,
+            threads=threads,
+            max_len=max_len,
+            head_max_len=head_max_len,
+            version_tag=version_tag,
+        )
+
+    if norm_dev == "auto":
+        cuda_ok, gpu_name = _torch_cuda_ready()
+        if cuda_ok and has_safetensors:
+            try:
+                runner = InProcessTorchRunner(
+                    ckpt,
+                    onnx_path=onnx_path,
+                    model=model,
+                    device="cuda",
+                    dtype=dtype,
+                    strict_device=True,
+                    max_len=max_len,
+                    head_max_len=head_max_len,
+                    version_tag=version_tag,
+                )
+                print(
+                    f"[edw-ai-worker] Activated PyTorch CUDA runner on {gpu_name} "
+                    f"(dtype={getattr(runner.agent, 'dtype', dtype)}, warmup={runner.warmup_ms} ms)",
+                    flush=True,
+                )
+                return runner
+            except Exception as exc:
+                if not has_onnx:
+                    raise
+                print(
+                    f"[edw-ai-worker] CUDA initialization failed ({type(exc).__name__}: {exc}); "
+                    f"falling back to ONNX CPU runner.",
+                    flush=True,
+                )
+        if has_onnx:
+            return InProcessOnnxRunner(
+                ckpt,
+                onnx_path,
+                model=model,
+                threads=threads,
+                max_len=max_len,
+                head_max_len=head_max_len,
+                version_tag=version_tag,
+            )
+        if has_safetensors:
+            return InProcessTorchRunner(
+                ckpt,
+                onnx_path=onnx_path,
+                model=model,
+                device="cpu",
+                dtype=dtype,
+                strict_device=False,
+                max_len=max_len,
+                head_max_len=head_max_len,
+                version_tag=version_tag,
+            )
+        raise FileNotFoundError(
+            f"Neither model.safetensors nor valid ONNX file found for ckpt={ckpt!r}, onnx_path={onnx_path!r}"
+        )
+
+    # Explicit `--device cuda|mps|cpu`
+    try:
+        runner = InProcessTorchRunner(
+            ckpt,
+            onnx_path=onnx_path,
+            model=model,
+            device=norm_dev,
+            dtype=dtype,
+            strict_device=True,
+            max_len=max_len,
+            head_max_len=head_max_len,
+            version_tag=version_tag,
+        )
+        print(
+            f"[edw-ai-worker] Activated PyTorch runner (device={norm_dev}, "
+            f"dtype={getattr(runner.agent, 'dtype', dtype)}, warmup={runner.warmup_ms} ms)",
+            flush=True,
+        )
+        return runner
+    except Exception as exc:
+        if strict_device or not has_onnx:
+            raise
+        print(
+            f"[edw-ai-worker] PyTorch {norm_dev} initialization failed ({type(exc).__name__}: {exc}); "
+            f"falling back to ONNX CPU runner.",
+            flush=True,
+        )
+        return InProcessOnnxRunner(
+            ckpt,
+            onnx_path,
+            model=model,
+            threads=threads,
+            max_len=max_len,
+            head_max_len=head_max_len,
+            version_tag=version_tag,
+        )
+
+
 class DistillationSubprocessManager:
     """Non-blocking background trainer launcher so live CPU ONNX inference never stalls during GPU training."""
 
@@ -385,14 +772,15 @@ def _sync_desired_model(
         return
     d_tag = str(desired.get("version_tag") or "").strip()
     d_onnx = str(desired.get("onnx_path") or "").strip()
-    if not d_tag or not d_onnx:
+    d_ckpt = str(desired.get("ckpt_path") or "").strip()
+    is_torch_runner = isinstance(runner, InProcessTorchRunner)
+    if not d_tag or (not d_onnx and not (is_torch_runner and d_ckpt)):
         return
     if d_tag == getattr(runner, "active_version_tag", ""):
         return
     if failed_versions is not None and d_tag in failed_versions:
         return
 
-    d_ckpt = str(desired.get("ckpt_path") or "").strip()
     d_sha = str(desired.get("sha256") or "").strip()
     health_path = "/models/report-health/" if ai_base.endswith("/api/publisher/ai") else "/worker/models/report-health/"
     try:
@@ -572,8 +960,25 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("EDW_AI_SITES_FILE") or os.environ.get("EDW_PUBLISHER_SITES_FILE", ""),
     )
     p.add_argument("--laya-url", default=os.environ.get("LAYA_URL", "http://127.0.0.1:8911"))
+    p.add_argument("--ckpt", default=os.environ.get("LAYA_CKPT", ""))
     p.add_argument("--onnx-ckpt", default="")
     p.add_argument("--onnx-path", default="")
+    p.add_argument(
+        "--device",
+        choices=("auto", "cuda", "mps", "cpu", "onnx"),
+        default=os.environ.get("LAYA_DEVICE", "auto"),
+    )
+    p.add_argument(
+        "--dtype",
+        choices=("auto", "bf16", "fp16", "fp32"),
+        default=os.environ.get("LAYA_DTYPE", "auto"),
+    )
+    p.add_argument(
+        "--strict-device",
+        action="store_true",
+        default=str(os.environ.get("LAYA_STRICT_DEVICE", "")).lower() in ("1", "true", "yes"),
+    )
+    p.add_argument("--threads", type=int, default=int(os.environ.get("LAYA_THREADS", "8") or "8"))
     p.add_argument("--hf-repo", default=os.environ.get("LAYA_HF_REPO", ""))
     p.add_argument(
         "--hf-onnx-variant",
@@ -611,17 +1016,39 @@ def main(argv: list[str] | None = None) -> int:
     if not targets:
         raise SystemExit("error: --token / AI_WORKER_TOKEN or --sites-file is required")
 
-    if args.onnx_ckpt and args.onnx_path:
-        runner: Any = InProcessOnnxRunner(args.onnx_ckpt, args.onnx_path, model=args.model)
+    eff_ckpt = (args.ckpt or args.onnx_ckpt or "").strip()
+    if eff_ckpt and (args.onnx_path or args.device != "onnx"):
+        runner: Any = build_inprocess_runner(
+            eff_ckpt,
+            args.onnx_path,
+            model=args.model,
+            device=args.device,
+            dtype=args.dtype,
+            strict_device=bool(args.strict_device),
+            threads=args.threads,
+        )
     elif args.hf_repo:
+        want_st = args.device in ("cuda", "mps", "cpu") or (args.device == "auto" and _torch_cuda_ready()[0])
         ckpt_dir, onnx_file, ver_tag = resolve_hf_onnx_bundle(
             args.hf_repo,
             variant=args.hf_onnx_variant,
             revision=args.hf_revision,
             cache_dir=args.hf_cache_dir,
+            include_safetensors=want_st,
         )
-        print(f"[edw-ai-worker] Resolved HF ONNX bundle -> {ver_tag}", flush=True)
-        runner = InProcessOnnxRunner(ckpt_dir, onnx_file, model=args.model, version_tag=ver_tag)
+        if want_st and args.device in ("auto", "cuda") and ver_tag.endswith(f"-{args.hf_onnx_variant}"):
+            ver_tag = ver_tag[: -len(f"-{args.hf_onnx_variant}")] + "-cuda"
+        print(f"[edw-ai-worker] Resolved HF bundle -> {ver_tag}", flush=True)
+        runner = build_inprocess_runner(
+            ckpt_dir,
+            onnx_file,
+            model=args.model,
+            version_tag=ver_tag,
+            device=args.device,
+            dtype=args.dtype,
+            strict_device=bool(args.strict_device),
+            threads=args.threads,
+        )
     else:
         runner = SidecarRunner(args.laya_url, model=args.model)
 

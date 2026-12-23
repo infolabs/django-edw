@@ -166,6 +166,82 @@ class LayaOnnxBackend(DecisionBackend):
         )
 
 
+class LayaTorchBackend(DecisionBackend):
+    """In-process PyTorch `laya.agent.Agent` (CUDA / MPS / CPU) with atomic hot-reload."""
+
+    key = "laya_torch"
+    _lock = threading.RLock()
+    _agent: Any = None
+    _loaded_sig: tuple[str, str, float] | None = None
+    _generation: int = 0
+    _agent_factory: Callable[..., Any] | None = None
+
+    @classmethod
+    def _build_torch_agent(cls, ckpt: str, device: str) -> Any:
+        if cls._agent_factory is not None:
+            return cls._agent_factory(ckpt, device=device)
+        from .pull_worker import prepare_torch_cuda_environment
+
+        prepare_torch_cuda_environment(device)
+        from laya.agent import Agent  # type: ignore
+
+        return Agent(ckpt, device=device)
+
+    @classmethod
+    def reload_model(cls, *, ckpt: str | None = None, device: str | None = None) -> dict[str, Any]:
+        eff_ckpt = ckpt if ckpt is not None else str(conf.ai("laya_ckpt") or conf.ai("laya_onnx_ckpt") or "")
+        eff_dev = device if device is not None else str(conf.ai("laya_device") or "cuda")
+        st_path = os.path.join(eff_ckpt, "model.safetensors")
+        if not eff_ckpt or not os.path.isfile(st_path):
+            raise FileNotFoundError(f"model.safetensors не найден в чекпоинте: {eff_ckpt!r}")
+        mtime = os.path.getmtime(st_path)
+        new_agent = cls._build_torch_agent(eff_ckpt, eff_dev)
+        with cls._lock:
+            cls._agent = new_agent
+            cls._loaded_sig = (eff_ckpt, eff_dev, mtime)
+            cls._generation += 1
+            gen = cls._generation
+        return {"generation": gen, "ckpt": eff_ckpt, "device": eff_dev, "mtime": mtime}
+
+    def _get_agent(self):
+        eff_ckpt = str(conf.ai("laya_ckpt") or conf.ai("laya_onnx_ckpt") or "")
+        eff_dev = str(conf.ai("laya_device") or "cuda")
+        st_path = os.path.join(eff_ckpt, "model.safetensors")
+        mtime = os.path.getmtime(st_path) if (eff_ckpt and os.path.isfile(st_path)) else 0.0
+        sig = (eff_ckpt, eff_dev, mtime)
+        agent = LayaTorchBackend._agent
+        if agent is not None and LayaTorchBackend._loaded_sig == sig:
+            return agent
+        with LayaTorchBackend._lock:
+            if LayaTorchBackend._agent is not None and LayaTorchBackend._loaded_sig == sig:
+                return LayaTorchBackend._agent
+            LayaTorchBackend.reload_model(ckpt=eff_ckpt, device=eff_dev)
+            return LayaTorchBackend._agent
+
+    def available(self) -> bool:
+        eff_ckpt = str(conf.ai("laya_ckpt") or conf.ai("laya_onnx_ckpt") or "")
+        if not eff_ckpt or not os.path.isfile(os.path.join(eff_ckpt, "model.safetensors")):
+            return False
+        try:
+            import torch  # type: ignore  # noqa: F401
+        except ImportError:
+            return False
+        return True
+
+    def decide(self, state: Any, questions: dict[str, Question]) -> DecisionResult:
+        agent = self._get_agent()
+        with Timer() as t:
+            data = agent.system_one(state, {k: q.as_payload() for k, q in questions.items()})
+        answers = data.get("answers", data) if isinstance(data, dict) else {}
+        return DecisionResult(
+            backend=self.key,
+            model=str(conf.ai("laya_model") or ""),
+            latency_ms=t.ms,
+            raw={"generation": LayaTorchBackend._generation},
+            answers={k: Answer.from_payload(v) for k, v in answers.items()},
+        )
+
+
 class JevBackend(DecisionBackend):
     """TypeSafe AI Jev teacher backend through optional `typesafe_sdk` (`django-edw[jev]`)."""
 
@@ -383,6 +459,7 @@ class PullWorkerBackend(DecisionBackend):
                 raise RuntimeError("В БД нет ни одной сущности Entity для привязки AIJob")
 
         wait_timeout = float(conf.ai("pull_worker_wait_timeout") or 4.5)
+        poll_sleep = max(0.01, float(conf.ai("pull_worker_poll_interval") or 0.025))
         job = Job.objects.create(
             entity_id=anchor_id,
             kind="sync_decide",
@@ -410,7 +487,7 @@ class PullWorkerBackend(DecisionBackend):
                         break
                     if st == "failed":
                         raise RuntimeError(f"pull-worker ошибка: {row.get('error') or 'unknown'}")
-                    time.sleep(0.08)
+                    time.sleep(poll_sleep)
             if done_row is None:
                 raise TimeoutError(f"pull-worker не ответил за {wait_timeout:.1f} с")
             rd = (done_row.get("result") or {}).get("raw_decision") or {}
@@ -437,7 +514,8 @@ class PullWorkerBackend(DecisionBackend):
 
 
 BACKENDS: dict[str, type[DecisionBackend]] = {
-    cls.key: cls for cls in (LayaHttpBackend, LayaOnnxBackend, PullWorkerBackend, JevBackend, StubBackend)
+    cls.key: cls
+    for cls in (LayaHttpBackend, LayaTorchBackend, LayaOnnxBackend, PullWorkerBackend, JevBackend, StubBackend)
 }
 
 

@@ -153,7 +153,7 @@ def analyze_state(
             log.warning("EDW_AI routing_resolver error: %s", exc)
 
     worker_name = ""
-    if ev["backend"] in ("laya_worker_onnx", "laya_worker", "pull_worker"):
+    if str(ev["backend"]).startswith("laya_worker") or ev["backend"] == "pull_worker":
         hb = cache.get(backends.WORKER_HEARTBEAT_KEY)
         if isinstance(hb, dict) and hb.get("worker"):
             worker_name = str(hb["worker"])

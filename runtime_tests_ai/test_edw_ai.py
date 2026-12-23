@@ -9,7 +9,7 @@ from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.test import Client, override_settings
 
-from edw.ai import compiler, dataset, pull_worker, registry, scrubbers, service
+from edw.ai import backends, compiler, dataset, pull_worker, registry, scrubbers, service
 from edw.ai.protocol import Answer, DecisionResult
 from edw_ai_app.models import AIDecisionTrace, AIEntity, AIJob, AIModelArtifact, Term
 
@@ -804,3 +804,99 @@ def test_root_skip_policy_neural_vs_lexical_fields_and_job_retention_purge():
     pull_worker.configure_http_transport()
     assert pull_worker._SSL_CONTEXT is None
     assert pull_worker._HOST_HEADER == ""
+
+
+def test_torch_cuda_runner_safetensors_verification_hot_swap_and_onnx_fallback(tmp_path: Path, monkeypatch):
+    import json
+
+    ckpt_v1 = tmp_path / "ckpt_v1"
+    ckpt_v2 = tmp_path / "ckpt_v2"
+    for ck, payload in ((ckpt_v1, b"safetensors-v1"), (ckpt_v2, b"safetensors-v2")):
+        (ck / "onnx").mkdir(parents=True)
+        st = ck / "model.safetensors"
+        st.write_bytes(payload)
+        st_sha = pull_worker.compute_file_sha256(str(st))
+        (ck / "onnx" / "manifest.json").write_text(
+            json.dumps({"version": "0.4.1", "artifacts": {"safetensors": {"sha256": st_sha}}}),
+            encoding="utf-8",
+        )
+
+    assert pull_worker.verify_safetensors_sha256(str(ckpt_v1)) == pull_worker.compute_file_sha256(
+        str(ckpt_v1 / "model.safetensors")
+    )
+    with pytest.raises(ValueError):
+        pull_worker.verify_safetensors_sha256(str(ckpt_v1), expected_sha256="0" * 64)
+
+    class _FakeTorchAgent:
+        def __init__(self, dev_type: str):
+            self.device = dev_type
+            self.dtype = "bfloat16"
+
+        def system_one(self, state, questions, max_len=None, head_max_len=None):
+            out = {}
+            for k, q in questions.items():
+                if q["type"] == "noul":
+                    out[k] = {"type": "noul", "noul": 0.92}
+                elif q["type"] == "choice":
+                    opt = next(iter(q["criteria"].keys()))
+                    out[k] = {"type": "choice", "choice": opt, "confidence": 0.94, "probabilities": {opt: 0.94}}
+            return {"answers": out}
+
+    runner = pull_worker.InProcessTorchRunner(
+        str(ckpt_v1),
+        device="cuda",
+        dtype="bf16",
+        version_tag="s1-cuda-v1",
+        agent_builder=lambda ck, dv, dt: _FakeTorchAgent("cuda"),
+    )
+    res = runner.infer(
+        {"title": "T", "text": "X"},
+        {"q": {"type": "choice", "instructions": "Q?", "criteria": {"a": "A", "b": "B"}}},
+    )
+    assert res["backend"] == "laya_worker_cuda"
+    assert res["model"] == "s1-cuda-v1"
+    assert res["answers"]["q"]["choice"] == "a"
+
+    # Silent device downgrade from `cuda` to `cpu` when `strict_device=True` raises cleanly
+    with pytest.raises(RuntimeError):
+        pull_worker.InProcessTorchRunner(
+            str(ckpt_v1),
+            device="cuda",
+            strict_device=True,
+            agent_builder=lambda ck, dv, dt: _FakeTorchAgent("cpu"),
+        )
+
+    # Double-buffered hot_swap to ckpt_v2
+    swap = runner.hot_swap(version_tag="s1-cuda-v2", ckpt_path=str(ckpt_v2))
+    assert swap["swapped"] is True and swap["adopted_existing"] is False
+    assert runner.active_version_tag == "s1-cuda-v2"
+    assert runner.generation == 2
+
+    # `build_inprocess_runner(device="auto")` falls back cleanly to `InProcessOnnxRunner` if CUDA init fails
+    onnx_f = ckpt_v1 / "onnx" / "laya_s1_fp32.onnx"
+    onnx_f.write_bytes(b"onnx-fallback-weights")
+    monkeypatch.setattr(pull_worker, "_torch_cuda_ready", lambda: (True, "NVIDIA GB10"))
+
+    def _boom_torch(*args, **kwargs):
+        raise RuntimeError("Simulated CUDA OOM")
+
+    class _StubOnnxRunner:
+        def __init__(self, ckpt, onnx_path, **kwargs):
+            self.ckpt = ckpt
+            self.onnx_path = onnx_path
+            self.backend = "laya_worker_onnx"
+
+    monkeypatch.setattr(pull_worker, "InProcessTorchRunner", _boom_torch)
+    monkeypatch.setattr(pull_worker, "InProcessOnnxRunner", _StubOnnxRunner)
+    fb = pull_worker.build_inprocess_runner(str(ckpt_v1), str(onnx_f), device="auto")
+    assert isinstance(fb, _StubOnnxRunner)
+
+    # `LayaTorchBackend` in-process backend contract
+    monkeypatch.setattr(backends.LayaTorchBackend, "_agent_factory", lambda ck, device="cuda": _FakeTorchAgent(device))
+    with override_settings(EDW_AI={"enabled": True, "laya_ckpt": str(ckpt_v1), "laya_device": "cpu", "laya_model": "s1-local"}):
+        tb = backends.build("laya_torch")
+        from edw.ai.protocol import Question
+
+        d_res = tb.decide({"title": "T", "text": "X"}, {"q": Question(type="noul", instructions="Ok?")})
+        assert d_res.backend == "laya_torch"
+        assert d_res.answers["q"].noul == 0.92
