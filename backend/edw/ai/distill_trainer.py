@@ -19,14 +19,29 @@ import socket
 import time
 from typing import Any
 
-from .pull_worker import (
-    _http_json,
-    compute_file_sha256,
-    compute_onnx_sha256,
-    configure_http_transport,
-    prepare_torch_cuda_environment,
-    resolve_ai_api_base,
-)
+if __package__:
+    from .pull_worker import (
+        _http_json,
+        compute_file_sha256,
+        compute_onnx_sha256,
+        configure_http_transport,
+        prepare_torch_cuda_environment,
+        resolve_ai_api_base,
+    )
+else:
+    import sys as _sys
+
+    _pkg_root = str(Path(__file__).resolve().parents[2])
+    if _pkg_root not in _sys.path:
+        _sys.path.insert(0, _pkg_root)
+    from edw.ai.pull_worker import (
+        _http_json,
+        compute_file_sha256,
+        compute_onnx_sha256,
+        configure_http_transport,
+        prepare_torch_cuda_environment,
+        resolve_ai_api_base,
+    )
 
 INPUTS = ["input_ids", "attention_mask", "marker_pos", "marker_mask", "qtype"]
 CLINICAL_POLARITY_OPTIONS = ("present", "absent", "family_or_history", "not_applicable")

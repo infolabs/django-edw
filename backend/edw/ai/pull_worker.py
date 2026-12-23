@@ -745,6 +745,10 @@ class DistillationSubprocessManager:
             raise FileNotFoundError(f"Distillation trainer script not found: {self.trainer_script}")
         env = dict(os.environ)
         env["AI_WORKER_TOKEN"] = token
+        pkg_root = str(Path(__file__).resolve().parents[2])
+        cur_pp = env.get("PYTHONPATH", "")
+        if pkg_root not in cur_pp.split(os.pathsep):
+            env["PYTHONPATH"] = f"{pkg_root}{os.pathsep}{cur_pp}" if cur_pp else pkg_root
         cmd = [
             sys.executable,
             self.trainer_script,
