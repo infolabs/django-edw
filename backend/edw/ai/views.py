@@ -383,7 +383,7 @@ def worker_distill_bundle_view(request: HttpRequest) -> JsonResponse:
     if not ok:
         return JsonResponse({"error": err}, status=401)
     _record_heartbeat(request)
-    limit = max(1, min(int(request.GET.get("limit") or 2000), 5000))
+    limit = max(1, min(int(request.GET.get("limit") or 5000), 20000))
     all_bundle = dataset.export_training_dataset(limit=limit, only_paired_or_gold=True)
     gold_bundle = dataset.export_training_dataset(limit=limit, only_gold=True)
     return JsonResponse({

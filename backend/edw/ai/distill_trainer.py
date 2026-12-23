@@ -20,6 +20,7 @@ import time
 from typing import Any
 
 if __package__:
+    from .protocol import canonicalize_s1_payload
     from .pull_worker import (
         _http_json,
         compute_file_sha256,
@@ -34,6 +35,7 @@ else:
     _pkg_root = str(Path(__file__).resolve().parents[2])
     if _pkg_root not in _sys.path:
         _sys.path.insert(0, _pkg_root)
+    from edw.ai.protocol import canonicalize_s1_payload
     from edw.ai.pull_worker import (
         _http_json,
         compute_file_sha256,
@@ -145,12 +147,12 @@ def sample_experience_replay(
     replay_tracks: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Sample experience-replay mix honoring declarative `replay_tracks` shares."""
-    import numpy as np
+    import random
 
     if len(train_pool) <= limit:
         return list(train_pool)
 
-    rng = np.random.default_rng(seed)
+    rng = random.Random(seed)
     by_track: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in train_pool:
         by_track[str(r.get("track") or "default")].append(r)
@@ -167,16 +169,60 @@ def sample_experience_replay(
         pinned_tracks.add(t_name)
         pool = by_track[t_name]
         quota = min(len(pool), max(1, int(round(limit * min(0.85, share)))))
-        idxs = rng.choice(len(pool), size=quota, replace=False)
-        sampled.extend(pool[int(i)] for i in sorted(idxs))
+        idxs = sorted(rng.sample(range(len(pool)), quota))
+        sampled.extend(pool[int(i)] for i in idxs)
 
     other_pool = [r for r in train_pool if str(r.get("track") or "default") not in pinned_tracks]
     rem = max(0, limit - len(sampled))
     if rem > 0 and other_pool:
         take = min(len(other_pool), rem)
-        idxs = rng.choice(len(other_pool), size=take, replace=False)
-        sampled.extend(other_pool[int(i)] for i in sorted(idxs))
+        idxs = sorted(rng.sample(range(len(other_pool)), take))
+        sampled.extend(other_pool[int(i)] for i in idxs)
     return sampled
+
+
+def prepare_distillation_splits(
+    portal_records: list[dict[str, Any]],
+    replay_records: list[dict[str, Any]],
+    *,
+    train_only_replay: bool = False,
+    replay_limit: int = 720,
+    replay_tracks: list[dict[str, Any]] | None = None,
+    seed: int = 42,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], bool]:
+    """Prepare `(portal_train, replay_sample, held_out_test, held_out_is_pure_portal_gold)`.
+
+    When `train_only_replay=True` and `portal_records` is non-empty, `held_out_test` is carved
+    exclusively from real `portal_records` via entity-disjoint `stratified_split`, while synthetic
+    or external `replay_records` stay 100% in training so `RegressionGate` can never be gamed on
+    template patterns and `portal_gold` evaluation has zero train-to-test leakage.
+    """
+    if replay_records and not (train_only_replay and portal_records):
+        replay_train, held_out_test = stratified_split(replay_records)
+        replay_sample = sample_experience_replay(
+            replay_train,
+            limit=replay_limit,
+            seed=seed,
+            replay_tracks=replay_tracks,
+        )
+        return list(portal_records), replay_sample, held_out_test, False
+
+    if portal_records:
+        portal_train, held_out_test = stratified_split(portal_records)
+    else:
+        portal_train, held_out_test = [], []
+
+    replay_sample = (
+        sample_experience_replay(
+            replay_records,
+            limit=replay_limit,
+            seed=seed,
+            replay_tracks=replay_tracks,
+        )
+        if replay_records
+        else []
+    )
+    return portal_train, replay_sample, held_out_test, bool(portal_records)
 
 
 def build_items(
@@ -192,8 +238,7 @@ def build_items(
 
     items = []
     for rec in records:
-        state = rec["anchor"]
-        qmap = rec["questions"]
+        state, qmap = canonicalize_s1_payload(rec["anchor"], rec["questions"])
         tmap = rec["question_targets"]
         track = str(rec.get("track") or "taxonomy_core")
         for qkey, qt in tmap.items():
@@ -201,16 +246,35 @@ def build_items(
             if not qdef:
                 continue
             q_cp = dict(qdef)
-            q_cp.pop("option_order", None)
             q_int = ONNXAgent._to_internal(q_cp)
             seq, markers = build_sequence(tok, state, q_int, max_len=max_len, head_max_len=head_max_len)
             raw_target = [float(x) for x in qt["target"]]
+            lbl = int(qt["label"])
+            gold_labels = [int(x) for x in qt["gold_labels"]] if isinstance(qt.get("gold_labels"), list) else None
+            q_opts = qt.get("options") if isinstance(qt.get("options"), list) else None
+
+            # Guarantee 1:1 alignment between marker index (`q_cp["criteria"]`) and target index (`qt["options"]`)
+            if (
+                q_int["t"] == "choice"
+                and isinstance(q_cp.get("criteria"), dict)
+                and q_opts is not None
+                and len(q_opts) == len(raw_target)
+            ):
+                canon_opts = list(q_cp["criteria"].keys())
+                if [str(o) for o in q_opts] != [str(o) for o in canon_opts] and set(map(str, q_opts)) == set(map(str, canon_opts)):
+                    src_idx = {str(o): i for i, o in enumerate(q_opts)}
+                    raw_target = [raw_target[src_idx[str(co)]] for co in canon_opts]
+                    lbl_key = str(q_opts[lbl]) if 0 <= lbl < len(q_opts) else str(canon_opts[0])
+                    lbl = [str(co) for co in canon_opts].index(lbl_key)
+                    if gold_labels is not None:
+                        gold_keys = {str(q_opts[g]) for g in gold_labels if 0 <= g < len(q_opts)}
+                        gold_labels = [i for i, co in enumerate(canon_opts) if str(co) in gold_keys]
+                    q_opts = canon_opts
+
             if len(markers) != len(render_options(q_int)) or len(raw_target) != len(markers):
                 continue
-            lbl = int(qt["label"])
             base_w = float(qt.get("weight", 1.0))
             is_multi_hot = bool(qt.get("multi_hot"))
-            gold_labels = [int(x) for x in qt["gold_labels"]] if isinstance(qt.get("gold_labels"), list) else None
 
             if q_int["t"] == "noul":
                 if lbl == 1:
@@ -226,8 +290,10 @@ def build_items(
                     target = [v / s_norm for v in raw_target]
                     weight = 1.7 * max(0.6, min(2.2, base_w))
                 else:
+                    smooth_eps = 0.09
                     sharp = [
-                        0.92 * (1.0 if idx == lbl else 0.0) + 0.08 * float(raw_target[idx])
+                        (1.0 - smooth_eps) * (0.92 * (1.0 if idx == lbl else 0.0) + 0.08 * float(raw_target[idx]))
+                        + (smooth_eps / max(1, k_opts))
                         for idx in range(k_opts)
                     ]
                     s_norm = sum(sharp) or 1.0
@@ -238,7 +304,7 @@ def build_items(
                 target = [v / s_norm for v in raw_target]
                 weight = 1.0
 
-            q_opts = qt.get("options") if isinstance(qt.get("options"), list) else None
+            q_opts = q_opts if isinstance(q_opts, list) else (qt.get("options") if isinstance(qt.get("options"), list) else None)
             is_clin_pol = bool(
                 q_int["t"] == "choice"
                 and q_opts is not None
@@ -271,7 +337,10 @@ def balance_clinical_polarity_train_items(
     items: list[dict[str, Any]],
     *,
     max_majority_per_entity_track: int = 2,
+    max_doc_present_per_entity: int | None = None,
+    max_not_applicable_per_entity: int | None = None,
     max_minority_oversample: int = 12,
+    minority_target_ratio: float = 0.75,
     seed: int = 42,
 ) -> list[dict[str, Any]]:
     """Balance 4-class clinical HPO polarity items in the training split only.
@@ -300,27 +369,45 @@ def balance_clinical_polarity_train_items(
             key = (int(it.get("entity_id") or 0), lbl)
             maj_buckets[key].append(it)
 
+    na_cap = max_majority_per_entity_track if max_not_applicable_per_entity is None else max(1, int(max_not_applicable_per_entity))
     kept_by_cls: dict[int, list[dict[str, Any]]] = {0: [], 1: list(min_by_cls[1]), 2: list(min_by_cls[2]), 3: []}
     for (_eid, lbl), bucket in sorted(maj_buckets.items()):
-        if len(bucket) <= max_majority_per_entity_track:
+        if lbl == 0 and max_doc_present_per_entity is not None:
+            win_sub = [x for x in bucket if "span_polarity" in str(x.get("track") or "")]
+            doc_sub = [x for x in bucket if "span_polarity" not in str(x.get("track") or "")]
+            if len(win_sub) <= max_majority_per_entity_track:
+                kept_by_cls[0].extend(win_sub)
+            else:
+                idxs_w = sorted(rng.sample(range(len(win_sub)), max_majority_per_entity_track))
+                kept_by_cls[0].extend(win_sub[i] for i in idxs_w)
+            doc_cap = max(1, int(max_doc_present_per_entity))
+            if len(doc_sub) <= doc_cap:
+                kept_by_cls[0].extend(doc_sub)
+            else:
+                idxs_d = sorted(rng.sample(range(len(doc_sub)), doc_cap))
+                kept_by_cls[0].extend(doc_sub[i] for i in idxs_d)
+            continue
+        cls_cap = na_cap if lbl == 3 else max_majority_per_entity_track
+        if len(bucket) <= cls_cap:
             kept_by_cls[lbl].extend(bucket)
         else:
             # Prefer keeping at least one window item and one document item when both exist on the entity
             win_sub = [x for x in bucket if "span_polarity" in str(x.get("track") or "")]
             doc_sub = [x for x in bucket if "span_polarity" not in str(x.get("track") or "")]
-            if win_sub and doc_sub and max_majority_per_entity_track >= 2:
+            if win_sub and doc_sub and cls_cap >= 2:
                 picked = [rng.choice(win_sub), rng.choice(doc_sub)]
                 rem_pool = [x for x in bucket if x is not picked[0] and x is not picked[1]]
-                need_more = max_majority_per_entity_track - 2
+                need_more = cls_cap - 2
                 if need_more > 0 and rem_pool:
                     picked.extend(rng.sample(rem_pool, min(need_more, len(rem_pool))))
                 kept_by_cls[lbl].extend(picked)
             else:
-                idxs = sorted(rng.sample(range(len(bucket)), max_majority_per_entity_track))
+                idxs = sorted(rng.sample(range(len(bucket)), cls_cap))
                 kept_by_cls[lbl].extend(bucket[i] for i in idxs)
 
     maj_ref = max(len(kept_by_cls[0]), len(kept_by_cls[3]), 1)
-    target_min = max(1, int(round(0.75 * maj_ref)))
+    eff_ratio = max(0.05, min(float(minority_target_ratio), 1.25))
+    target_min = max(1, int(round(eff_ratio * maj_ref)))
 
     balanced_clin: list[dict[str, Any]] = list(kept_by_cls[0]) + list(kept_by_cls[3])
     for c_lbl in (1, 2):
@@ -654,8 +741,9 @@ def benchmark_onnx_cpu(ckpt_dir: str, onnx_path: str, test_recs: list[dict[str, 
     sample_recs = test_recs[:30]
     lats: list[float] = []
     for rec in sample_recs:
+        c_state, c_qmap = canonicalize_s1_payload(rec["anchor"], rec["questions"])
         t0 = time.perf_counter()
-        agent.system_one(rec["anchor"], rec["questions"], max_len=384, head_max_len=144)
+        agent.system_one(c_state, c_qmap, max_len=384, head_max_len=144)
         lats.append((time.perf_counter() - t0) * 1000.0)
     arr = np.array(lats) if lats else np.array([0.0])
     return {
@@ -675,15 +763,11 @@ def benchmark_torch_gpu(
     sample_recs = test_recs[:30]
     lats: list[float] = []
     for rec in sample_recs:
-        q_pub_map: dict[str, dict[str, Any]] = {}
-        for qk, qdef in (rec.get("questions") or {}).items():
-            q_cp = dict(qdef)
-            q_cp.pop("option_order", None)
-            q_pub_map[qk] = q_cp
+        c_state, q_pub_map = canonicalize_s1_payload(rec["anchor"], rec.get("questions") or {})
         if not q_pub_map:
             continue
         t0 = time.perf_counter()
-        agent.system_one(rec["anchor"], q_pub_map, max_len=max_len, head_max_len=head_max_len)
+        agent.system_one(c_state, q_pub_map, max_len=max_len, head_max_len=head_max_len)
         lats.append((time.perf_counter() - t0) * 1000.0)
     ordered = sorted(lats) if lats else [0.0]
 
@@ -769,10 +853,11 @@ def run_distillation(args: argparse.Namespace) -> int:
                 f"Недостаточно свободной VRAM: свободно {free_gb:.2f} ГБ < {args.min_free_vram_gb:.2f} ГБ (всего {total_gb:.1f} ГБ)."
             )
 
+        bundle_limit = max(500, int(job_payload.get("bundle_limit") or getattr(args, "bundle_limit", 10000) or 10000))
         bundle = _http_json(
-            f"{ai_base}{bundle_path}?limit=3000",
+            f"{ai_base}{bundle_path}?limit={bundle_limit}",
             headers=auth_headers,
-            timeout=60.0,
+            timeout=90.0,
         )
         portal_records = list(bundle.get("records") or [])
         gold_records = list(bundle.get("gold_records") or [])
@@ -785,21 +870,19 @@ def run_distillation(args: argparse.Namespace) -> int:
         if not Path(base_ckpt).is_dir():
             return _report_failure(f"Базовый чекпоинт не найден на воркере: {base_ckpt}")
 
-        replay_sample: list[dict[str, Any]] = []
-        held_out_test: list[dict[str, Any]] = []
-        if args.replay_dataset and Path(args.replay_dataset).is_file():
-            all_replay = load_records(args.replay_dataset)
-            replay_train, held_out_test = stratified_split(all_replay)
-            replay_limit = int(job_payload.get("replay_limit") or args.replay_limit)
-            replay_tracks = job_payload.get("replay_tracks") if isinstance(job_payload.get("replay_tracks"), list) else None
-            replay_sample = sample_experience_replay(
-                replay_train,
-                limit=replay_limit,
-                seed=42,
-                replay_tracks=replay_tracks,
-            )
-        elif portal_records:
-            portal_records, held_out_test = stratified_split(portal_records)
+        replay_path_str = str(job_payload.get("replay_dataset") or args.replay_dataset or "").strip()
+        train_only_replay = bool(getattr(args, "train_only_replay", False) or job_payload.get("train_only_replay"))
+        replay_limit = int(job_payload.get("replay_limit") or args.replay_limit)
+        replay_tracks = job_payload.get("replay_tracks") if isinstance(job_payload.get("replay_tracks"), list) else None
+        all_replay = load_records(replay_path_str) if (replay_path_str and Path(replay_path_str).is_file()) else []
+        portal_records, replay_sample, held_out_test, held_out_is_pure_portal_gold = prepare_distillation_splits(
+            portal_records,
+            all_replay,
+            train_only_replay=train_only_replay,
+            replay_limit=replay_limit,
+            replay_tracks=replay_tracks,
+            seed=42,
+        )
 
         epochs = max(1, min(int(job_payload.get("epochs") or args.epochs), 6))
         eff_max_len = int(job_payload.get("max_len") or getattr(args, "max_len", 1024) or 1024)
@@ -817,18 +900,44 @@ def run_distillation(args: argparse.Namespace) -> int:
         pad_id = tok.pad_token_id
         model = agent.model
 
-        replay_items = build_items(tok, replay_sample, max_len=eff_max_len, head_max_len=eff_head_max_len, weight_multiplier=1.0)
+        replay_weight = float(job_payload.get("replay_weight_multiplier") or 1.0)
+        replay_items = build_items(
+            tok,
+            replay_sample,
+            max_len=eff_max_len,
+            head_max_len=eff_head_max_len,
+            weight_multiplier=replay_weight,
+        )
+        default_portal_w = 1.8 if (replay_items and train_only_replay) else (3.2 if replay_items else 1.0)
+        portal_weight = float(job_payload.get("portal_weight_multiplier") or default_portal_w)
         portal_train_items = build_items(
             tok,
             portal_records,
             max_len=eff_max_len,
             head_max_len=eff_head_max_len,
-            weight_multiplier=3.2 if replay_items else 1.0,
+            weight_multiplier=portal_weight,
         )
-        portal_train_items = balance_clinical_polarity_train_items(portal_train_items)
-        eval_gold_records = held_out_test if (not replay_sample and held_out_test) else gold_records
+        raw_na_cap = job_payload.get("max_not_applicable_per_entity")
+        raw_doc_pres_cap = job_payload.get("max_doc_present_per_entity")
+        portal_train_items = balance_clinical_polarity_train_items(
+            portal_train_items,
+            max_majority_per_entity_track=int(job_payload.get("max_majority_per_entity_track") or 2),
+            max_doc_present_per_entity=(int(raw_doc_pres_cap) if raw_doc_pres_cap is not None else (5 if train_only_replay else None)),
+            max_not_applicable_per_entity=(int(raw_na_cap) if raw_na_cap is not None else (3 if train_only_replay else None)),
+            max_minority_oversample=int(
+                job_payload.get("max_minority_oversample") or (4 if train_only_replay else 12)
+            ),
+            minority_target_ratio=float(
+                job_payload.get("minority_target_ratio") or (0.38 if train_only_replay else 0.75)
+            ),
+        )
+        eval_gold_records = held_out_test if held_out_is_pure_portal_gold else gold_records
         portal_gold_items = build_items(tok, eval_gold_records, max_len=eff_max_len, head_max_len=eff_head_max_len, weight_multiplier=1.0)
-        held_out_items = build_items(tok, held_out_test, max_len=eff_max_len, head_max_len=eff_head_max_len, weight_multiplier=1.0) or portal_gold_items
+        held_out_items = (
+            portal_gold_items
+            if (held_out_is_pure_portal_gold and portal_gold_items)
+            else (build_items(tok, held_out_test, max_len=eff_max_len, head_max_len=eff_head_max_len, weight_multiplier=1.0) or portal_gold_items)
+        )
 
         train_items = replay_items + portal_train_items
         if not train_items:
@@ -850,7 +959,8 @@ def run_distillation(args: argparse.Namespace) -> int:
         elif hasattr(model.encoder, "layers"):
             enc_layers = model.encoder.layers
         unfrozen_enc = []
-        n_unfreeze = 2 if not replay_items else 3
+        default_unfreeze = 2 if not replay_items else 14
+        n_unfreeze = max(1, min(int(job_payload.get("unfreeze_layers") or default_unfreeze), 22))
         if enc_layers is not None:
             for layer in list(enc_layers)[-n_unfreeze:]:
                 for p in layer.parameters():
@@ -862,8 +972,10 @@ def run_distillation(args: argparse.Namespace) -> int:
                 unfrozen_enc.append(p)
         head_params = [p for n, p in model.named_parameters() if not n.startswith("encoder.") and p.requires_grad]
 
-        eff_lr_head = float(job_payload.get("lr_head") or (max(args.lr_head, 1.4e-4) if not replay_items else args.lr_head))
-        eff_lr_enc = float(job_payload.get("lr_enc") or (max(args.lr_enc, 2.8e-5) if not replay_items else args.lr_enc))
+        default_lr_head = max(args.lr_head, 1.1e-4) if (not replay_items or train_only_replay) else args.lr_head
+        default_lr_enc = max(args.lr_enc, 2.4e-5) if (not replay_items or train_only_replay) else args.lr_enc
+        eff_lr_head = float(job_payload.get("lr_head") or default_lr_head)
+        eff_lr_enc = float(job_payload.get("lr_enc") or default_lr_enc)
         optimizer = torch.optim.AdamW(
             [{"params": head_params, "lr": eff_lr_head}, {"params": unfrozen_enc, "lr": eff_lr_enc}],
             weight_decay=0.01,
@@ -875,6 +987,7 @@ def run_distillation(args: argparse.Namespace) -> int:
             optimizer, T_max=max(1, epochs * opt_steps), eta_min=eff_lr_enc * 0.15
         )
 
+        low_unified_mem = free_gb < 16.0
         history = []
         peak_vram_mb = 0.0
         for ep in range(1, epochs + 1):
@@ -916,19 +1029,26 @@ def run_distillation(args: argparse.Namespace) -> int:
 
                 ep_loss += float(raw_loss.item())
                 ep_steps += 1
+                del logits, act_logits, logits_f, q_probs, rew, log_probs, ce, act_loss, raw_loss
                 if m_idx % eff_grad_accum == 0 or (start + eff_batch_size >= len(order)):
                     torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                     optimizer.step()
                     scheduler.step()
                     optimizer.zero_grad(set_to_none=True)
+                    if low_unified_mem and (m_idx % (eff_grad_accum * 10) == 0):
+                        torch.cuda.empty_cache()
 
             peak_vram_mb = max(peak_vram_mb, round(torch.cuda.max_memory_allocated() / (1024 * 1024), 1))
-            history.append({
+            if low_unified_mem:
+                torch.cuda.empty_cache()
+            ep_rec = {
                 "epoch": ep,
                 "loss": round(ep_loss / max(1, ep_steps), 4),
                 "sec": round(time.time() - t_ep, 1),
                 "peak_vram_mb": peak_vram_mb,
-            })
+            }
+            history.append(ep_rec)
+            print(f"[edw-distill-trainer] ({version_tag}) epoch {ep}/{epochs}: {json.dumps(ep_rec)}", flush=True)
 
         torch.cuda.empty_cache()
         held_out_metrics = evaluate_items_gpu(model, pad_id, held_out_items, batch_size=eval_bs)
@@ -1005,6 +1125,8 @@ def run_distillation(args: argparse.Namespace) -> int:
             "portal_gold_records": len(gold_records),
             "exported_by_kind": bundle_summary.get("exported_by_kind") or {},
             "replay_docs": len(replay_sample),
+            "train_only_replay": train_only_replay,
+            "held_out_is_pure_portal_gold": held_out_is_pure_portal_gold,
             "held_out_test_docs": len(held_out_test),
             "train_question_items": len(train_items),
             "held_out_question_items": len(held_out_items),
@@ -1073,6 +1195,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--epochs", type=int, default=2)
     p.add_argument("--replay-limit", type=int, default=720)
+    p.add_argument(
+        "--bundle-limit",
+        type=int,
+        default=int(os.environ.get("S1_BUNDLE_LIMIT", "10000") or "10000"),
+    )
+    p.add_argument(
+        "--train-only-replay",
+        action="store_true",
+        default=str(os.environ.get("S1_TRAIN_ONLY_REPLAY", "")).lower() in ("1", "true", "yes"),
+    )
     p.add_argument("--batch-size", type=int, default=12)
     p.add_argument("--grad-accum", type=int, default=4)
     p.add_argument("--lr-head", type=float, default=5e-5)

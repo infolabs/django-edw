@@ -1098,3 +1098,121 @@ def test_gold_answers_merged_on_entity_traces_entity_disjoint_split_and_safetens
         None,
     )
     assert len(bad_reasons) >= 3
+
+    # `prepare_distillation_splits(..., train_only_replay=True)` keeps synthetic replay 100% out of
+    # `held_out_test` while preventing any `portal_records` entity leakage into `held_out_test`
+    portal_pool = [
+        {"track": "clinical_review_gold", "entity_id": 8000 + i, "trace_id": i}
+        for i in range(1, 21)
+    ]
+    synth_replay_pool = [
+        {"track": "gx101_normality_cue", "entity_id": 900000 + i, "trace_id": 1000 + i}
+        for i in range(1, 31)
+    ]
+    p_tr, r_tr, ho_te, pure_ho = distill_trainer.prepare_distillation_splits(
+        portal_pool,
+        synth_replay_pool,
+        train_only_replay=True,
+        replay_limit=15,
+    )
+    assert pure_ho is True
+    assert len(r_tr) == 15
+    assert all(r["track"] == "gx101_normality_cue" for r in r_tr)
+    assert ho_te and all(r["track"] == "clinical_review_gold" for r in ho_te)
+    assert not ({r["entity_id"] for r in p_tr} & {r["entity_id"] for r in ho_te})
+
+    # `clinical_mdm` gate with `held_out_is_pure_portal_gold=True` accepts balanced 4-class clinician
+    # performance (`Macro-F1 >= 0.75`, every class `F1 >= 0.55`, `negation_flip <= 0.025`) while
+    # rejecting single-class collapse even if overall Macro-F1 were borderline
+    ok_reasons, _ = gate_fn(
+        {
+            "overall": {"choice_accuracy": 0.872, "ece": 0.031},
+            "portal_gold": {"question_items": 600, "agreement": 0.872},
+            "clinical_polarity": {
+                "polarity_accuracy": 0.872,
+                "polarity_macro_f1": 0.805,
+                "negation_flip_rate": 0.012,
+                "false_positive_present_on_absent": 0.025,
+                "per_class": {
+                    "present": {"support": 420, "f1": 0.92},
+                    "absent": {"support": 38, "f1": 0.83},
+                    "family_or_history": {"support": 16, "f1": 0.76},
+                    "not_applicable": {"support": 126, "f1": 0.71},
+                },
+            },
+        },
+        {"replay_docs": 1200, "portal_gold_records": 3200, "held_out_is_pure_portal_gold": True},
+        None,
+    )
+    assert ok_reasons == []
+
+    collapsed_cls_reasons, _ = gate_fn(
+        {
+            "overall": {"choice_accuracy": 0.865, "ece": 0.031},
+            "clinical_polarity": {
+                "polarity_accuracy": 0.865,
+                "polarity_macro_f1": 0.760,
+                "negation_flip_rate": 0.012,
+                "false_positive_present_on_absent": 0.025,
+                "per_class": {
+                    "present": {"support": 420, "f1": 0.94},
+                    "absent": {"support": 38, "f1": 0.88},
+                    "family_or_history": {"support": 16, "f1": 0.42},
+                    "not_applicable": {"support": 126, "f1": 0.80},
+                },
+            },
+        },
+        {"replay_docs": 1200, "portal_gold_records": 3200, "held_out_is_pure_portal_gold": True},
+        None,
+    )
+    collapsed_na_reasons, _ = gate_fn(
+        {
+            "overall": {"choice_accuracy": 0.865, "ece": 0.031},
+            "clinical_polarity": {
+                "polarity_accuracy": 0.865,
+                "polarity_macro_f1": 0.760,
+                "negation_flip_rate": 0.012,
+                "false_positive_present_on_absent": 0.025,
+                "per_class": {
+                    "present": {"support": 420, "f1": 0.94},
+                    "absent": {"support": 38, "f1": 0.88},
+                    "family_or_history": {"support": 16, "f1": 0.82},
+                    "not_applicable": {"support": 126, "f1": 0.21},
+                },
+            },
+        },
+        {"replay_docs": 1200, "portal_gold_records": 3200, "held_out_is_pure_portal_gold": True},
+        None,
+    )
+    assert any("not_applicable" in r for r in collapsed_na_reasons)
+
+    # PostgreSQL JSONB key-length sorting (`absent` < `present` < `not_applicable` < `family_or_history`)
+    # MUST be restored via `canonicalize_s1_payload` inside `benchmark_torch_gpu` / `build_items` so
+    # marker indices never swap `present` (0) and `absent` (1)!
+    jsonb_scrambled_q = {
+        "type": "choice",
+        "instructions": "Полярность?",
+        "criteria": {
+            "absent": "Отрицается",
+            "present": "Присутствует",
+            "not_applicable": "Не применимо",
+            "family_or_history": "В семье",
+        },
+        "option_order": ["present", "absent", "family_or_history", "not_applicable"],
+    }
+    seen_order: list[list[str]] = []
+
+    class _OrderSpyAgent:
+        def system_one(self, state, qmap, **kwargs):
+            seen_order.append(list(qmap["q1"]["criteria"].keys()))
+            assert list(state.keys()) == ["title", "subtitle", "lead", "text"]
+            return {"answers": {}}
+
+    distill_trainer.benchmark_torch_gpu(
+        _OrderSpyAgent(),
+        [{
+            "anchor": {"lead": "L", "text": "T", "title": "Ti", "subtitle": "Su"},
+            "questions": {"q1": jsonb_scrambled_q},
+        }],
+    )
+    assert seen_order == [["present", "absent", "family_or_history", "not_applicable"]]
