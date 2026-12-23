@@ -599,19 +599,15 @@ def benchmark_torch_gpu(
     sample_recs = test_recs[:30]
     lats: list[float] = []
     for rec in sample_recs:
-        q_int_map: dict[str, dict[str, Any]] = {}
+        q_pub_map: dict[str, dict[str, Any]] = {}
         for qk, qdef in (rec.get("questions") or {}).items():
             q_cp = dict(qdef)
             q_cp.pop("option_order", None)
-            t = str(q_cp.get("type") or "noul")
-            entry: dict[str, Any] = {"t": t, "ins": str(q_cp.get("instructions") or "")}
-            if q_cp.get("criteria") is not None:
-                entry["crit"] = q_cp["criteria"]
-            q_int_map[qk] = entry
-        if not q_int_map:
+            q_pub_map[qk] = q_cp
+        if not q_pub_map:
             continue
         t0 = time.perf_counter()
-        agent.system_one(rec["anchor"], q_int_map, max_len=max_len, head_max_len=head_max_len)
+        agent.system_one(rec["anchor"], q_pub_map, max_len=max_len, head_max_len=head_max_len)
         lats.append((time.perf_counter() - t0) * 1000.0)
     arr = np.array(lats) if lats else np.array([0.0])
     return {

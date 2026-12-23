@@ -1037,3 +1037,19 @@ def test_gold_answers_merged_on_entity_traces_entity_disjoint_split_and_safetens
     assert sw["swapped"] is True
     assert tr_runner.active_version_tag == "laya-edw-clinical-s1.1"
     assert tr_runner.onnx_path == ""
+
+    # `benchmark_torch_gpu` must pass public Question payload keys (`type`, `instructions`, `criteria`) without `option_order`
+    seen_q_maps: list[dict] = []
+
+    class _BenchStubAgent:
+        def system_one(self, state, qmap, **kwargs):
+            seen_q_maps.append(qmap)
+            return {"answers": {}}
+
+    gb = distill_trainer.benchmark_torch_gpu(
+        _BenchStubAgent(),
+        [{"anchor": {"title": "T", "text": "X"}, "questions": {"hyb_pol_t1": pol_q}}],
+    )
+    assert gb["sample_docs"] == 1
+    assert seen_q_maps[0]["hyb_pol_t1"]["type"] == "choice"
+    assert "option_order" not in seen_q_maps[0]["hyb_pol_t1"]
