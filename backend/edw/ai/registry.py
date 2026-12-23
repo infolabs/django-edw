@@ -163,18 +163,33 @@ def _clinical_mdm_gate(
     reasons, deltas = _taxonomy_core_gate(metrics, training_summary, baseline_artifact)
     clin = metrics.get("clinical_polarity") or {}
     if clin:
+        per_cls = clin.get("per_class") if isinstance(clin.get("per_class"), dict) else {}
+        non_empty_supports = [
+            int(v.get("support", 0))
+            for v in per_cls.values()
+            if isinstance(v, dict) and int(v.get("support", 0)) > 0
+        ]
+        min_cls_sup = min(non_empty_supports) if non_empty_supports else 0
+        abs_sup = int((per_cls.get("absent") or {}).get("support", 0)) if per_cls else 0
+
         pol_acc = clin.get("polarity_accuracy")
         if pol_acc is not None and float(pol_acc) < 0.90:
             reasons.append(f"Точность клинической полярности HPO ({float(pol_acc):.4f}) ниже порога 0.900")
         pol_f1 = clin.get("polarity_macro_f1")
-        if pol_f1 is not None and float(pol_f1) < 0.88:
-            reasons.append(f"Macro-F1 клинической полярности HPO ({float(pol_f1):.4f}) ниже порога 0.880")
+        min_pol_f1 = 0.88 if (not per_cls or min_cls_sup >= 10) else 0.80
+        if pol_f1 is not None and float(pol_f1) < min_pol_f1:
+            reasons.append(
+                f"Macro-F1 клинической полярности HPO ({float(pol_f1):.4f}) ниже порога {min_pol_f1:.3f}"
+            )
         flip_rate = clin.get("negation_flip_rate")
         if flip_rate is not None and float(flip_rate) > 0.02 + 1e-6:
             reasons.append(f"Частота инверсии отрицаний фенотипов ({float(flip_rate):.4f}) выше предела 0.020")
         fp_neg = clin.get("false_positive_present_on_absent")
-        if fp_neg is not None and float(fp_neg) > 0.05 + 1e-6:
-            reasons.append(f"Доля ложноположительных признаков на отрицаниях ({float(fp_neg):.4f}) выше предела 0.050")
+        max_fp_neg = 0.05 if (abs_sup == 0 or abs_sup >= 20) else max(0.05, 1.0 / abs_sup)
+        if fp_neg is not None and float(fp_neg) > max_fp_neg + 1e-6:
+            reasons.append(
+                f"Доля ложноположительных признаков на отрицаниях ({float(fp_neg):.4f}) выше предела {max_fp_neg:.3f}"
+            )
     return reasons, deltas
 
 

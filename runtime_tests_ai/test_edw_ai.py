@@ -900,3 +900,140 @@ def test_torch_cuda_runner_safetensors_verification_hot_swap_and_onnx_fallback(t
         d_res = tb.decide({"title": "T", "text": "X"}, {"q": Question(type="noul", instructions="Ok?")})
         assert d_res.backend == "laya_torch"
         assert d_res.answers["q"].noul == 0.92
+
+
+@pytest.mark.django_db
+def test_gold_answers_merged_on_entity_traces_entity_disjoint_split_and_safetensors_hot_swap(tmp_path: Path):
+    from edw.ai import dataset, distill_trainer
+
+    cat_root = Term.objects.create(name="Раздел", slug="ga-sec", semantic_rule=Term.XOR_RULE, active=True)
+    cat_neuro = Term.objects.create(name="Неврология", slug="ga-neuro", parent=cat_root, active=True)
+    ent = AIEntity.objects.create(title="Осмотр", text="Мышечная слабость, атаксия отрицается.", active=True)
+
+    pol_q = {
+        "type": "choice",
+        "instructions": "Полярность «Мышечная слабость»?",
+        "criteria": {
+            "present": "Есть у пациента",
+            "absent": "Отрицается",
+            "family_or_history": "В семье",
+            "not_applicable": "Не применимо",
+        },
+        "option_order": ["present", "absent", "family_or_history", "not_applicable"],
+    }
+    ped_q = {
+        "type": "noul",
+        "instructions": "Применима ли к рассматриваемому объекту метка (особенность) «Кровнородственный брак»?",
+    }
+
+    with override_settings(
+        EDW_AI={
+            "enabled": True,
+            "job_model": "edw_ai_test.AIJob",
+            "trace_model": "edw_ai_test.AIDecisionTrace",
+            "artifact_model": "edw_ai_test.AIModelArtifact",
+            "tag_roots": ["ga-sec"],
+        }
+    ):
+        AIDecisionTrace.objects.create(
+            entity_id=ent.pk,
+            trace_kind="clinical_review",
+            term_tree_version="v1",
+            anonymized_state={"title": "Осмотр", "text": "Мышечная слабость."},
+            questions={"hyb_pol_t1": pol_q},
+            gold_terms=[cat_neuro.pk],
+            gold_answers={
+                "hyb_pol_t1": {
+                    "type": "choice",
+                    "choice": "present",
+                    "confidence": 1.0,
+                    "probabilities": {"present": 1.0, "absent": 0.0, "family_or_history": 0.0, "not_applicable": 0.0},
+                }
+            },
+        )
+        AIDecisionTrace.objects.create(
+            entity_id=ent.pk,
+            trace_kind="pedigree_facts",
+            term_tree_version="v1",
+            anonymized_state={"title": "Родословная", "text": "Кровнородственный брак."},
+            questions={"ped_consanguinity": ped_q},
+            gold_terms=[cat_neuro.pk],
+            gold_answers={"ped_consanguinity": {"type": "noul", "noul": 1.0, "confidence": 1.0}},
+        )
+
+        bundle = dataset.export_training_dataset(limit=50, only_gold=True)
+        assert len(bundle["records"]) == 2
+        by_kind = {r["trace_kind"]: r for r in bundle["records"]}
+        assert "hyb_pol_t1" in by_kind["clinical_review"]["question_targets"]
+        assert by_kind["clinical_review"]["question_targets"]["hyb_pol_t1"]["options"] == [
+            "present",
+            "absent",
+            "family_or_history",
+            "not_applicable",
+        ]
+        assert "ped_consanguinity" in by_kind["pedigree_facts"]["question_targets"]
+
+    # Globally entity-disjoint stratified split keeps all records of the same entity_id on one side EVEN across multiple tracks
+    synth_recs = []
+    for eid in range(1, 25):
+        synth_recs.append({"track": "clinical_review", "entity_id": eid, "trace_id": eid * 10 + 1})
+        if eid % 2 == 0:
+            pol_lbl = 1 if eid <= 8 else 0
+            synth_recs.append({
+                "track": "hpo_span_polarity",
+                "entity_id": eid,
+                "trace_id": eid * 10 + 2,
+                "question_targets": {
+                    "hyb_pol_t1": {
+                        "options": ["present", "absent", "family_or_history", "not_applicable"],
+                        "label": pol_lbl,
+                    }
+                },
+            })
+    tr_split, te_split = distill_trainer.stratified_split(synth_recs, test_modulo=5)
+    tr_eids = {r["entity_id"] for r in tr_split}
+    te_eids = {r["entity_id"] for r in te_split}
+    assert te_eids and tr_eids
+    assert not (tr_eids & te_eids), "Cross-track entity leakage between train and held-out test split!"
+    # Minority `absent` entities (eid in {2, 4, 6, 8}) must have at least 1 representative in held-out test
+    assert te_eids & {2, 4, 6, 8}
+
+    # Torch runner initialized with an old ONNX fallback path must hot-swap cleanly to a pure safetensors checkpoint
+    ck1 = tmp_path / "base_ck"
+    ck2 = tmp_path / "distilled_ck"
+    ck1.mkdir()
+    ck2.mkdir()
+    old_onnx = ck1 / "old.onnx"
+    old_onnx.write_bytes(b"old-onnx-bytes")
+    (ck1 / "model.safetensors").write_bytes(b"base-st")
+    new_st = ck2 / "model.safetensors"
+    new_st.write_bytes(b"distilled-st-v2")
+    new_st_sha = pull_worker.compute_file_sha256(str(new_st))
+
+    class _StubAgent:
+        device = "cuda"
+        dtype = "bfloat16"
+
+        def system_one(self, *args, **kwargs):
+            return {"answers": {}}
+
+    tr_runner = pull_worker.InProcessTorchRunner(
+        str(ck1),
+        onnx_path=str(old_onnx),
+        device="cuda",
+        version_tag="base-v1",
+        agent_builder=lambda ck, dv, dt: _StubAgent(),
+    )
+    # Must verify `new_st_sha` against `ck2/model.safetensors`, NOT against `old_onnx`!
+    tr_runner._agent_builder = None
+    monkeypatch_build = lambda ck: (_StubAgent(), 12.5)
+    tr_runner._build_and_warmup_agent = monkeypatch_build  # type: ignore[method-assign]
+    sw = tr_runner.hot_swap(
+        version_tag="laya-edw-clinical-s1.1",
+        ckpt_path=str(ck2),
+        onnx_path="",
+        expected_sha256=new_st_sha,
+    )
+    assert sw["swapped"] is True
+    assert tr_runner.active_version_tag == "laya-edw-clinical-s1.1"
+    assert tr_runner.onnx_path == ""

@@ -19,9 +19,17 @@ import socket
 import time
 from typing import Any
 
-from .pull_worker import _http_json, compute_onnx_sha256, resolve_ai_api_base
+from .pull_worker import (
+    _http_json,
+    compute_file_sha256,
+    compute_onnx_sha256,
+    configure_http_transport,
+    prepare_torch_cuda_environment,
+    resolve_ai_api_base,
+)
 
 INPUTS = ["input_ids", "attention_mask", "marker_pos", "marker_mask", "qtype"]
+CLINICAL_POLARITY_OPTIONS = ("present", "absent", "family_or_history", "not_applicable")
 
 
 def load_records(jsonl_path: str) -> list[dict[str, Any]]:
@@ -34,20 +42,83 @@ def load_records(jsonl_path: str) -> list[dict[str, Any]]:
     return recs
 
 
+def _record_minority_stratum(rec: dict[str, Any]) -> str:
+    tmap = rec.get("question_targets")
+    if isinstance(tmap, dict):
+        has_abs = False
+        has_fam = False
+        has_na = False
+        for qt in tmap.values():
+            if not isinstance(qt, dict):
+                continue
+            opts = qt.get("options")
+            if isinstance(opts, list) and tuple(str(o) for o in opts) == CLINICAL_POLARITY_OPTIONS:
+                lbl = int(qt.get("label", -1))
+                if lbl == 1:
+                    has_abs = True
+                elif lbl == 2:
+                    has_fam = True
+                elif lbl == 3:
+                    has_na = True
+        if has_abs:
+            return "0_clin_absent"
+        if has_fam:
+            return "1_clin_family"
+        if has_na:
+            return "2_clin_not_applicable"
+    return f"9_{str(rec.get('track') or 'default')}"
+
+
 def stratified_split(records: list[dict[str, Any]], *, test_modulo: int = 10) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Deterministic stratified split by `track` into replay-train and frozen held-out test set."""
-    by_track: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    """Deterministic globally entity-disjoint stratified split into train and frozen held-out test set."""
+    import hashlib
+
+    entity_strata: dict[int, str] = {}
+    no_entity_by_stratum: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in records:
-        by_track[str(r.get("track") or "default")].append(r)
+        stratum = _record_minority_stratum(r)
+        eid = int(r.get("entity_id") or 0)
+        if eid > 0:
+            prev = entity_strata.get(eid)
+            if prev is None or stratum < prev:
+                entity_strata[eid] = stratum
+        else:
+            no_entity_by_stratum[stratum].append(r)
+
+    eids_by_stratum: dict[str, list[int]] = defaultdict(list)
+    for eid, stratum in entity_strata.items():
+        eids_by_stratum[stratum].append(eid)
+
+    global_test_eids: set[int] = set()
+    for _st, eids in sorted(eids_by_stratum.items()):
+        ordered = sorted(
+            eids,
+            key=lambda x: hashlib.sha256(f"edw-split:{x}".encode("utf-8")).hexdigest(),
+        )
+        if len(ordered) >= test_modulo:
+            for idx, eid in enumerate(ordered):
+                if idx % test_modulo == (test_modulo - 1):
+                    global_test_eids.add(eid)
+        elif len(ordered) >= 3:
+            global_test_eids.add(ordered[-1])
 
     train_out: list[dict[str, Any]] = []
     test_out: list[dict[str, Any]] = []
-    for _tr, bucket in sorted(by_track.items()):
+    for r in records:
+        eid = int(r.get("entity_id") or 0)
+        if eid > 0:
+            if eid in global_test_eids:
+                test_out.append(r)
+            else:
+                train_out.append(r)
+
+    for _st, bucket in sorted(no_entity_by_stratum.items()):
         for idx, rec in enumerate(bucket):
             if idx % test_modulo == (test_modulo - 1):
                 test_out.append(rec)
             else:
                 train_out.append(rec)
+
     return train_out, test_out
 
 
@@ -97,8 +168,8 @@ def build_items(
     tok,
     records: list[dict[str, Any]],
     *,
-    max_len: int = 384,
-    head_max_len: int = 144,
+    max_len: int = 1024,
+    head_max_len: int = 256,
     weight_multiplier: float = 1.0,
 ) -> list[dict[str, Any]]:
     from laya.common import QTYPES, build_sequence, render_options
@@ -152,6 +223,17 @@ def build_items(
                 target = [v / s_norm for v in raw_target]
                 weight = 1.0
 
+            q_opts = qt.get("options") if isinstance(qt.get("options"), list) else None
+            is_clin_pol = bool(
+                q_int["t"] == "choice"
+                and q_opts is not None
+                and tuple(str(o) for o in q_opts) == CLINICAL_POLARITY_OPTIONS
+                and not is_multi_hot
+            )
+            if is_clin_pol and lbl in (1, 2):
+                # Mild class-balance boost for minority clinical negation (`absent`) & `family_or_history`
+                weight = round(weight * 1.45, 4)
+
             items.append({
                 "ids": seq,
                 "markers": markers,
@@ -161,6 +243,7 @@ def build_items(
                 "label": lbl,
                 "multi_hot": is_multi_hot,
                 "gold_labels": gold_labels,
+                "clinical_polarity": is_clin_pol,
                 "weight": round(weight * weight_multiplier, 4),
                 "entity_id": rec.get("entity_id", 0),
                 "track": track,
@@ -192,6 +275,8 @@ def evaluate_items_gpu(model, pad_id: int, items: list[dict[str, Any]], batch_si
     )
     spam_tp = spam_fp = spam_fn = spam_tn = 0
     intent_hits = intent_total = 0
+    pol_cm = [[0, 0, 0, 0] for _ in range(4)]
+    pol_total = 0
 
     with torch.no_grad():
         for start in range(0, len(items), batch_size):
@@ -259,6 +344,10 @@ def evaluate_items_gpu(model, pad_id: int, items: list[dict[str, Any]], batch_si
                         elif pred == 0 and lbl == 1:
                             b["noul_fn"] += 1
 
+                if it.get("clinical_polarity") and 0 <= lbl < 4 and 0 <= int(pred) < 4:
+                    pol_cm[lbl][int(pred)] += 1
+                    pol_total += 1
+
                 if tr_name == "form_triage_contrastive":
                     if it["qkey"] == "spam_class":
                         p_spam = 1.0 - float(p_vec[0])
@@ -298,6 +387,39 @@ def evaluate_items_gpu(model, pad_id: int, items: list[dict[str, Any]], batch_si
             "spam_recall": round(spam_tp / max(1, spam_tp + spam_fn), 4),
             "counts": {"tp": spam_tp, "fp": spam_fp, "fn": spam_fn, "tn": spam_tn},
             "intent_accuracy": round(intent_hits / max(1, intent_total), 4) if intent_total else None,
+        }
+    if pol_total > 0:
+        pol_correct = sum(pol_cm[c][c] for c in range(4))
+        class_f1s: list[float] = []
+        per_class: dict[str, dict[str, Any]] = {}
+        for c_idx, c_name in enumerate(CLINICAL_POLARITY_OPTIONS):
+            sup = sum(pol_cm[c_idx])
+            pred_cnt = sum(pol_cm[r][c_idx] for r in range(4))
+            tp_c = pol_cm[c_idx][c_idx]
+            prec_c = (tp_c / pred_cnt) if pred_cnt > 0 else 0.0
+            rec_c = (tp_c / sup) if sup > 0 else 0.0
+            f1_c = (2 * prec_c * rec_c / (prec_c + rec_c)) if (prec_c + rec_c) > 0 else 0.0
+            if sup > 0:
+                class_f1s.append(f1_c)
+            per_class[c_name] = {
+                "support": sup,
+                "tp": tp_c,
+                "precision": round(prec_c, 4),
+                "recall": round(rec_c, 4),
+                "f1": round(f1_c, 4),
+            }
+        sup_pres = sum(pol_cm[0])
+        sup_abs = sum(pol_cm[1])
+        pres_to_abs = pol_cm[0][1]
+        abs_to_pres = pol_cm[1][0]
+        flip_denom = sup_pres + sup_abs
+        out_metrics["clinical_polarity"] = {
+            "total_items": pol_total,
+            "polarity_accuracy": round(pol_correct / pol_total, 4),
+            "polarity_macro_f1": round(sum(class_f1s) / max(1, len(class_f1s)), 4),
+            "negation_flip_rate": round((pres_to_abs + abs_to_pres) / max(1, flip_denom), 4),
+            "false_positive_present_on_absent": round(abs_to_pres / max(1, sup_abs), 4) if sup_abs > 0 else 0.0,
+            "per_class": per_class,
         }
     return out_metrics
 
@@ -450,12 +572,52 @@ def benchmark_onnx_cpu(ckpt_dir: str, onnx_path: str, test_recs: list[dict[str, 
     }
 
 
+def benchmark_torch_gpu(
+    agent: Any,
+    test_recs: list[dict[str, Any]],
+    *,
+    max_len: int = 1024,
+    head_max_len: int = 256,
+) -> dict[str, Any]:
+    import numpy as np
+
+    sample_recs = test_recs[:30]
+    lats: list[float] = []
+    for rec in sample_recs:
+        q_int_map: dict[str, dict[str, Any]] = {}
+        for qk, qdef in (rec.get("questions") or {}).items():
+            q_cp = dict(qdef)
+            q_cp.pop("option_order", None)
+            t = str(q_cp.get("type") or "noul")
+            entry: dict[str, Any] = {"t": t, "ins": str(q_cp.get("instructions") or "")}
+            if q_cp.get("criteria") is not None:
+                entry["crit"] = q_cp["criteria"]
+            q_int_map[qk] = entry
+        if not q_int_map:
+            continue
+        t0 = time.perf_counter()
+        agent.system_one(rec["anchor"], q_int_map, max_len=max_len, head_max_len=head_max_len)
+        lats.append((time.perf_counter() - t0) * 1000.0)
+    arr = np.array(lats) if lats else np.array([0.0])
+    return {
+        "sample_docs": len(lats),
+        "p50_ms": round(float(np.percentile(arr, 50)), 1),
+        "p95_ms": round(float(np.percentile(arr, 95)), 1),
+    }
+
+
 def run_distillation(args: argparse.Namespace) -> int:
     if hasattr(os, "nice"):
         try:
             os.nice(15)
         except OSError:
             pass
+
+    configure_http_transport(
+        ca_cert=getattr(args, "ca_cert", ""),
+        insecure_tls=bool(getattr(args, "insecure_tls", False)),
+        host_header=getattr(args, "host_header", ""),
+    )
 
     job_payload = json.loads(args.job_json or "{}")
     version_tag = str(args.version_tag or job_payload.get("version_tag") or "").strip()
@@ -500,6 +662,7 @@ def run_distillation(args: argparse.Namespace) -> int:
         from laya.common import collate_items, proper_reward
 
         t_start = time.time()
+        prepare_torch_cuda_environment("cuda")
         if not torch.cuda.is_available():
             return _report_failure("CUDA GPU недоступен на вычислительном узле.")
 
@@ -512,9 +675,9 @@ def run_distillation(args: argparse.Namespace) -> int:
             )
 
         bundle = _http_json(
-            f"{ai_base}{bundle_path}?limit=2000",
+            f"{ai_base}{bundle_path}?limit=3000",
             headers=auth_headers,
-            timeout=45.0,
+            timeout=60.0,
         )
         portal_records = list(bundle.get("records") or [])
         gold_records = list(bundle.get("gold_records") or [])
@@ -544,21 +707,43 @@ def run_distillation(args: argparse.Namespace) -> int:
             portal_records, held_out_test = stratified_split(portal_records)
 
         epochs = max(1, min(int(job_payload.get("epochs") or args.epochs), 6))
+        eff_max_len = int(job_payload.get("max_len") or getattr(args, "max_len", 1024) or 1024)
+        eff_head_max_len = int(job_payload.get("head_max_len") or getattr(args, "head_max_len", 256) or 256)
+        eff_batch_size = int(job_payload.get("batch_size") or args.batch_size)
+        eff_grad_accum = int(job_payload.get("grad_accum") or args.grad_accum)
+        if free_gb < 12.0 and eff_batch_size > 4 and "batch_size" not in job_payload:
+            # Unified Memory budget guard (e.g. NVIDIA GB10 sharing memory with sglang)
+            eff_grad_accum = max(eff_grad_accum, math.ceil((eff_batch_size * eff_grad_accum) / 4))
+            eff_batch_size = 4
+
         agent = Agent(base_ckpt, compile=False, device="cuda")
         tok = agent.tok
         pad_id = tok.pad_token_id
         model = agent.model
 
-        replay_items = build_items(tok, replay_sample, weight_multiplier=1.0)
-        portal_train_items = build_items(tok, portal_records, weight_multiplier=3.2)
-        portal_gold_items = build_items(tok, gold_records, weight_multiplier=1.0)
-        held_out_items = build_items(tok, held_out_test, weight_multiplier=1.0) or portal_gold_items
+        replay_items = build_items(tok, replay_sample, max_len=eff_max_len, head_max_len=eff_head_max_len, weight_multiplier=1.0)
+        portal_train_items = build_items(
+            tok,
+            portal_records,
+            max_len=eff_max_len,
+            head_max_len=eff_head_max_len,
+            weight_multiplier=3.2 if replay_items else 1.0,
+        )
+        eval_gold_records = held_out_test if (not replay_sample and held_out_test) else gold_records
+        portal_gold_items = build_items(tok, eval_gold_records, max_len=eff_max_len, head_max_len=eff_head_max_len, weight_multiplier=1.0)
+        held_out_items = build_items(tok, held_out_test, max_len=eff_max_len, head_max_len=eff_head_max_len, weight_multiplier=1.0) or portal_gold_items
 
         train_items = replay_items + portal_train_items
         if not train_items:
             return _report_failure("Пустой набор обучающих вопросов после сборки бандла.")
 
-        gold_before = evaluate_items_gpu(model, pad_id, portal_gold_items).get("overall") if portal_gold_items else None
+        eval_bs = min(16, max(4, eff_batch_size * 2))
+        held_out_before = evaluate_items_gpu(model, pad_id, held_out_items, batch_size=eval_bs) if held_out_items else {}
+        gold_before = (
+            held_out_before.get("overall")
+            if (portal_gold_items is held_out_items or eval_gold_records is held_out_test)
+            else (evaluate_items_gpu(model, pad_id, portal_gold_items, batch_size=eval_bs).get("overall") if portal_gold_items else None)
+        )
 
         for p in model.encoder.parameters():
             p.requires_grad = False
@@ -584,8 +769,8 @@ def run_distillation(args: argparse.Namespace) -> int:
             weight_decay=0.01,
         )
         rng = np.random.default_rng(42)
-        micro_steps = math.ceil(len(train_items) / args.batch_size)
-        opt_steps = math.ceil(micro_steps / args.grad_accum)
+        micro_steps = math.ceil(len(train_items) / eff_batch_size)
+        opt_steps = math.ceil(micro_steps / eff_grad_accum)
         scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
             optimizer, T_max=max(1, epochs * opt_steps), eta_min=args.lr_enc * 0.15
         )
@@ -600,8 +785,8 @@ def run_distillation(args: argparse.Namespace) -> int:
             t_ep = time.time()
             optimizer.zero_grad(set_to_none=True)
 
-            for m_idx, start in enumerate(range(0, len(order), args.batch_size), start=1):
-                b_idx = order[start : start + args.batch_size]
+            for m_idx, start in enumerate(range(0, len(order), eff_batch_size), start=1):
+                b_idx = order[start : start + eff_batch_size]
                 batch_list = [train_items[int(i)] for i in b_idx]
                 collated = collate_items([batch_list], pad_id)
                 weights = torch.tensor([it["weight"] for it in batch_list], dtype=torch.float32, device="cuda")
@@ -627,11 +812,11 @@ def run_distillation(args: argparse.Namespace) -> int:
                 act_loss = F.cross_entropy(act_logits.float(), is_wrong, reduction="none")
 
                 raw_loss = ((-rew + 0.35 * ce + 0.15 * act_loss) * weights).mean()
-                (raw_loss / args.grad_accum).backward()
+                (raw_loss / eff_grad_accum).backward()
 
                 ep_loss += float(raw_loss.item())
                 ep_steps += 1
-                if m_idx % args.grad_accum == 0 or (start + args.batch_size >= len(order)):
+                if m_idx % eff_grad_accum == 0 or (start + eff_batch_size >= len(order)):
                     torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                     optimizer.step()
                     scheduler.step()
@@ -646,8 +831,12 @@ def run_distillation(args: argparse.Namespace) -> int:
             })
 
         torch.cuda.empty_cache()
-        held_out_metrics = evaluate_items_gpu(model, pad_id, held_out_items)
-        gold_after = evaluate_items_gpu(model, pad_id, portal_gold_items).get("overall") if portal_gold_items else None
+        held_out_metrics = evaluate_items_gpu(model, pad_id, held_out_items, batch_size=eval_bs)
+        gold_after = (
+            held_out_metrics.get("overall")
+            if (portal_gold_items is held_out_items or eval_gold_records is held_out_test)
+            else (evaluate_items_gpu(model, pad_id, portal_gold_items, batch_size=eval_bs).get("overall") if portal_gold_items else None)
+        )
 
         ver_root = Path(args.registry_dir) / version_tag
         out_ckpt = ver_root / "ckpt"
@@ -660,24 +849,56 @@ def run_distillation(args: argparse.Namespace) -> int:
                 "version_tag": version_tag,
                 "parent_version": job_payload.get("parent_version") or active_meta.get("version_tag") or "",
                 "epochs": epochs,
+                "max_len": eff_max_len,
+                "head_max_len": eff_head_max_len,
                 "portal_records": len(portal_records),
                 "gold_records": len(gold_records),
                 "replay_docs": len(replay_sample),
             },
         )
+        skip_onnx = bool(getattr(args, "skip_onnx_export", False) or job_payload.get("skip_onnx_export"))
+        gpu_bench: dict[str, Any] = {}
+        if skip_onnx:
+            gpu_bench = benchmark_torch_gpu(
+                agent,
+                held_out_test or gold_records,
+                max_len=eff_max_len,
+                head_max_len=eff_head_max_len,
+            )
+
         del model, agent, optimizer
         torch.cuda.empty_cache()
 
-        onnx_info = export_and_quantize_onnx(str(out_ckpt), out_onnx_dir)
-        cpu_bench = benchmark_onnx_cpu(str(out_ckpt), onnx_info["fp32_onnx"], held_out_test or gold_records, threads=args.threads)
+        if skip_onnx:
+            st_file = out_ckpt / "model.safetensors"
+            st_sha = compute_file_sha256(str(st_file))
+            st_mb = round(st_file.stat().st_size / (1024 * 1024), 2)
+            onnx_info = {
+                "format": "safetensors_cuda_bf16",
+                "fp32_onnx": "",
+                "quant_onnx": "",
+                "fp32_sha256": st_sha,
+                "safetensors_sha256": st_sha,
+                "fp32_mb": st_mb,
+                "quant_mb": 0.0,
+                "export_sec": 0.0,
+                "quantize_sec": 0.0,
+                "max_logit_diff": None,
+            }
+            cpu_bench = {}
+        else:
+            onnx_info = export_and_quantize_onnx(str(out_ckpt), out_onnx_dir)
+            cpu_bench = benchmark_onnx_cpu(str(out_ckpt), onnx_info["fp32_onnx"], held_out_test or gold_records, threads=args.threads)
 
         total_sec = round(time.time() - t_start, 1)
         combined_metrics = {
             **held_out_metrics,
+            "held_out_before": held_out_before,
             "portal_gold": gold_after or {},
             "portal_gold_before": gold_before or {},
             "onnx_artifacts": onnx_info,
             "cpu_benchmark": cpu_bench,
+            "gpu_benchmark": gpu_bench,
         }
         training_summary = {
             "portal_records": len(portal_records),
@@ -730,6 +951,10 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("EDW_AI_SITE_URL") or os.environ.get("EDW_PUBLISHER_SITE_URL", "http://127.0.0.1:8000"),
     )
     p.add_argument("--token", default=os.environ.get("AI_WORKER_TOKEN", ""))
+    p.add_argument("--token-file", default=os.environ.get("AI_WORKER_TOKEN_FILE", ""))
+    p.add_argument("--ca-cert", default=os.environ.get("EDW_AI_CA_CERT", ""))
+    p.add_argument("--insecure-tls", action="store_true", default=False)
+    p.add_argument("--host-header", default=os.environ.get("EDW_AI_HOST_HEADER", ""))
     p.add_argument("--worker-id", default=os.environ.get("AI_WORKER_ID", f"s1-worker-{socket.gethostname()}"))
     p.add_argument("--job-id", type=int, default=0)
     p.add_argument("--version-tag", default="")
@@ -753,10 +978,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--lr-head", type=float, default=5e-5)
     p.add_argument("--lr-enc", type=float, default=1.2e-5)
     p.add_argument("--threads", type=int, default=4)
+    p.add_argument("--max-len", type=int, default=int(os.environ.get("LAYA_MAX_LEN", "1024") or "1024"))
+    p.add_argument("--head-max-len", type=int, default=int(os.environ.get("LAYA_HEAD_MAX_LEN", "256") or "256"))
+    p.add_argument(
+        "--skip-onnx-export",
+        action="store_true",
+        default=str(os.environ.get("S1_SKIP_ONNX_EXPORT", "")).lower() in ("1", "true", "yes"),
+    )
     p.add_argument("--min-free-vram-gb", type=float, default=2.8)
     args = p.parse_args(argv)
+    if not args.token and args.token_file:
+        args.token = Path(args.token_file).read_text(encoding="utf-8").strip()
     if not args.token:
-        raise SystemExit("error: AI_WORKER_TOKEN or --token is required")
+        raise SystemExit("error: AI_WORKER_TOKEN, --token, or --token-file is required")
     return run_distillation(args)
 
 

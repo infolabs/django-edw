@@ -503,7 +503,9 @@ class InProcessTorchRunner:
         if not clean_tag:
             raise ValueError("Empty version_tag for hot_swap")
         eff_ckpt = (ckpt_path or self.ckpt).strip()
-        eff_onnx = (onnx_path or self.onnx_path).strip()
+        raw_onnx = (onnx_path or "").strip()
+        same_ckpt = bool(eff_ckpt and self.ckpt and os.path.abspath(eff_ckpt) == os.path.abspath(self.ckpt))
+        eff_onnx = raw_onnx or (self.onnx_path if same_ckpt else "")
         if not eff_ckpt or not os.path.exists(eff_ckpt):
             raise FileNotFoundError(f"Checkpoint directory missing on worker: {eff_ckpt!r}")
         if self._agent_builder is None:
@@ -526,8 +528,8 @@ class InProcessTorchRunner:
                     f"expected {expected_sha256[:16]}..., got {actual_onnx_sha[:16]}..."
                 )
 
-        if os.path.abspath(eff_ckpt) == os.path.abspath(self.ckpt) and (
-            not eff_onnx or not self.onnx_path or os.path.abspath(eff_onnx) == os.path.abspath(self.onnx_path)
+        if same_ckpt and (
+            not raw_onnx or not self.onnx_path or os.path.abspath(raw_onnx) == os.path.abspath(self.onnx_path)
         ):
             with self._lock:
                 self.active_version_tag = clean_tag
@@ -539,8 +541,7 @@ class InProcessTorchRunner:
             old_agent = self.agent
             self.agent = staged_agent
             self.ckpt = eff_ckpt
-            if eff_onnx:
-                self.onnx_path = eff_onnx
+            self.onnx_path = eff_onnx
             self.active_version_tag = clean_tag
             self.model = clean_tag
             self.generation += 1
@@ -1052,7 +1053,21 @@ def main(argv: list[str] | None = None) -> int:
     else:
         runner = SidecarRunner(args.laya_url, model=args.model)
 
-    trainer_mgr = DistillationSubprocessManager(trainer_script=args.trainer_script)
+    trainer_extra: list[str] = []
+    if args.ca_cert:
+        trainer_extra.extend(["--ca-cert", args.ca_cert])
+    if args.insecure_tls:
+        trainer_extra.append("--insecure-tls")
+    if args.host_header:
+        trainer_extra.extend(["--host-header", args.host_header])
+    if isinstance(runner, InProcessTorchRunner):
+        trainer_extra.append("--skip-onnx-export")
+        if getattr(runner, "ckpt", ""):
+            trainer_extra.extend(["--default-base-ckpt", str(runner.ckpt)])
+    trainer_mgr = DistillationSubprocessManager(
+        trainer_script=args.trainer_script,
+        extra_args=trainer_extra,
+    )
     failed_versions: set[str] = set()
 
     processed_total = 0

@@ -223,26 +223,52 @@ def shadow_summary() -> dict[str, Any]:
     }
 
 
-def _export_gold_answers_trace(tr: Any) -> dict[str, Any] | None:
-    """Export standalone `gold_answers` trace (e.g. clinical assertion review or Zero-PII form triage)."""
-    gold_ans = getattr(tr, "gold_answers", None) or {}
-    q_map = dict(tr.questions or {})
-    if not gold_ans or not q_map:
-        return None
-
-    anon_st = scrub_state(dict(getattr(tr, "anonymized_state", None) or {}))
+def _extract_explicit_gold_answer_targets(
+    gold_ans: dict[str, Any],
+    q_map: dict[str, Any],
+) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """Convert explicit `tr.gold_answers` (`choice`, `noul`, `score`) into trainer `question_targets`."""
     q_targets: dict[str, dict[str, Any]] = {}
     positives: list[dict[str, Any]] = []
 
-    for qkey, ga in gold_ans.items():
-        qdef = q_map.get(qkey) or {}
+    for qkey, ga in (gold_ans or {}).items():
+        qdef = (q_map or {}).get(qkey) or {}
         if not isinstance(ga, dict) or not isinstance(qdef, dict):
             continue
         gtype = ga.get("type") or qdef.get("type")
         if gtype == "choice" and isinstance(qdef.get("criteria"), dict):
-            opts = list(qdef["criteria"].keys())
+            opt_order = qdef.get("option_order")
+            if isinstance(opt_order, list) and opt_order:
+                opts = [k for k in opt_order if k in qdef["criteria"]]
+                for k in qdef["criteria"]:
+                    if k not in opts:
+                        opts.append(k)
+            else:
+                opts = list(qdef["criteria"].keys())
             ch = ga.get("choice")
-            if ch in opts:
+            probs_map = ga.get("probabilities") if isinstance(ga.get("probabilities"), dict) else None
+            pos_opts = (
+                [ok for ok in opts if float(probs_map.get(ok) or 0.0) > 1e-4]
+                if probs_map
+                else ([ch] if ch in opts else [])
+            )
+            if len(pos_opts) > 1 and probs_map:
+                raw_d = [max(1e-4, float(probs_map.get(ok) or 0.0)) for ok in opts]
+                ns = sum(raw_d) or 1.0
+                dist = [round(v / ns, 5) for v in raw_d]
+                gold_indices = [opts.index(ok) for ok in pos_opts]
+                q_targets[qkey] = {
+                    "type": "choice",
+                    "multi_hot": True,
+                    "gold_labels": gold_indices,
+                    "options": opts,
+                    "target": dist,
+                    "label": int(max(gold_indices, key=lambda idx: dist[idx])),
+                    "weight": float(ga.get("weight") or 1.7),
+                }
+                for ok in pos_opts:
+                    positives.append({"question": qkey, "kind": "choice", "option": ok, "slug": ok})
+            elif ch in opts:
                 w_idx = opts.index(ch)
                 rem = 0.03 / max(1, len(opts) - 1)
                 q_targets[qkey] = {
@@ -277,6 +303,18 @@ def _export_gold_answers_trace(tr: Any) -> dict[str, Any] | None:
                     "label": int(max(range(len(dist_s)), key=dist_s.__getitem__)),
                     "weight": 1.3,
                 }
+    return q_targets, positives
+
+
+def _export_gold_answers_trace(tr: Any) -> dict[str, Any] | None:
+    """Export standalone `gold_answers` trace (e.g. clinical assertion review or Zero-PII form triage)."""
+    gold_ans = getattr(tr, "gold_answers", None) or {}
+    q_map = dict(tr.questions or {})
+    if not gold_ans or not q_map:
+        return None
+
+    anon_st = scrub_state(dict(getattr(tr, "anonymized_state", None) or {}))
+    q_targets, positives = _extract_explicit_gold_answer_targets(gold_ans, q_map)
 
     if not q_targets:
         return None
@@ -332,7 +370,7 @@ def export_training_dataset(
     if since_trace_id > 0:
         qs = qs.filter(id__gt=int(since_trace_id))
 
-    seen_entities: set[int] = set()
+    seen_entity_kinds: set[tuple[int, str]] = set()
     entity_traces: list[Any] = []
     answer_only_traces: list[Any] = []
 
@@ -342,14 +380,15 @@ def export_training_dataset(
             if len(answer_only_traces) < limit:
                 answer_only_traces.append(tr)
             continue
-        if tr.entity_id is None or tr.entity_id in seen_entities:
+        ent_kind_key = (int(tr.entity_id), str(getattr(tr, "trace_kind", "") or "")) if tr.entity_id is not None else None
+        if ent_kind_key is None or ent_kind_key in seen_entity_kinds:
             continue
-        has_gold_tr = bool(tr.gold_at or tr.gold_terms)
+        has_gold_tr = bool(tr.gold_at or tr.gold_terms or has_gold_ans)
         if only_gold and not has_gold_tr:
             continue
         if only_paired_or_gold and not (has_gold_tr or (tr.teacher_answers and tr.student_answers)):
             continue
-        seen_entities.add(tr.entity_id)
+        seen_entity_kinds.add(ent_kind_key)
         entity_traces.append(tr)
         if len(entity_traces) >= limit:
             break
@@ -381,7 +420,7 @@ def export_training_dataset(
         else:
             state = build_entity_s1_state(real_ent, scrub=True)
 
-        has_gold = bool(tr.gold_at or tr.gold_terms)
+        has_gold = bool(tr.gold_at or tr.gold_terms or getattr(tr, "gold_answers", None))
         if has_gold and int(tr.pk) > max_gold_id:
             max_gold_id = int(tr.pk)
         gold_set = {int(i) for i in (tr.gold_terms or [])}
@@ -550,6 +589,21 @@ def export_training_dataset(
                         "label": 0,
                         "weight": 0.65,
                     }
+
+        # Merge any explicit `tr.gold_answers` (e.g. 4-class HPO polarity `hyb_pol_*` or `ped_*` `noul`
+        # questions attached alongside `gold_terms`) so task-specific questions are never dropped.
+        explicit_ga = getattr(tr, "gold_answers", None) or {}
+        if explicit_ga and tr.questions:
+            extra_qt, extra_pos = _extract_explicit_gold_answer_targets(explicit_ga, dict(tr.questions))
+            for qk, qt_val in extra_qt.items():
+                if qk not in question_targets and qk in tr.questions:
+                    questions_out[qk] = tr.questions[qk]
+                    question_targets[qk] = qt_val
+            if extra_pos:
+                existing_pos_q = {p.get("question") for p in positives}
+                for ep in extra_pos:
+                    if ep.get("question") not in existing_pos_q:
+                        positives.append(ep)
 
         if not question_targets:
             continue
