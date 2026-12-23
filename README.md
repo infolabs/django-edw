@@ -182,6 +182,15 @@ In MCP tools (`edw_datamart_map`, `edw_query_entities`, `edw_pivot`), any term s
 
 - **Verified runtime matrix**: **CPython 3.12.3 · Django 6.1.4 (declared range `Django>=5.2,<6.2`) · Django REST Framework 3.18.3**, using [InfLabs `djangorestframework-bulk` `0.3.0a2`](https://github.com/infolabs/django-rest-framework-bulk/tree/1c38f85f80d857cc5c8ce311e4bbe718acb46955) (exact commit `1c38f85f80d857cc5c8ce311e4bbe718acb46955`, not upstream PyPI `0.2.1`).
 - **Canonical reproducible build & offline safety gate**: **[INSTALL.md](INSTALL.md)** (`scripts/check_safety.sh` + `scripts/check_clean_source.py`). It requires an offline verified wheelhouse and the pinned React 18 frontend bundle (`scripts/safety-inputs.json`), builds the wheel deterministically twice, verifies SHA-256 and `RECORD` integrity, and runs the **204 mandatory runtime safety cases** (`runtime_tests/` + `runtime_tests_safety_alias/` + `runtime_tests_attachments/`) plus migration drift checks.
+- **Static analysis & developer toolchain (Astral `uv` + `Ruff` + `ty`)**:
+  - `pyproject.toml` declares a PEP 735 `[dependency-groups]` `dev` group (`ruff`, `ty`, `django-stubs`, `djangorestframework-stubs`, `pytest`, `pytest-django`) that does not alter runtime wheel `METADATA` or replace the air-gapped offline release gate in [INSTALL.md](INSTALL.md).
+  - `ruff.toml` enforces high-signal runtime bug rules (`E9`, `F6`, `F7`, `F811/F821/F822/F823`, `flake8-bugbear` `B006/B007/B012/B020/B023/B025/B026`, PEP 484 explicit `Optional` `RUF013`).
+  - `ty.toml` configures zonal static type checking with Astral `ty`: strict contract checking on `mcp/edw_mcp/` and `backend/edw/ai/` (Zone A), application/REST/admin verification across `backend/edw/` (Zone B), and `if TYPE_CHECKING:` deferred ORM base-model resolution in `backend/edw/models/` + `edw/deferred.py` (Zone C).
+  ```bash
+  uv sync --group dev
+  uvx ruff check --no-cache .
+  uv run ty check
+  ```
 - **Scope boundaries of the library gate**:
   - `django-edw` is a library core (`edw` package only), not a turnkey Service Desk product.
   - Optional extras declared in `pyproject.toml` (`admin`, `task`, `geo`) are outside the mandatory runtime gate and require separate validation if enabled by a host project.

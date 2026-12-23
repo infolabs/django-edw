@@ -182,6 +182,15 @@ python -m edw_mcp.server --extensions mydomain_mcp
 
 - **Зафиксированная матрица runtime-проверки**: **CPython 3.12.3 · Django 6.1.4 (объявленный диапазон `Django>=5.2,<6.2`) · Django REST Framework 3.18.3**, пакет массовых операций [InfLabs `djangorestframework-bulk` `0.3.0a2`](https://github.com/infolabs/django-rest-framework-bulk/tree/1c38f85f80d857cc5c8ce311e4bbe718acb46955) (точный коммит `1c38f85f80d857cc5c8ce311e4bbe718acb46955`, не публичный PyPI `0.2.1`).
 - **Канонический путь воспроизводимой сборки и изолированной проверки**: **[INSTALL.md](INSTALL.md)** (`scripts/check_safety.sh` + `scripts/check_clean_source.py`). Сборка выполняется офлайн из проверенного wheelhouse и закреплённого React 18 frontend-бандла (`scripts/safety-inputs.json`), дважды пересобирает wheel для сверки SHA-256 и `RECORD`, проверяет отсутствие миграционного дрейфа и прогоняет **204 обязательных runtime-теста безопасности** (`runtime_tests/` + `runtime_tests_safety_alias/` + `runtime_tests_attachments/`).
+- **Статический анализ и инструментарий разработки (Astral `uv` + `Ruff` + `ty`)**:
+  - В `pyproject.toml` объявлена группа разработки PEP 735 `[dependency-groups]` `dev` (`ruff`, `ty`, `django-stubs`, `djangorestframework-stubs`, `pytest`, `pytest-django`), не попадающая в runtime-зависимости собираемого `wheel` и дополняющая (но не заменяющая) офлайн-шлюз приёмки [INSTALL.md](INSTALL.md).
+  - `ruff.toml` проверяет высокосигнальные классы дефектов (`E9`, `F6`, `F7`, `F811/F821/F822/F823`, `flake8-bugbear` `B006/B007/B012/B020/B023/B025/B026`, явный `Optional` по PEP 484 `RUF013`).
+  - `ty.toml` задаёт зональную статическую проверку типов на базе Astral `ty`: строгий контроль контрактов ИИ/MCP-слоя `mcp/edw_mcp/` и `backend/edw/ai/` (Зона A), проверку REST/views/admin/signals/search (Зона B) и `if TYPE_CHECKING:` типизацию отложенной материализации ORM в `backend/edw/models/` и `edw/deferred.py` (Зона C).
+  ```bash
+  uv sync --group dev
+  uvx ruff check --no-cache .
+  uv run ty check
+  ```
 - **Границы библиотечного контура**:
   - `django-edw` является встраиваемым библиотечным ядром (только пакет `edw`), а не готовым коробочным приложением Service Desk.
   - Опциональные extras в `pyproject.toml` (`admin`, `task`, `geo`) не входят в обязательный runtime-gate и требуют отдельной приёмки при подключении в конечном проекте.

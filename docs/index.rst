@@ -33,6 +33,9 @@ Overview / Обзор
 - **edw-mcp ("Graft for EDW")** — штатный аналитический, CRUD- и S1-сервер MCP (``mcp/edw_mcp/``, 14 базовых инструментов)
   с интерактивным виджетом ``ui://edw-mcp/analytics.html``, телеметрией экономии токенов
   и плагинным механизмом доменных расширений ``EDW_MCP_EXTENSIONS``.
+- **Astral Static Quality Gate (uv + Ruff + ty)** — декларативная статическая верификация кода и типов
+  (``ruff.toml``, ``ty.toml`` и PEP 735 ``[dependency-groups]`` в ``pyproject.toml``: ``uvx ruff check --no-cache .`` и ``uv run ty check``)
+  в дополнение к офлайн-шлюзу ``INSTALL.md``.
 
 Guides (English)
 ================
