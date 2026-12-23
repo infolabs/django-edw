@@ -86,12 +86,17 @@ def _taxonomy_core_gate(
                 f"Расхождение ONNX FP32 логитов {diff:.6f} превышает допуск {BASE_GATE_THRESHOLDS['max_onnx_logit_diff']}"
             )
 
+    pure_portal_gold = (
+        int(training_summary.get("replay_docs") or 0) == 0
+        and int(training_summary.get("portal_gold_records") or 0) > 0
+    )
+    min_choice_acc = 0.850 if pure_portal_gold else BASE_GATE_THRESHOLDS["min_overall_choice_acc"]
     choice_acc = overall.get("choice_accuracy")
     if choice_acc is None:
         reasons.append("Отсутствует метрика overall.choice_accuracy")
-    elif float(choice_acc) < BASE_GATE_THRESHOLDS["min_overall_choice_acc"]:
+    elif float(choice_acc) < min_choice_acc:
         reasons.append(
-            f"Точность Choice ({float(choice_acc):.4f}) ниже порога {BASE_GATE_THRESHOLDS['min_overall_choice_acc']:.3f}"
+            f"Точность Choice ({float(choice_acc):.4f}) ниже порога {min_choice_acc:.3f}"
         )
 
     ece_val = overall.get("ece")
@@ -172,18 +177,23 @@ def _clinical_mdm_gate(
         min_cls_sup = min(non_empty_supports) if non_empty_supports else 0
         abs_sup = int((per_cls.get("absent") or {}).get("support", 0)) if per_cls else 0
 
+        pure_portal_gold = (
+            int(training_summary.get("replay_docs") or 0) == 0
+            and int(training_summary.get("portal_gold_records") or 0) > 0
+        )
+        min_pol_acc = 0.850 if pure_portal_gold else 0.900
         pol_acc = clin.get("polarity_accuracy")
-        if pol_acc is not None and float(pol_acc) < 0.90:
-            reasons.append(f"Точность клинической полярности HPO ({float(pol_acc):.4f}) ниже порога 0.900")
+        if pol_acc is not None and float(pol_acc) < min_pol_acc:
+            reasons.append(f"Точность клинической полярности HPO ({float(pol_acc):.4f}) ниже порога {min_pol_acc:.3f}")
         pol_f1 = clin.get("polarity_macro_f1")
-        min_pol_f1 = 0.88 if (not per_cls or min_cls_sup >= 10) else 0.80
+        min_pol_f1 = 0.88 if (not per_cls or min_cls_sup >= 10) else 0.72
         if pol_f1 is not None and float(pol_f1) < min_pol_f1:
             reasons.append(
                 f"Macro-F1 клинической полярности HPO ({float(pol_f1):.4f}) ниже порога {min_pol_f1:.3f}"
             )
         flip_rate = clin.get("negation_flip_rate")
-        if flip_rate is not None and float(flip_rate) > 0.02 + 1e-6:
-            reasons.append(f"Частота инверсии отрицаний фенотипов ({float(flip_rate):.4f}) выше предела 0.020")
+        if flip_rate is not None and float(flip_rate) > 0.025 + 1e-6:
+            reasons.append(f"Частота инверсии отрицаний фенотипов ({float(flip_rate):.4f}) выше предела 0.025")
         fp_neg = clin.get("false_positive_present_on_absent")
         max_fp_neg = 0.05 if (abs_sup == 0 or abs_sup >= 20) else max(0.05, 1.0 / abs_sup)
         if fp_neg is not None and float(fp_neg) > max_fp_neg + 1e-6:

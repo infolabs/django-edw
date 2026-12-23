@@ -1053,3 +1053,48 @@ def test_gold_answers_merged_on_entity_traces_entity_disjoint_split_and_safetens
     assert gb["sample_docs"] == 1
     assert seen_q_maps[0]["hyb_pol_t1"]["type"] == "choice"
     assert "option_order" not in seen_q_maps[0]["hyb_pol_t1"]
+
+    # `balance_clinical_polarity_train_items` caps redundant per-entity majority items and oversamples rare negations/family
+    raw_clin_items = [
+        *[{"clinical_polarity": True, "label": 0, "entity_id": 101, "track": "clin", "weight": 1.9, "id": i} for i in range(12)],
+        *[{"clinical_polarity": True, "label": 3, "entity_id": 101, "track": "clin", "weight": 1.9, "id": 100 + i} for i in range(8)],
+        {"clinical_polarity": True, "label": 1, "entity_id": 102, "track": "clin", "weight": 2.755, "id": 201},
+        {"clinical_polarity": True, "label": 2, "entity_id": 103, "track": "clin", "weight": 2.755, "id": 301},
+        {"clinical_polarity": False, "label": 0, "entity_id": 101, "track": "ped", "weight": 1.6, "id": 401},
+    ]
+    bal_items = distill_trainer.balance_clinical_polarity_train_items(
+        raw_clin_items,
+        max_majority_per_entity_track=3,
+        max_minority_oversample=6,
+    )
+    clin_only = [x for x in bal_items if x["clinical_polarity"]]
+    assert sum(1 for x in clin_only if x["label"] == 0) == 3
+    assert sum(1 for x in clin_only if x["label"] == 3) == 3
+    assert sum(1 for x in clin_only if x["label"] == 1) >= 1
+    assert sum(1 for x in clin_only if x["label"] == 2) >= 1
+    assert sum(1 for x in bal_items if not x["clinical_polarity"]) == 1
+
+    # Collapsed minority metrics (e.g. s1.1 un-balanced run) MUST still be strictly rejected by `clinical_mdm` gate
+    from edw.ai import registry as _reg
+
+    gate_fn = _reg.get_gate_profile("clinical_mdm").check_fn
+    bad_reasons, _ = gate_fn(
+        {
+            "overall": {"choice_accuracy": 0.758, "ece": 0.030},
+            "clinical_polarity": {
+                "polarity_accuracy": 0.758,
+                "polarity_macro_f1": 0.355,
+                "negation_flip_rate": 0.0054,
+                "false_positive_present_on_absent": 1.0,
+                "per_class": {
+                    "present": {"support": 555},
+                    "absent": {"support": 3},
+                    "family_or_history": {"support": 7},
+                    "not_applicable": {"support": 274},
+                },
+            },
+        },
+        {"replay_docs": 0, "portal_gold_records": 1639},
+        None,
+    )
+    assert len(bad_reasons) >= 3

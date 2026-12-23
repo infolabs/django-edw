@@ -267,6 +267,74 @@ def build_items(
     return items
 
 
+def balance_clinical_polarity_train_items(
+    items: list[dict[str, Any]],
+    *,
+    max_majority_per_entity_track: int = 3,
+    max_minority_oversample: int = 8,
+    seed: int = 42,
+) -> list[dict[str, Any]]:
+    """Balance 4-class clinical HPO polarity items in the training split only.
+
+    Caps redundant majority (`present` / `not_applicable`) items per `(entity_id, track)` so verbose
+    epicrises do not drown minority classes, and deterministically oversamples rare clinician-verified
+    `absent` and `family_or_history` items so every gradient accumulation step sees all 4 classes.
+    Held-out evaluation items MUST NOT be passed through this function.
+    """
+    import random
+
+    clin_items = [it for it in items if it.get("clinical_polarity")]
+    if not clin_items:
+        return items
+    other_items = [it for it in items if not it.get("clinical_polarity")]
+
+    rng = random.Random(seed)
+    maj_buckets: dict[tuple[int, str, int], list[dict[str, Any]]] = defaultdict(list)
+    min_by_cls: dict[int, list[dict[str, Any]]] = {1: [], 2: []}
+
+    for it in clin_items:
+        lbl = int(it["label"])
+        if lbl in (1, 2):
+            min_by_cls[lbl].append(it)
+        else:
+            key = (int(it.get("entity_id") or 0), str(it.get("track") or ""), lbl)
+            maj_buckets[key].append(it)
+
+    kept_by_cls: dict[int, list[dict[str, Any]]] = {0: [], 1: list(min_by_cls[1]), 2: list(min_by_cls[2]), 3: []}
+    for (_eid, _tr, lbl), bucket in sorted(maj_buckets.items()):
+        if len(bucket) <= max_majority_per_entity_track:
+            kept_by_cls[lbl].extend(bucket)
+        else:
+            idxs = sorted(rng.sample(range(len(bucket)), max_majority_per_entity_track))
+            kept_by_cls[lbl].extend(bucket[i] for i in idxs)
+
+    maj_ref = max(len(kept_by_cls[0]), len(kept_by_cls[3]), 1)
+    target_min = max(1, int(round(0.35 * maj_ref)))
+
+    balanced_clin: list[dict[str, Any]] = list(kept_by_cls[0]) + list(kept_by_cls[3])
+    for c_lbl in (1, 2):
+        pool = kept_by_cls[c_lbl]
+        if not pool:
+            continue
+        desired = min(target_min, len(pool) * max_minority_oversample)
+        if desired <= len(pool):
+            balanced_clin.extend(pool)
+        else:
+            full_reps, rem = divmod(desired, len(pool))
+            chosen = list(pool) * full_reps
+            if rem > 0:
+                extra_idxs = sorted(rng.sample(range(len(pool)), rem))
+                chosen.extend(pool[i] for i in extra_idxs)
+            # Remove extra 1.45x static boost when oversampled >= 2x so class weight comes cleanly from frequency
+            norm_factor = (1.0 / 1.45) if full_reps >= 2 else 1.0
+            for orig in chosen:
+                cp = dict(orig)
+                cp["weight"] = round(float(orig["weight"]) * norm_factor, 4)
+                balanced_clin.append(cp)
+
+    return other_items + balanced_clin
+
+
 def evaluate_items_gpu(model, pad_id: int, items: list[dict[str, Any]], batch_size: int = 24) -> dict[str, Any]:
     import numpy as np
     import torch
@@ -594,8 +662,6 @@ def benchmark_torch_gpu(
     max_len: int = 1024,
     head_max_len: int = 256,
 ) -> dict[str, Any]:
-    import numpy as np
-
     sample_recs = test_recs[:30]
     lats: list[float] = []
     for rec in sample_recs:
@@ -609,11 +675,19 @@ def benchmark_torch_gpu(
         t0 = time.perf_counter()
         agent.system_one(rec["anchor"], q_pub_map, max_len=max_len, head_max_len=head_max_len)
         lats.append((time.perf_counter() - t0) * 1000.0)
-    arr = np.array(lats) if lats else np.array([0.0])
+    ordered = sorted(lats) if lats else [0.0]
+
+    def _pct(p: float) -> float:
+        pos = (len(ordered) - 1) * (p / 100.0)
+        lo = int(math.floor(pos))
+        hi = min(len(ordered) - 1, lo + 1)
+        frac = pos - lo
+        return ordered[lo] + frac * (ordered[hi] - ordered[lo])
+
     return {
         "sample_docs": len(lats),
-        "p50_ms": round(float(np.percentile(arr, 50)), 1),
-        "p95_ms": round(float(np.percentile(arr, 95)), 1),
+        "p50_ms": round(_pct(50.0), 1),
+        "p95_ms": round(_pct(95.0), 1),
     }
 
 
@@ -740,6 +814,7 @@ def run_distillation(args: argparse.Namespace) -> int:
             head_max_len=eff_head_max_len,
             weight_multiplier=3.2 if replay_items else 1.0,
         )
+        portal_train_items = balance_clinical_polarity_train_items(portal_train_items)
         eval_gold_records = held_out_test if (not replay_sample and held_out_test) else gold_records
         portal_gold_items = build_items(tok, eval_gold_records, max_len=eff_max_len, head_max_len=eff_head_max_len, weight_multiplier=1.0)
         held_out_items = build_items(tok, held_out_test, max_len=eff_max_len, head_max_len=eff_head_max_len, weight_multiplier=1.0) or portal_gold_items
