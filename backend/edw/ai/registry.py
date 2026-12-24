@@ -143,9 +143,14 @@ def _taxonomy_core_gate(
             f"Латентность CPU ONNX p95 ({float(p95_ms):.1f} мс) выше бюджета {BASE_GATE_THRESHOLDS['max_cpu_p95_ms']:.0f} мс"
         )
 
+    paired_before = ((metrics.get("held_out_before") or {}).get("overall")) if isinstance(metrics.get("held_out_before"), dict) else None
     base_metrics = getattr(baseline_artifact, "metrics", None) if baseline_artifact is not None else None
-    if isinstance(base_metrics, dict) and base_metrics.get("overall"):
-        b_ov = base_metrics["overall"]
+    b_ov = (
+        paired_before
+        if (isinstance(paired_before, dict) and paired_before.get("choice_accuracy") is not None)
+        else (base_metrics.get("overall") if isinstance(base_metrics, dict) else None)
+    )
+    if isinstance(b_ov, dict):
         if choice_acc is not None and b_ov.get("choice_accuracy") is not None:
             d_acc = round(float(choice_acc) - float(b_ov["choice_accuracy"]), 4)
             deltas["choice_accuracy"] = d_acc

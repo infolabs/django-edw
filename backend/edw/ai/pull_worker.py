@@ -291,11 +291,20 @@ class InProcessOnnxRunner:
         head_max_len: int | None = None,
         *,
         version_tag: str = "",
+        prefer_quant: bool = False,
+        quant_onnx_path: str = "",
         agent_builder: Callable[[str, str, int], Any] | None = None,
     ):
         self._lock = threading.RLock()
         self.ckpt = ckpt
-        self.onnx_path = onnx_path
+        self.fp32_onnx_path = onnx_path
+        self.prefer_quant = bool(prefer_quant)
+        eff_onnx = (
+            quant_onnx_path
+            if (self.prefer_quant and quant_onnx_path and os.path.isfile(quant_onnx_path))
+            else onnx_path
+        )
+        self.onnx_path = eff_onnx
         self.threads = max(1, int(threads))
         self.max_len = max_len
         self.head_max_len = head_max_len
@@ -303,7 +312,7 @@ class InProcessOnnxRunner:
         self.model = version_tag or model
         self.active_version_tag = version_tag or model
         self.generation = 1
-        self.agent, _ = self._build_and_warmup_agent(ckpt, onnx_path)
+        self.agent, _ = self._build_and_warmup_agent(ckpt, eff_onnx)
 
     def _build_and_warmup_agent(self, ckpt: str, onnx_path: str) -> tuple[Any, float]:
         t0 = time.perf_counter()
@@ -334,31 +343,40 @@ class InProcessOnnxRunner:
         ckpt_path: str,
         onnx_path: str,
         expected_sha256: str = "",
+        quant_onnx_path: str = "",
     ) -> dict[str, Any]:
         """Stage, verify SHA-256, warm up in second buffer, and atomically swap active ONNX session."""
         clean_tag = (version_tag or "").strip()
         if not clean_tag:
             raise ValueError("Empty version_tag for hot_swap")
-        eff_onnx = (onnx_path or self.onnx_path).strip()
+        eff_fp32 = (onnx_path or self.fp32_onnx_path or self.onnx_path).strip()
         eff_ckpt = (ckpt_path or self.ckpt).strip()
-        if not eff_onnx or not os.path.isfile(eff_onnx):
-            raise FileNotFoundError(f"ONNX artifact missing on worker: {eff_onnx!r}")
+        if not eff_fp32 or not os.path.isfile(eff_fp32):
+            raise FileNotFoundError(f"ONNX artifact missing on worker: {eff_fp32!r}")
         if eff_ckpt and not os.path.exists(eff_ckpt):
             raise FileNotFoundError(f"Checkpoint directory missing on worker: {eff_ckpt!r}")
 
         if expected_sha256:
-            actual_sha = compute_onnx_sha256(eff_onnx)
+            actual_sha = compute_onnx_sha256(eff_fp32)
             if actual_sha.lower() != expected_sha256.strip().lower():
                 raise ValueError(
                     f"ONNX SHA-256 mismatch for {clean_tag}: "
                     f"expected {expected_sha256[:16]}..., got {actual_sha[:16]}..."
                 )
 
+        clean_quant = (quant_onnx_path or "").strip()
+        eff_onnx = (
+            clean_quant
+            if (self.prefer_quant and clean_quant and os.path.isfile(clean_quant))
+            else eff_fp32
+        )
+
         if (
             os.path.abspath(eff_onnx) == os.path.abspath(self.onnx_path)
             and os.path.abspath(eff_ckpt) == os.path.abspath(self.ckpt)
         ):
             with self._lock:
+                self.fp32_onnx_path = eff_fp32
                 self.active_version_tag = clean_tag
                 self.model = clean_tag
             return {"swapped": True, "adopted_existing": True, "version_tag": clean_tag, "warmup_ms": 0.0}
@@ -367,6 +385,7 @@ class InProcessOnnxRunner:
         with self._lock:
             self.agent = staged_agent
             self.ckpt = eff_ckpt
+            self.fp32_onnx_path = eff_fp32
             self.onnx_path = eff_onnx
             self.active_version_tag = clean_tag
             self.model = clean_tag
@@ -607,6 +626,8 @@ def build_inprocess_runner(
     dtype: str = "auto",
     strict_device: bool = False,
     threads: int = 8,
+    prefer_quant: bool = False,
+    quant_onnx_path: str = "",
     max_len: int | None = None,
     head_max_len: int | None = None,
 ) -> Any:
@@ -626,6 +647,8 @@ def build_inprocess_runner(
             max_len=max_len,
             head_max_len=head_max_len,
             version_tag=version_tag,
+            prefer_quant=prefer_quant,
+            quant_onnx_path=quant_onnx_path,
         )
 
     if norm_dev == "auto":
@@ -787,14 +810,18 @@ def _sync_desired_model(
         return
 
     d_sha = str(desired.get("sha256") or "").strip()
+    d_quant = str(desired.get("quant_onnx_path") or "").strip()
     health_path = "/models/report-health/" if ai_base.endswith("/api/publisher/ai") else "/worker/models/report-health/"
     try:
-        swap_res = runner.hot_swap(
-            version_tag=d_tag,
-            ckpt_path=d_ckpt,
-            onnx_path=d_onnx,
-            expected_sha256=d_sha,
-        )
+        swap_kwargs: dict[str, Any] = {
+            "version_tag": d_tag,
+            "ckpt_path": d_ckpt,
+            "onnx_path": d_onnx,
+            "expected_sha256": d_sha,
+        }
+        if isinstance(runner, InProcessOnnxRunner) and d_quant:
+            swap_kwargs["quant_onnx_path"] = d_quant
+        swap_res = runner.hot_swap(**swap_kwargs)
         print(f"[edw-ai-worker] Hot-Swap OK -> {d_tag} (warmup={swap_res.get('warmup_ms')} ms)", flush=True)
         _http_json(
             f"{ai_base}{health_path}",
@@ -984,6 +1011,11 @@ def main(argv: list[str] | None = None) -> int:
         default=str(os.environ.get("LAYA_STRICT_DEVICE", "")).lower() in ("1", "true", "yes"),
     )
     p.add_argument("--threads", type=int, default=int(os.environ.get("LAYA_THREADS", "8") or "8"))
+    p.add_argument(
+        "--prefer-quant-onnx",
+        action="store_true",
+        default=str(os.environ.get("LAYA_PREFER_QUANT_ONNX", "")).lower() in ("1", "true", "yes"),
+    )
     p.add_argument("--hf-repo", default=os.environ.get("LAYA_HF_REPO", ""))
     p.add_argument(
         "--hf-onnx-variant",
@@ -1022,6 +1054,11 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("error: --token / AI_WORKER_TOKEN or --sites-file is required")
 
     eff_ckpt = (args.ckpt or args.onnx_ckpt or "").strip()
+    inferred_quant = ""
+    if args.onnx_path and args.prefer_quant_onnx:
+        cand_q = Path(args.onnx_path).with_name("laya_s1_quant.onnx")
+        if cand_q.is_file():
+            inferred_quant = str(cand_q)
     if eff_ckpt and (args.onnx_path or args.device != "onnx"):
         runner: Any = build_inprocess_runner(
             eff_ckpt,
@@ -1031,6 +1068,8 @@ def main(argv: list[str] | None = None) -> int:
             dtype=args.dtype,
             strict_device=bool(args.strict_device),
             threads=args.threads,
+            prefer_quant=bool(args.prefer_quant_onnx),
+            quant_onnx_path=inferred_quant,
         )
     elif args.hf_repo:
         want_st = args.device in ("cuda", "mps", "cpu") or (args.device == "auto" and _torch_cuda_ready()[0])

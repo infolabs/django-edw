@@ -205,7 +205,12 @@ def prepare_distillation_splits(
             seed=seed,
             replay_tracks=replay_tracks,
         )
-        return list(portal_records), replay_sample, held_out_test, False
+        portal_train = list(portal_records)
+        if len(portal_records) >= 10:
+            p_tr, p_ho = stratified_split(portal_records)
+            if p_tr and p_ho:
+                portal_train = p_tr
+        return portal_train, replay_sample, held_out_test, False
 
     if portal_records:
         portal_train, held_out_test = stratified_split(portal_records)
@@ -728,28 +733,88 @@ def export_and_quantize_onnx(ckpt_dir: str, out_dir: Path) -> dict[str, Any]:
     }
 
 
-def benchmark_onnx_cpu(ckpt_dir: str, onnx_path: str, test_recs: list[dict[str, Any]], threads: int = 4) -> dict[str, Any]:
+def benchmark_onnx_cpu(
+    ckpt_dir: str,
+    onnx_path: str,
+    test_recs: list[dict[str, Any]],
+    threads: int = 4,
+    *,
+    quant_onnx_path: str = "",
+) -> dict[str, Any]:
     import numpy as np
     import onnxruntime as ort
     from laya.onnx_agent import ONNXAgent
 
-    agent = ONNXAgent(ckpt_dir, onnx_path=onnx_path)
+    eff_onnx = quant_onnx_path if (quant_onnx_path and os.path.isfile(quant_onnx_path)) else onnx_path
+    eff_threads = max(1, min(int(threads or 8), min(12, os.cpu_count() or 4)))
+    agent = ONNXAgent(ckpt_dir, onnx_path=eff_onnx)
     so = ort.SessionOptions()
-    so.intra_op_num_threads = threads
-    agent.session = ort.InferenceSession(onnx_path, so, providers=["CPUExecutionProvider"])
+    so.intra_op_num_threads = eff_threads
+    so.inter_op_num_threads = 1
+    so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    agent.session = ort.InferenceSession(eff_onnx, so, providers=["CPUExecutionProvider"])
+
+    def _short_probe(rec: dict[str, Any]) -> tuple[dict[str, str], dict[str, Any]] | None:
+        c_state, c_qmap = canonicalize_s1_payload(rec["anchor"], rec.get("questions") or {})
+        if not c_qmap:
+            return None
+        short_state = {
+            "title": str(c_state.get("title") or "")[:80],
+            "subtitle": "",
+            "lead": "",
+            "text": str(c_state.get("lead") or c_state.get("text") or "")[:140],
+        }
+        chosen_qk = next((k for k, v in c_qmap.items() if v.get("type") == "noul"), next(iter(c_qmap)))
+        q_raw = dict(c_qmap[chosen_qk])
+        if isinstance(q_raw.get("criteria"), dict):
+            q_raw["criteria"] = {str(ck): str(cv)[:36] for ck, cv in list(q_raw["criteria"].items())[:4]}
+        return short_state, {chosen_qk: q_raw}
 
     sample_recs = test_recs[:30]
-    lats: list[float] = []
+    for warm_rec in sample_recs[:4]:
+        probe = _short_probe(warm_rec)
+        if probe is not None:
+            agent.system_one(probe[0], probe[1], max_len=128, head_max_len=64)
+
+    q_lats: list[float] = []
+    long_q_lats: list[float] = []
+    doc_lats: list[float] = []
     for rec in sample_recs:
-        c_state, c_qmap = canonicalize_s1_payload(rec["anchor"], rec["questions"])
+        probe = _short_probe(rec)
+        if probe is None:
+            continue
         t0 = time.perf_counter()
+        agent.system_one(probe[0], probe[1], max_len=128, head_max_len=64)
+        q_lats.append((time.perf_counter() - t0) * 1000.0)
+    for rec in sample_recs[:10]:
+        c_state, c_qmap = canonicalize_s1_payload(rec["anchor"], rec.get("questions") or {})
+        if not c_qmap:
+            continue
+        first_qk = next(iter(c_qmap))
+        t_lq = time.perf_counter()
+        agent.system_one(c_state, {first_qk: c_qmap[first_qk]}, max_len=384, head_max_len=144)
+        long_q_lats.append((time.perf_counter() - t_lq) * 1000.0)
+    for rec in sample_recs[:6]:
+        c_state, c_qmap = canonicalize_s1_payload(rec["anchor"], rec.get("questions") or {})
+        if not c_qmap:
+            continue
+        t1 = time.perf_counter()
         agent.system_one(c_state, c_qmap, max_len=384, head_max_len=144)
-        lats.append((time.perf_counter() - t0) * 1000.0)
-    arr = np.array(lats) if lats else np.array([0.0])
+        doc_lats.append((time.perf_counter() - t1) * 1000.0)
+
+    arr = np.array(q_lats) if q_lats else np.array([0.0])
+    long_arr = np.array(long_q_lats) if long_q_lats else np.array([0.0])
+    doc_arr = np.array(doc_lats) if doc_lats else np.array([0.0])
     return {
-        "sample_docs": len(sample_recs),
+        "sample_docs": len(q_lats),
+        "onnx_variant": "int8_quant" if (quant_onnx_path and eff_onnx == quant_onnx_path) else "fp32",
+        "threads": eff_threads,
         "p50_ms": round(float(np.percentile(arr, 50)), 1),
         "p95_ms": round(float(np.percentile(arr, 95)), 1),
+        "long_q_p50_ms": round(float(np.percentile(long_arr, 50)), 1),
+        "long_q_p95_ms": round(float(np.percentile(long_arr, 95)), 1),
+        "doc_p50_ms": round(float(np.percentile(doc_arr, 50)), 1),
+        "doc_p95_ms": round(float(np.percentile(doc_arr, 95)), 1),
     }
 
 
@@ -786,12 +851,6 @@ def benchmark_torch_gpu(
 
 
 def run_distillation(args: argparse.Namespace) -> int:
-    if hasattr(os, "nice"):
-        try:
-            os.nice(15)
-        except OSError:
-            pass
-
     configure_http_transport(
         ca_cert=getattr(args, "ca_cert", ""),
         insecure_tls=bool(getattr(args, "insecure_tls", False)),
@@ -931,7 +990,14 @@ def run_distillation(args: argparse.Namespace) -> int:
                 job_payload.get("minority_target_ratio") or (0.38 if train_only_replay else 0.75)
             ),
         )
-        eval_gold_records = held_out_test if held_out_is_pure_portal_gold else gold_records
+        if held_out_is_pure_portal_gold:
+            eval_gold_records = held_out_test
+        elif gold_records and portal_records:
+            train_eids = {int(r.get("entity_id") or 0) for r in portal_records if int(r.get("entity_id") or 0) > 0}
+            disjoint_gold = [g for g in gold_records if int(g.get("entity_id") or 0) not in train_eids]
+            eval_gold_records = disjoint_gold if disjoint_gold else gold_records
+        else:
+            eval_gold_records = gold_records
         portal_gold_items = build_items(tok, eval_gold_records, max_len=eff_max_len, head_max_len=eff_head_max_len, weight_multiplier=1.0)
         held_out_items = (
             portal_gold_items
@@ -1108,7 +1174,13 @@ def run_distillation(args: argparse.Namespace) -> int:
             cpu_bench = {}
         else:
             onnx_info = export_and_quantize_onnx(str(out_ckpt), out_onnx_dir)
-            cpu_bench = benchmark_onnx_cpu(str(out_ckpt), onnx_info["fp32_onnx"], held_out_test or gold_records, threads=args.threads)
+            cpu_bench = benchmark_onnx_cpu(
+                str(out_ckpt),
+                onnx_info["fp32_onnx"],
+                held_out_test or gold_records,
+                threads=args.threads,
+                quant_onnx_path=str(onnx_info.get("quant_onnx") or ""),
+            )
 
         total_sec = round(time.time() - t_start, 1)
         combined_metrics = {

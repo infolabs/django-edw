@@ -1216,3 +1216,76 @@ def test_gold_answers_merged_on_entity_traces_entity_disjoint_split_and_safetens
         }],
     )
     assert seen_order == [["present", "absent", "family_or_history", "not_applicable"]]
+
+    # When `train_only_replay=False` and `portal_records >= 10`, `prepare_distillation_splits`
+    # holds out ~10% of portal entities from `portal_train` so `portal_gold` has zero entity leakage
+    pub_portal_pool = [
+        {"track": "editorial_full", "entity_id": 5000 + i, "trace_id": i}
+        for i in range(1, 21)
+    ]
+    pub_replay_pool = [
+        {"track": "editorial_full", "entity_id": 20000 + i}
+        for i in range(1, 31)
+    ]
+    p_tr2, r_tr2, ho_te2, pure_ho2 = distill_trainer.prepare_distillation_splits(
+        pub_portal_pool,
+        pub_replay_pool,
+        train_only_replay=False,
+        replay_limit=12,
+    )
+    assert pure_ho2 is False
+    assert len(p_tr2) == 18
+    assert len(r_tr2) == 12
+    assert all(r["entity_id"] >= 20001 for r in ho_te2)
+    held_out_portal_eids = {r["entity_id"] for r in pub_portal_pool} - {r["entity_id"] for r in p_tr2}
+    assert len(held_out_portal_eids) == 2
+
+    # `InProcessOnnxRunner(prefer_quant=True)` verifies `fp32_onnx` SHA-256 while executing `quant_onnx_path`
+    fp32_a = tmp_path / "v04_fp32.onnx"
+    quant_a = tmp_path / "v04_quant.onnx"
+    fp32_b = tmp_path / "v05_fp32.onnx"
+    quant_b = tmp_path / "v05_quant.onnx"
+    fp32_a.write_bytes(b"fp32-v04-weights")
+    quant_a.write_bytes(b"int8-v04-weights")
+    fp32_b.write_bytes(b"fp32-v05-weights")
+    quant_b.write_bytes(b"int8-v05-weights")
+    sha_b = pull_worker.compute_onnx_sha256(str(fp32_b))
+
+    loaded_onnx_paths: list[str] = []
+
+    def _quant_spy_builder(c_dir: str, o_path: str, n_thr: int):
+        loaded_onnx_paths.append(o_path)
+        return type("_DummyWarmAgent", (), {"system_one": lambda self, *a, **k: {"answers": {}}})()
+
+    q_runner = pull_worker.InProcessOnnxRunner(
+        str(tmp_path),
+        str(fp32_a),
+        version_tag="s1-v0.4.1",
+        prefer_quant=True,
+        quant_onnx_path=str(quant_a),
+        agent_builder=_quant_spy_builder,
+    )
+    assert q_runner.onnx_path == str(quant_a)
+    assert q_runner.fp32_onnx_path == str(fp32_a)
+
+    with pytest.raises(ValueError, match="ONNX SHA-256 mismatch"):
+        q_runner.hot_swap(
+            version_tag="s1-v0.5.0",
+            ckpt_path=str(tmp_path),
+            onnx_path=str(fp32_b),
+            quant_onnx_path=str(quant_b),
+            expected_sha256="0" * 64,
+        )
+    assert q_runner.active_version_tag == "s1-v0.4.1"
+
+    swap_ok = q_runner.hot_swap(
+        version_tag="s1-v0.5.0",
+        ckpt_path=str(tmp_path),
+        onnx_path=str(fp32_b),
+        quant_onnx_path=str(quant_b),
+        expected_sha256=sha_b,
+    )
+    assert swap_ok["swapped"] is True
+    assert q_runner.active_version_tag == "s1-v0.5.0"
+    assert q_runner.onnx_path == str(quant_b)
+    assert loaded_onnx_paths == [str(quant_a), str(quant_b)]
