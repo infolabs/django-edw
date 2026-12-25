@@ -5,6 +5,7 @@ and optional clinical polarity filtering.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 import html
 import math
@@ -619,10 +620,10 @@ def search_knowledge(
     *,
     mode: str = "auto",
     data_mart: str | int | None = None,
-    entity_kinds: list[str] | None = None,
-    visibility_scopes: list[str] | None = None,
-    term_ids: list[int | str] | None = None,
-    exclude_term_ids: list[int | str] | None = None,
+    entity_kinds: Sequence[str] | None = None,
+    visibility_scopes: Sequence[str] | None = None,
+    term_ids: Sequence[int | str] | None = None,
+    exclude_term_ids: Sequence[int | str] | None = None,
     year: int | None = None,
     exclude_negated: bool = False,
     top_k: int = 10,

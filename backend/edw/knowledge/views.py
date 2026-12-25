@@ -57,8 +57,8 @@ class KnowledgeSearchView(EdwKnowledgeBaseAPIView):
         scopes = _parse_list_param(params.get("scopes") or params.get("visibility_scopes") or params.get("scope"))
         terms = _parse_list_param(params.get("terms") or params.get("term_ids"))
         exclude_terms = _parse_list_param(params.get("exclude_terms") or params.get("exclude_term_ids"))
-        raw_year = params.get("year")
-        year = int(raw_year) if str(raw_year or "").strip().isdigit() else None
+        raw_year_str = str(params.get("year") or "").strip()
+        year = int(raw_year_str) if raw_year_str.isdigit() else None
         top_k = int(params.get("top_k") or params.get("limit") or 10)
         page = int(params.get("page") or 1)
         exclude_negated = str(params.get("exclude_negated") or "").lower() in ("1", "true", "yes")

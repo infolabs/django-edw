@@ -179,7 +179,8 @@ def _clinical_mdm_gate(
     reasons, deltas = _taxonomy_core_gate(metrics, training_summary, baseline_artifact)
     clin = metrics.get("clinical_polarity") or {}
     if clin:
-        per_cls = clin.get("per_class") if isinstance(clin.get("per_class"), dict) else {}
+        raw_per_cls = clin.get("per_class")
+        per_cls: dict[str, Any] = raw_per_cls if isinstance(raw_per_cls, dict) else {}
         non_empty_supports = [
             int(v.get("support", 0))
             for v in per_cls.values()

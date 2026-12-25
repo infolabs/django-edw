@@ -274,7 +274,8 @@ def default_build_entity_chunks(
             url = ""
 
     created_at = getattr(real, "created_at", None)
-    pub_year = int(created_at.year) if getattr(created_at, "year", None) else None
+    raw_year = getattr(created_at, "year", None)
+    pub_year = int(raw_year) if raw_year else None
     term_ids, term_names = extract_entity_terms(real)
     facts = normalize_key_facts(getattr(real, "key_facts", None))
 

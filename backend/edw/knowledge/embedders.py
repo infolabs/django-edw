@@ -32,9 +32,9 @@ import urllib.request
 logger = logging.getLogger(__name__)
 
 try:
-    import numpy as np  # type: ignore
+    import numpy as np
 except Exception:  # pragma: no cover
-    np = None  # type: ignore
+    np = None
 
 QWEN3_QUERY_INSTRUCT = (
     "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"
@@ -234,8 +234,8 @@ class OnnxEmbedder(BaseEmbedder):
             if self._init_error:
                 return False
             try:
-                import onnxruntime as ort  # type: ignore
-                from tokenizers import Tokenizer  # type: ignore
+                import onnxruntime as ort
+                from tokenizers import Tokenizer
             except Exception as exc:
                 self._init_error = f"onnxruntime/tokenizers unavailable: {exc}"
                 logger.warning("Knowledge OnnxEmbedder disabled: %s", self._init_error)
@@ -327,7 +327,7 @@ class OnnxEmbedder(BaseEmbedder):
         return self._embed_subbatch_f16(texts, is_query=is_query)
 
     def _embed_subbatch_f16(self, texts: list[str], *, is_query: bool = False) -> list[bytes] | None:
-        assert self._session is not None and self._tokenizer is not None
+        assert self._session is not None and self._tokenizer is not None and np is not None
 
         prepared: list[str] = []
         for t in texts:
