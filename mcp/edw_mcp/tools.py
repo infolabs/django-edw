@@ -1763,9 +1763,199 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
         )
     )
 
+    # ------------------------------------------------------------------
+    # Ontology-Grounded Hybrid RAG (`edw.knowledge`)
+    # ------------------------------------------------------------------
+
+    _POLARITY_BADGES_RU = {
+        "present": "[Есть]",
+        "absent": "[Отрицается]",
+        "excluded": "[Отрицается]",
+        "negated": "[Отрицается]",
+        "family": "[Семейный анамнез]",
+        "family_or_history": "[Семейный анамнез]",
+    }
+
+    def handle_knowledge_search(args: dict[str, Any]) -> ToolResult:
+        query = str(args.get("query") or "").strip()
+        if not query:
+            raise ValueError("Параметр 'query' обязателен для поиска по базе знаний.")
+        req_body: dict[str, Any] = {
+            "query": query,
+            "mode": str(args.get("mode") or "auto"),
+            "top_k": max(1, min(int(args.get("top_k") or 8), 25)),
+            "page": max(1, int(args.get("page") or 1)),
+            "exclude_negated": bool(args.get("exclude_negated", False)),
+        }
+        if args.get("data_mart"):
+            req_body["data_mart"] = str(args["data_mart"]).strip()
+        for list_key in ("kinds", "scopes", "terms", "exclude_terms"):
+            val = args.get(list_key)
+            if val not in (None, "", []):
+                req_body[list_key] = val
+        if args.get("year") not in (None, ""):
+            req_body["year"] = int(args["year"])
+
+        payload, raw_bytes = client.knowledge_search(req_body)
+        if not payload.get("ok", True):
+            err_msg = str(payload.get("error") or "База знаний недоступна.")
+            return ToolResult(text=err_msg, structured_content=payload, is_error=True)
+
+        docs = payload.get("documents") or []
+        total_cand = int(payload.get("total_candidates") or len(docs))
+        mode_used = payload.get("mode_used") or "lexical"
+        lines = [
+            f"Гибридный поиск знаний EDW по запросу «{payload.get('query', query)}» "
+            f"(режим=`{mode_used}`, найдено документов=**{total_cand}**, `{payload.get('elapsed_ms', 0)} мс`):"
+        ]
+        capsule = payload.get("answer_capsule")
+        if isinstance(capsule, dict):
+            lead = str(capsule.get("lead") or "").strip()
+            src = capsule.get("lead_source") or {}
+            if lead:
+                lines.append(f"\n**Краткая выжимка** (*{src.get('title', 'источник')}*): {lead}")
+            facts = capsule.get("facts") or []
+            if facts:
+                lines.append("**Ключевые факты:**")
+                for f_it in facts[:4]:
+                    lines.append(f"- {f_it.get('fact')} (*{f_it.get('title', '')}*)")
+
+        if docs:
+            lines.append("\n**Документы и фрагменты:**")
+            for idx, doc in enumerate(docs, start=1):
+                pol = _POLARITY_BADGES_RU.get(str(doc.get("polarity") or ""), "")
+                pol_str = f" {pol}" if pol else ""
+                ref_bits = []
+                if doc.get("entity_id") is not None:
+                    ref_bits.append(f"entity_id={doc['entity_id']}")
+                if doc.get("source_key"):
+                    ref_bits.append(f"key={doc['source_key']}")
+                if doc.get("semantic_score") is not None:
+                    ref_bits.append(f"cos={doc['semantic_score']}")
+                ref_info = f" (`{' · '.join(ref_bits)}`)" if ref_bits else ""
+                sec_info = f" → *{doc['primary_section']}*" if doc.get("primary_section") else ""
+                lines.append(
+                    f"{idx}. [{doc.get('entity_kind_label') or doc.get('entity_kind')}] "
+                    f"**{doc.get('title')}**{sec_info}{pol_str}{ref_info}\n"
+                    f"   {doc.get('snippet', '')}"
+                )
+                for sub in (doc.get("matched_sections") or [])[:2]:
+                    sub_pol = _POLARITY_BADGES_RU.get(str(sub.get("polarity") or ""), "")
+                    sub_pol_s = f" {sub_pol}" if sub_pol else ""
+                    lines.append(f"   ↳ *{sub.get('section_title', 'Секция')}*{sub_pol_s}: {sub.get('snippet', '')}")
+        else:
+            lines.append("Совпадений не найдено.")
+
+        txt = "\n".join(lines)
+        metrics = compute_graft_telemetry(
+            output_text=txt,
+            equivalent_rest_calls=max(6, total_cand + 4),
+            explicit_baseline_bytes=max(raw_bytes, max(8, total_cand) * 4096),
+            entities_aggregated=max(total_cand, len(docs)),
+        )
+        return ToolResult(
+            text=clamp_model_text(txt, footer=format_telemetry_footer(metrics)),
+            structured_content={**payload, "telemetry": metrics},
+        )
+
+    server.register_tool(
+        ToolSpec(
+            name="edw_knowledge_search",
+            title="Гибридный RAG-поиск знаний и справочников EDW (FTS + ONNX Embeddings + RRF, Zero-PII)",
+            description=(
+                "Выполняет быстрый гибридный семантический и полнотекстовый поиск (`PostgreSQL 16 FTS + ONNX float16 + Anchored RRF`) "
+                "по индексу знаний `edw.knowledge` (справочники, онтологии HPO/заболеваний, компетенции специалистов, страницы и документы). "
+                "Поддерживает предфильтрацию по витрине `data_mart`, рубрикам `terms`, булеву исключению `exclude_terms` (`!slug`), "
+                "типам объектов `kinds` и отсечению отрицаемых признаков (`exclude_negated=true`), возвращая компактную выжимку `answer_capsule`."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Поисковый запрос на естественном языке (RU/EN), термин или клиническое описание."},
+                    "data_mart": {"type": "string", "description": "Необязательный slug или ID витрины DataMart для сужения области поиска."},
+                    "kinds": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Фильтр типов записей (например ['hpo', 'disease', 'doctor'] или ['page', 'publication', 'person']).",
+                    },
+                    "scopes": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Необязательный фильтр контуров видимости (например ['public_ref']).",
+                    },
+                    "terms": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Список ID, slug или path терминов EDW для включения (с учётом поддеревьев).",
+                    },
+                    "exclude_terms": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Список ID, slug или path терминов EDW для булева исключения NOT.",
+                    },
+                    "year": {"type": "integer", "description": "Необязательный фильтр года публикации."},
+                    "mode": {
+                        "type": "string",
+                        "enum": ["auto", "hybrid", "lexical"],
+                        "description": "Режим поиска: 'auto' (гибридный при активном ONNX-эмбеддере, иначе лексический), 'hybrid' или 'lexical'.",
+                    },
+                    "exclude_negated": {
+                        "type": "boolean",
+                        "description": "Исключать фрагменты с отрицательной клинической полярностью (absent / отрицается).",
+                    },
+                    "top_k": {"type": "integer", "description": "Максимум документов на страницу (1..25, по умолчанию 8)."},
+                    "page": {"type": "integer", "description": "Номер страницы результатов (по умолчанию 1)."},
+                },
+                "required": ["query"],
+            },
+            handler=handle_knowledge_search,
+            annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+        )
+    )
+
+    def handle_knowledge_status(args: dict[str, Any]) -> ToolResult:
+        payload, raw_bytes = client.knowledge_status(fresh=bool(args.get("fresh", False)))
+        lines = [
+            f"Статус гибридного индекса знаний EDW (`enabled={payload.get('enabled')}`, режим=`{payload.get('mode')}`):",
+            f"- Движок векторов: `{payload.get('vector_engine', 'float16_simd')}` · бэкенд=`{payload.get('embedding_backend', 'none')}` "
+            f"(`{'онлайн' if payload.get('embedder_online') else 'лексический fallback'}`), модель=`{payload.get('embedding_model') or '—'}` (`dim={payload.get('embedding_dim', 0)}`)",
+            f"- Покрытие: фрагментов=**{payload.get('total_chunks', 0)}**, с векторами=**{payload.get('vector_chunks', 0)}** "
+            f"(`{payload.get('vector_coverage_pct', 0)}%`), объектов=`{payload.get('total_entities', 0)}`",
+            f"- По типам (`by_kind`): `{payload.get('by_kind') or {}}` · по контурам (`by_scope`): `{payload.get('by_scope') or {}}`",
+        ]
+        txt = "\n".join(lines)
+        metrics = compute_graft_telemetry(
+            output_text=txt,
+            equivalent_rest_calls=3,
+            explicit_baseline_bytes=max(raw_bytes, 2048),
+        )
+        return ToolResult(
+            text=clamp_model_text(txt, footer=format_telemetry_footer(metrics)),
+            structured_content={**payload, "telemetry": metrics},
+        )
+
+    server.register_tool(
+        ToolSpec(
+            name="edw_knowledge_status",
+            title="Диагностика индекса знаний и ONNX-эмбеддера EDW",
+            description=(
+                "Возвращает состояние индекса `edw.knowledge`: число фрагментов по типам и контурам видимости, "
+                "долю покрытия `float16` векторами, активную ONNX-модель эмбеддингов и доступность воркера."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "fresh": {"type": "boolean", "description": "Обновить диагностику в обход 30-секундного кеша."},
+                },
+            },
+            handler=handle_knowledge_status,
+            annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+        )
+    )
+
     # Stage 3: Role-scoped profile projections for core django-edw tools
     if hasattr(server, "register_profile_tools"):
-        server.register_profile_tools("journalist", ("edw_search_terms", "edw_s1_classify"))
+        server.register_profile_tools("journalist", ("edw_search_terms", "edw_s1_classify", "edw_knowledge_search"))
         server.register_profile_tools(
             "webmaster",
             (
@@ -1776,6 +1966,8 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                 "edw_s1_classify",
                 "edw_manage_s1_models",
                 "edw_export_s1_dataset",
+                "edw_knowledge_search",
+                "edw_knowledge_status",
             ),
         )
         server.register_profile_tools(
@@ -1791,5 +1983,7 @@ def register_core_edw_tools(server: McpServer, client: EdwClient) -> None:
                 "edw_s1_classify",
                 "edw_manage_s1_models",
                 "edw_export_s1_dataset",
+                "edw_knowledge_search",
+                "edw_knowledge_status",
             ),
         )

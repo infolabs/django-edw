@@ -33,6 +33,7 @@ INSTALLED_APPS = (
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.admin",
+    "django.contrib.postgres",
     "polymorphic",
     "mptt",
     "rest_framework",
@@ -77,4 +78,11 @@ EDW_AI = {
     "decision_chain": ["stub"],
     "worker_token": "test-worker-secret-token",
     "min_confidence": 0.50,
+}
+
+EDW_KNOWLEDGE = {
+    "enabled": True,
+    "chunk_model": "edw_ai_test.KnowledgeChunk",
+    "mode": "auto",
+    "scrubber": "edw.ai.scrubbers.DefaultContactScrubber",
 }

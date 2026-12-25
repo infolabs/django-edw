@@ -331,6 +331,60 @@ def get_ai_setting(key, default=None):
     return get_ai_settings().get(key, default)
 
 
+KNOWLEDGE_DEFAULTS = {
+    'enabled': False,
+    'chunk_model': None,
+    'mode': 'auto',
+    'public_ui': True,
+    'auto_index_on_save': True,
+    'async_pull_embed': False,
+    'embedding_chain': ['http', 'local_onnx', 'pull_worker', 'noop'],
+    'embedding_backend': '',
+    'embedding_preset': 'pro',
+    'embedding_url': 'http://127.0.0.1:8915',
+    'embedding_model_dir': '',
+    'embedding_model_name': 'qwen3-embedding-0.6b-int8',
+    'embedding_dim': 1024,
+    'embedding_timeout': 1.8,
+    'pull_embed_wait_timeout': 3.5,
+    'query_cache_seconds': 300,
+    'max_chunk_chars': 1100,
+    'chunk_overlap_chars': 120,
+    'max_chunks_per_entity': 2,
+    'per_page': 10,
+    'rrf_k': 60.0,
+    'lexical_weight': 1.0,
+    'vector_weight': 1.15,
+    'min_vector_similarity': 0.38,
+    'vector_only_min_similarity': 0.56,
+    'vector_only_max_drop': 0.08,
+    'relative_score_cutoff': 0.55,
+    'scrubber': None,
+    'chunk_builder': None,
+    'extra_sources_builder': None,
+    'chunk_writer': None,
+    'vector_writer': None,
+    'visibility_filter': None,
+    'reranker': None,
+    'can_search': None,
+    'can_manage_index': None,
+    'indexed_entity_models': None,
+    'kind_labels': None,
+    'section_meta': None,
+}
+
+
+def get_knowledge_settings():
+    """Ontology-grounded Hybrid RAG (`edw.knowledge`) settings (re-read per call for override_settings)."""
+    merged = dict(KNOWLEDGE_DEFAULTS)
+    merged.update(getattr(settings, 'EDW_KNOWLEDGE', {}) or {})
+    return merged
+
+
+def get_knowledge_setting(key, default=None):
+    return get_knowledge_settings().get(key, default)
+
+
 CLASSIFY = {
     # баланс между точностью и полнотой
     # принимает значения в диапазоне 0<β<1 если вы хотите отдать приоритет точности,

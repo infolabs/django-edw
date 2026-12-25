@@ -856,6 +856,7 @@ def run_once(
     trainer_mgr: DistillationSubprocessManager | None = None,
     failed_versions: set[str] | None = None,
     allow_hot_swap: bool = True,
+    embedder: Any = None,
 ) -> tuple[bool, int | None]:
     """Synchronize desired active ONNX version and claim/process at most one queued `AIJob`."""
     ai_base = resolve_ai_api_base(site_url)
@@ -873,6 +874,9 @@ def run_once(
         "X-Worker-Model": str(active_model)[:80],
         "X-Worker-Training": "1" if training_busy else "0",
     }
+    if embedder is not None and getattr(embedder, "dim", 0) > 0:
+        auth_headers["X-Worker-Embed-Model"] = str(getattr(embedder, "model_name", ""))[:80]
+        auth_headers["X-Worker-Embed-Dim"] = str(int(embedder.dim))
     polled = _http_json(f"{ai_base}{next_path}", headers=auth_headers, timeout=15.0)
 
     if allow_hot_swap:
@@ -910,6 +914,52 @@ def run_once(
                 payload={"error": f"{type(exc).__name__}: {exc}"},
                 timeout=15.0,
             )
+        return True, job_id
+
+    if job_kind in ("embed_query", "embed_chunks"):
+        if embedder is None:
+            _http_json(
+                f"{ai_base}{result_prefix}/{job_id}/result/",
+                method="POST",
+                headers=auth_headers,
+                payload={"error": "RuntimeError: Knowledge ONNX embedder is not configured on this pull-worker"},
+                timeout=15.0,
+            )
+            return True, job_id
+        try:
+            import base64
+
+            jp = job.get("payload") or {}
+            texts = [str(x or "") for x in (jp.get("texts") or [])]
+            is_q = bool(jp.get("is_query", job_kind == "embed_query"))
+            t_emb0 = time.perf_counter()
+            vecs = embedder.embed_f16(texts, is_query=is_q)
+            if vecs is None:
+                raise RuntimeError(getattr(embedder, "_init_error", "embed_f16 returned None"))
+            emb_payload = {
+                "backend": "pull_worker_onnx",
+                "model": str(embedder.model_name),
+                "dim": int(embedder.dim),
+                "latency_ms": round((time.perf_counter() - t_emb0) * 1000.0, 2),
+                "vectors_b64_f16": [base64.b64encode(v).decode("ascii") for v in vecs],
+            }
+        except Exception as exc:
+            _http_json(
+                f"{ai_base}{result_prefix}/{job_id}/result/",
+                method="POST",
+                headers=auth_headers,
+                payload={"error": f"{type(exc).__name__}: {exc}"},
+                timeout=15.0,
+            )
+            return True, job_id
+
+        _http_json(
+            f"{ai_base}{result_prefix}/{job_id}/result/",
+            method="POST",
+            headers=auth_headers,
+            payload=emb_payload,
+            timeout=25.0,
+        )
         return True, job_id
 
     try:
@@ -1027,6 +1077,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--model", default=DEFAULT_HF_REPO)
     p.add_argument("--trainer-script", default=os.environ.get("S1_DISTILL_TRAINER_SCRIPT", ""))
     p.add_argument("--worker-id", default=os.environ.get("AI_WORKER_ID", f"s1-worker-{socket.gethostname()}"))
+    p.add_argument("--embed-model-dir", default=os.environ.get("KNOWLEDGE_MODEL_DIR", ""))
+    p.add_argument(
+        "--embed-preset",
+        choices=("pro", "light"),
+        default=os.environ.get("KNOWLEDGE_EMBED_PRESET", "pro"),
+    )
+    p.add_argument("--embed-model-name", default=os.environ.get("KNOWLEDGE_MODEL_NAME", ""))
+    p.add_argument("--embed-dim", type=int, default=int(os.environ.get("KNOWLEDGE_EMBED_DIM", "0") or "0"))
+    p.add_argument(
+        "--knowledge-serve-port",
+        type=int,
+        default=int(os.environ.get("KNOWLEDGE_SERVE_PORT", "0") or "0"),
+    )
+    p.add_argument("--knowledge-serve-host", default=os.environ.get("KNOWLEDGE_SERVE_HOST", "127.0.0.1"))
     p.add_argument("--poll-seconds", type=float, default=1.5)
     p.add_argument("--once", action="store_true")
     p.add_argument("--max-jobs", type=int, default=0)
@@ -1113,6 +1177,37 @@ def main(argv: list[str] | None = None) -> int:
     )
     failed_versions: set[str] = set()
 
+    embedder: Any = None
+    if args.embed_model_dir:
+        from edw.knowledge.embedders import OnnxEmbedder
+
+        cand_emb = OnnxEmbedder(
+            args.embed_model_dir,
+            preset=args.embed_preset,
+            model_name=args.embed_model_name,
+            dim=args.embed_dim,
+            threads=max(2, min(args.threads, 6)),
+        )
+        if cand_emb.is_available():
+            embedder = cand_emb
+            print(
+                f"[edw-ai-worker] Loaded Knowledge ONNX embedder: model={embedder.model_name} dim={embedder.dim}",
+                flush=True,
+            )
+            if args.knowledge_serve_port > 0:
+                from edw.knowledge.serve import start_background_server
+
+                start_background_server(
+                    embedder,
+                    host=args.knowledge_serve_host,
+                    port=args.knowledge_serve_port,
+                )
+        else:
+            print(
+                f"[edw-ai-worker] WARNING: Knowledge ONNX embedder unavailable ({getattr(cand_emb, '_init_error', '')})",
+                flush=True,
+            )
+
     processed_total = 0
     while True:
         any_work_in_cycle = False
@@ -1126,6 +1221,7 @@ def main(argv: list[str] | None = None) -> int:
                     trainer_mgr=trainer_mgr if t_allow_swap else None,
                     failed_versions=failed_versions if t_allow_swap else None,
                     allow_hot_swap=t_allow_swap,
+                    embedder=embedder,
                 )
                 if did_work:
                     any_work_in_cycle = True

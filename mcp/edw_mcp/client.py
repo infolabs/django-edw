@@ -1069,3 +1069,16 @@ class EdwClient:
             },
         )
         return (data if isinstance(data, dict) else {}), raw_bytes
+
+    # ------------------------------------------------------------------
+    # Ontology-Grounded Hybrid RAG (`edw.knowledge`)
+    # ------------------------------------------------------------------
+
+    def knowledge_search(self, payload: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        data, raw_bytes = self.request_json("POST", "/edw/api/knowledge/search/", body=payload)
+        return (data if isinstance(data, dict) else {}), raw_bytes
+
+    def knowledge_status(self, *, fresh: bool = False) -> tuple[dict[str, Any], int]:
+        params = {"fresh": "1"} if fresh else None
+        data, raw_bytes = self.get_json("/edw/api/knowledge/status/", params=params)
+        return (data if isinstance(data, dict) else {}), raw_bytes

@@ -11,9 +11,9 @@ extra-paths = ["backend", "mcp"]
 include = ["mcp/edw_mcp", "backend/edw"]
 exclude = ["backend/edw/migrations", "backend/edw/tests/contract/stubs"]
 
-# Standalone GPU/ONNX distillation trainer imports optional ML packages (`torch`, `onnx`, `laya`) lazily.
+# Standalone GPU/ONNX distillation trainer and ONNX embedding backends import optional ML packages lazily.
 [[overrides]]
-include = ["backend/edw/ai/distill_trainer.py"]
+include = ["backend/edw/ai/distill_trainer.py", "backend/edw/knowledge/embedders.py"]
 [overrides.rules]
 import-not-found = "ignore"
 
@@ -23,6 +23,11 @@ include = [
     "backend/edw/admin/**",
     "backend/edw/deferred.py",
     "backend/edw/forms/**",
+    "backend/edw/knowledge/indexer.py",
+    "backend/edw/knowledge/models.py",
+    "backend/edw/knowledge/retriever.py",
+    "backend/edw/knowledge/signals.py",
+    "backend/edw/knowledge/views.py",
     "backend/edw/management/**",
     "backend/edw/middleware.py",
     "backend/edw/models/**",

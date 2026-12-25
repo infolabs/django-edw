@@ -574,8 +574,8 @@ def claim_next_job(worker_id: str, *, training_busy: bool = False) -> dict[str, 
         qs = Job.objects.select_for_update(skip_locked=True).filter(state="queued")
         if training_busy:
             qs = qs.exclude(kind="distill_train")
-        # Prioritize synchronous interactive `sync_decide` jobs ahead of background batches
-        sync_job = qs.filter(kind="sync_decide").order_by("created_at", "id").first()
+        # Prioritize synchronous interactive `sync_decide` & `embed_query` jobs ahead of background batches
+        sync_job = qs.filter(kind__in=("sync_decide", "embed_query")).order_by("created_at", "id").first()
         job = sync_job or qs.order_by("created_at", "id").first()
         if job is None:
             return None
@@ -617,6 +617,29 @@ def complete_job(
         job.taken_by = eff_worker
         job.save(update_fields=["state", "error", "taken_by", "updated_at"])
         return {"ok": False, "job_id": job.pk, "state": "failed", "error": err}
+
+    if job.kind in ("embed_query", "embed_chunks"):
+        vec_result = {
+            "backend": str(payload.get("backend") or "onnx_embed_worker")[:30],
+            "model": str(payload.get("model") or "")[:80],
+            "dim": int(payload.get("dim") or 0),
+            "latency_ms": float(payload.get("latency_ms") or 0.0),
+            "vectors_b64_f16": list(payload.get("vectors_b64_f16") or []),
+        }
+        if job.kind == "embed_chunks":
+            try:
+                from edw.knowledge.indexer import apply_embedded_chunk_vectors
+
+                vec_result["applied_chunks"] = apply_embedded_chunk_vectors(job.payload or {}, vec_result)
+            except Exception as exc:
+                log.warning("apply_embedded_chunk_vectors warning on job #%s: %s", job.pk, exc)
+        job.state = "done"
+        job.backend = vec_result["backend"]
+        job.taken_by = eff_worker
+        job.error = ""
+        job.result = vec_result
+        job.save(update_fields=["state", "backend", "taken_by", "error", "result", "updated_at"])
+        return {"ok": True, "job_id": job.pk, "state": "done"}
 
     raw_decision = {
         "backend": str(payload.get("backend") or "laya_worker_onnx"),

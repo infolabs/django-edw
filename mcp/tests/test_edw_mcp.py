@@ -274,6 +274,8 @@ class EdwMcpTests(unittest.TestCase):
                 "edw_s1_classify",
                 "edw_manage_s1_models",
                 "edw_export_s1_dataset",
+                "edw_knowledge_search",
+                "edw_knowledge_status",
             },
         )
 
@@ -768,7 +770,7 @@ class EdwMcpTests(unittest.TestCase):
 
         srv_journalist = create_server(client=fake, profile="journalist")
         j_names = {t.name for t in srv_journalist.visible_tools()}
-        self.assertEqual(j_names, {"edw_search_terms", "edw_s1_classify"})
+        self.assertEqual(j_names, {"edw_search_terms", "edw_s1_classify", "edw_knowledge_search"})
 
     def test_mcp_initialize_exposes_server_instructions_for_agent_harnesses(self):
         fake = FakeEdwClient()
@@ -911,6 +913,80 @@ class EdwMcpTests(unittest.TestCase):
         })["result"]
         self.assertFalse(d_res["isError"])
         self.assertEqual(d_res["structuredContent"]["summary"]["gold_traces"], 72)
+
+    def test_edw_knowledge_search_and_status_tools(self):
+        fake = FakeEdwClient()
+        fake.knowledge_search = lambda payload: (
+            {
+                "ok": True,
+                "mode_used": "hybrid",
+                "query": payload.get("query", ""),
+                "total_candidates": 2,
+                "elapsed_ms": 12.4,
+                "answer_capsule": {
+                    "lead": "HP:0040083 — Ходьба на носках (Toe walking)",
+                    "lead_source": {"source_index": 1, "title": "HP:0040083 Ходьба на носках", "url": "/search/"},
+                    "facts": [{"fact": "Код HPO: HP:0040083", "title": "HP:0040083 Ходьба на носках", "url": "/search/"}],
+                },
+                "documents": [
+                    {
+                        "entity_id": None,
+                        "source_key": "hpo:HP:0040083",
+                        "entity_kind": "hpo",
+                        "entity_kind_label": "Фенотип HPO",
+                        "title": "HP:0040083 Ходьба на носках (Toe walking)",
+                        "primary_section": "Аномалия нервной системы",
+                        "snippet": "Ходьба на цыпочках / носках без опоры на пятку.",
+                        "polarity": "present",
+                        "semantic_score": 0.8712,
+                        "matched_sections": [],
+                    }
+                ],
+            },
+            1800,
+        )
+        fake.knowledge_status = lambda fresh=False: (
+            {
+                "enabled": True,
+                "mode": "auto",
+                "vector_engine": "float16_simd",
+                "embedding_backend": "pull_worker",
+                "embedding_model": "qwen3-embedding-0.6b-int8",
+                "embedding_dim": 1024,
+                "embedder_online": True,
+                "total_entities": 736,
+                "total_chunks": 4200,
+                "vector_chunks": 4200,
+                "vector_coverage_pct": 100.0,
+                "by_kind": {"hpo": 3829, "disease": 371},
+                "by_scope": {"public_ref": 4200},
+            },
+            768,
+        )
+        srv = create_server(client=fake, profile="analyst")
+        s_res = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "edw_knowledge_search",
+                "arguments": {"query": "ходит на цыпочках", "kinds": ["hpo"], "exclude_negated": True},
+            },
+        })["result"]
+        self.assertFalse(s_res["isError"])
+        self.assertIn("HP:0040083", s_res["content"][0]["text"])
+        self.assertIn("[Есть]", s_res["content"][0]["text"])
+        self.assertGreater(s_res["structuredContent"]["telemetry"]["tokens_saved"], 0)
+
+        st_res = srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {"name": "edw_knowledge_status", "arguments": {"fresh": True}},
+        })["result"]
+        self.assertFalse(st_res["isError"])
+        self.assertIn("qwen3-embedding-0.6b-int8", st_res["content"][0]["text"])
+        self.assertEqual(st_res["structuredContent"]["vector_coverage_pct"], 100.0)
 
 
 if __name__ == "__main__":

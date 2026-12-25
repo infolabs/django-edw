@@ -26,6 +26,9 @@
   12. `edw_s1_classify` — универсальная и пакетная (до 25 объектов или сырых текстов) Zero-PII классификация по онтологии `Term` в режимах `flat`, `cascade` или `hybrid_rerank` (включая 4-классовую полярность `present` / `absent` / `family_or_history` / `not_applicable`, произвольные вопросы `choice` / `noul` / `score`, маршрутизацию и подсказки пустых `Term.description`).
   13. `edw_manage_s1_models` — инспекция реестра ONNX-моделей `AIModelArtifact`, курсора эталонов `Gold`, результатов шлюза `RegressionGate` (`GateProfile`), запуск фоновой дистилляции (`trigger_train`), атомарный `Hot-Swap` (`activate`) и мгновенный откат (`rollback`).
   14. `edw_export_s1_dataset` — выгрузка строго обезличенного (`Zero-PII`) контрастивного датасета дистилляции (`AIDecisionTrace`, `only_gold`, `since_trace_id`, `hard_negatives`).
+- **2 канонических инструмента онтологического гибридного RAG-поиска (`edw.knowledge`)**:
+  15. `edw_knowledge_search` — гибридный полнотекстовый и векторный поиск (`PostgreSQL 16 FTS` + L2-нормированные `ONNX float16` эмбеддинги + `Anchored RRF`) по индексу знаний `edw.knowledge` с предфильтрацией по `data_mart`, `terms`, булеву исключению `NOT` (`exclude_terms`), `kinds`, `scopes`, `year`, отсечению отрицаемой полярности (`exclude_negated`), паджинацией и экстрактивной капсулой фактов `answer_capsule`.
+  16. `edw_knowledge_status` — диагностика числа проиндексированных фрагментов и объектов (`by_kind`, `by_scope`), доли покрытия `float16` векторами, активной ONNX-модели эмбеддингов и доступности HTTP-сайдкар-сервиса или `pull_worker`.
 - **Безопасная цепочка загрузки учётных данных** (`edw_mcp.client.resolve_credentials`):
   1. переменная окружения `EDW_PASSWORD`;
   2. связка ключей macOS Keychain (`security find-generic-password -s $EDW_KEYCHAIN_SERVICE -a $EDW_USER`);

@@ -3,6 +3,7 @@ from django.db import models
 from django.utils.translation import gettext_lazy as _
 
 from edw.ai.models import BaseAIDecisionTrace, BaseAIJob, BaseAIModelArtifact
+from edw.knowledge.models import BaseKnowledgeChunk
 from edw.models.defaults.customer import Customer  # noqa: F401
 from edw.models.related import (
     BaseAdditionalEntityCharacteristicOrMark,
@@ -50,6 +51,11 @@ class AIDecisionTrace(BaseAIDecisionTrace):
 
 class AIModelArtifact(BaseAIModelArtifact):
     class Meta(BaseAIModelArtifact.Meta):
+        abstract = False
+
+
+class KnowledgeChunk(BaseKnowledgeChunk):
+    class Meta(BaseKnowledgeChunk.Meta):
         abstract = False
 
 

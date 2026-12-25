@@ -333,14 +333,32 @@ def _record_heartbeat(request: HttpRequest) -> tuple[str, str, bool]:
     worker_id = str(request.headers.get("X-Worker") or "worker")[:64]
     active_model = str(request.headers.get("X-Worker-Model") or "")[:80]
     training_busy = str(request.headers.get("X-Worker-Training") or "0") == "1"
+    now_ts = time.time()
     hb_payload = {
         "worker": worker_id,
         "active_model": active_model,
         "training_busy": training_busy,
-        "ts": time.time(),
+        "ts": now_ts,
     }
     ttl = max(30, int(float(conf.ai("pull_worker_heartbeat_ttl") or 20.0) * 3))
     cache.set(backends.WORKER_HEARTBEAT_KEY, hb_payload, timeout=ttl)
+
+    embed_model = str(request.headers.get("X-Worker-Embed-Model") or "").strip()[:80]
+    raw_embed_dim = str(request.headers.get("X-Worker-Embed-Dim") or "").strip()
+    embed_dim = int(raw_embed_dim) if raw_embed_dim.isdigit() else 0
+    if embed_model and embed_dim > 0:
+        from edw.knowledge.embedders import EMBED_WORKER_HEARTBEAT_KEY
+
+        cache.set(
+            EMBED_WORKER_HEARTBEAT_KEY,
+            {
+                "worker": worker_id,
+                "embed_model": embed_model,
+                "embed_dim": embed_dim,
+                "ts": now_ts,
+            },
+            timeout=ttl,
+        )
     return worker_id, active_model, training_busy
 
 
