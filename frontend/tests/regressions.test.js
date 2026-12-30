@@ -33,6 +33,11 @@ import {
   NOTIFY_LOADING_TERMS,
   FAIL_LOADING_TERMS,
   SET_PREV_TAGGED_ITEMS,
+  SEMANTIC_RULE_XOR,
+  STRUCTURE_LIMB,
+  TOGGLE_TERM,
+  TOGGLE_EXCLUDE_TERM,
+  LOAD_TERMS_TREE,
 } from 'constants/TermsTree';
 import {
   NOTIFY_LOADING_ENTITIES,
@@ -533,6 +538,59 @@ export default function regressionsTest() {
     { date_from: '2025-01-01', date_to: '2025-12-31' },
     'getQueryDateRange(?year=2025) должен разворачивать год в границы 01-01..12-31'
   );
+
+  // 12. XOR facet items must render the [−] exclude button and clear positive XOR siblings on exclusion.
+  const xorStore = createStore(rootReducer);
+  xorStore.dispatch({
+    type: LOAD_TERMS_TREE,
+    json: [
+      {
+        id: 700,
+        slug: 'genre',
+        name: 'Жанр',
+        semantic_rule: SEMANTIC_RULE_XOR,
+        structure: STRUCTURE_LIMB,
+        specification_mode: 10,
+        is_leaf: false,
+        view_class: null,
+        children: [
+          { id: 701, slug: 'article', name: 'Статья', semantic_rule: 10, structure: null, specification_mode: 10, is_leaf: true, view_class: null, children: [] },
+          { id: 702, slug: 'analysis', name: 'Разбор', semantic_rule: 10, structure: null, specification_mode: 10, is_leaf: true, view_class: null, children: [] },
+          { id: 703, slug: 'interview', name: 'Интервью', semantic_rule: 10, structure: null, specification_mode: 10, is_leaf: true, view_class: null, children: [] },
+        ],
+      },
+    ],
+  });
+  const xorLimb = xorStore.getState().terms.tree.root.children[0];
+  const [opt701, opt702, opt703] = xorLimb.children;
+  const xorHtml = renderToStaticMarkup(
+    React.createElement(TermsTreeItem, {
+      term: xorLimb,
+      details: {},
+      tagged: xorStore.getState().terms.tagged,
+      expanded: { 700: true },
+      infoExpanded: {},
+      realPotential: { has_metadata: false, rils: {}, pots: {} },
+      filterQuery: '',
+      actions: {},
+    })
+  );
+  assert.match(xorHtml, /dm-facet-excl-btn/, 'XOR-рубрики должны рендерить кнопку исключения [−]');
+
+  // Positive selection of 701, then excluding 702 must clear +701 while keeping -702 (and allow -703 alongside -702).
+  xorStore.dispatch({ type: TOGGLE_TERM, term: opt701 });
+  assert.strictEqual(Boolean(xorStore.getState().terms.tagged[701]), true);
+  xorStore.dispatch({ type: TOGGLE_EXCLUDE_TERM, term: opt702 });
+  assert.strictEqual(Boolean(xorStore.getState().terms.tagged[701]), false, 'Исключение XOR-опции должно снимать положительный выбор соседа');
+  assert.strictEqual(Boolean(xorStore.getState().terms.tagged.excluded[702]), true);
+  xorStore.dispatch({ type: TOGGLE_EXCLUDE_TERM, term: opt703 });
+  assert.strictEqual(Boolean(xorStore.getState().terms.tagged.excluded[702]), true);
+  assert.strictEqual(Boolean(xorStore.getState().terms.tagged.excluded[703]), true);
+  // Selecting positive 701 again must clear both -702 and -703 exclusions.
+  xorStore.dispatch({ type: TOGGLE_TERM, term: opt701 });
+  assert.strictEqual(Boolean(xorStore.getState().terms.tagged[701]), true);
+  assert.strictEqual(Boolean(xorStore.getState().terms.tagged.excluded[702]), false);
+  assert.strictEqual(Boolean(xorStore.getState().terms.tagged.excluded[703]), false);
 
   return 'regressions';
 }

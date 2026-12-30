@@ -374,7 +374,7 @@ export default class TermsTreeItem extends PureComponent {
 
           {info}
 
-          {!is_excluded && !is_inherited_excluded && !isXor && (
+          {!is_excluded && !is_inherited_excluded && (
             <button
               type="button"
               className="dm-facet-excl-btn"

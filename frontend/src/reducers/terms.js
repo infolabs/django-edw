@@ -289,6 +289,19 @@ class TaggedItems {
       this.items.splice(negIdx, 1);
   }
 
+  _untagPositiveSubtree(item) {
+    if (!item)
+      return;
+    if (!item.isLimbOrAnd() && item.id != null) {
+      this[item.id] = false;
+      const idx = this.items.indexOf(item.id);
+      if (idx > -1)
+        this.items.splice(idx, 1);
+    }
+    for (const child of item.children || [])
+      this._untagPositiveSubtree(child);
+  }
+
   toggleExclude(item) {
     if (!item || item.id == null || item.isLimbOrAnd())
       return this;
@@ -299,6 +312,20 @@ class TaggedItems {
     } else {
       if (ret[item.id])
         ret.untag(item);
+      else {
+        for (const child of item.children || [])
+          ret.untag(child);
+      }
+      // Excluding in an XOR group clears any positive selection in that XOR group,
+      // while keeping multiple exclusions in that XOR group intact.
+      let cur = item;
+      while (cur && cur.parent) {
+        if (cur.parent.semantic_rule === termConsts.SEMANTIC_RULE_XOR) {
+          for (const sib of cur.siblings || [])
+            ret._untagPositiveSubtree(sib);
+        }
+        cur = cur.parent;
+      }
       ret.excluded[item.id] = true;
       if (ret.items.indexOf(-item.id) < 0)
         ret.items.push(-item.id);
