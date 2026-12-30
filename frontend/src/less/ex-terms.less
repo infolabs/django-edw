@@ -429,18 +429,35 @@
   border-color: #64748b;
 }
 
-/* Checked radio (XOR) — lightweight white surface with inner circle */
+/* Checked radio (XOR) — filled accent circle with white inner dot (harmonized with GoGen MDM) */
 .dm-facet-row.is-checked .dm-control.is-radio {
-  background-color: #ffffff;
+  background-color: var(--edw-accent, #12586b);
   border-color: var(--edw-accent, #12586b);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='3.0' fill='%2312586b'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='2.7' fill='%23ffffff'/%3E%3C/svg%3E");
 }
 
-/* Checked checkbox (OR / tree node) — lightweight white surface with inner circle */
+/* Checked checkbox (OR / tree node) — filled accent square with white checkmark (harmonized with GoGen MDM) */
 .dm-facet-row.is-checked .dm-control.is-checkbox {
-  background-color: #ffffff;
+  background-color: var(--edw-accent, #12586b);
   border-color: var(--edw-accent, #12586b);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='3.0' fill='%2312586b'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.1 6.2L4.8 8.9L9.9 3.2' fill='none' stroke='%23ffffff' stroke-width='1.95' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+/* High-contrast inverse accessibility schemes (ГОСТ Р 52872 wb: white fill, black checkmark/dot) */
+html[data-ob-theme="wb"] .dm-facet-row.is-checked .dm-control.is-radio,
+html[data-bb-theme="wb"] .dm-facet-row.is-checked .dm-control.is-radio,
+html[data-a11y-theme="wb"] .dm-facet-row.is-checked .dm-control.is-radio {
+  background-color: #ffffff;
+  border-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='2.7' fill='%23000000'/%3E%3C/svg%3E");
+}
+
+html[data-ob-theme="wb"] .dm-facet-row.is-checked .dm-control.is-checkbox,
+html[data-bb-theme="wb"] .dm-facet-row.is-checked .dm-control.is-checkbox,
+html[data-a11y-theme="wb"] .dm-facet-row.is-checked .dm-control.is-checkbox {
+  background-color: #ffffff;
+  border-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.1 6.2L4.8 8.9L9.9 3.2' fill='none' stroke='%23000000' stroke-width='1.95' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 /* Ancestor trunk state [v] */
@@ -450,11 +467,15 @@
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.3 6.2L4.8 8.7L9.7 3.4' fill='none' stroke='%23475569' stroke-opacity='0.6' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
-/* Included descendant state [▪] */
+/* Implicitly included state: [▪] for OR descendants, (•) for non-excluded XOR options under negation */
 .dm-facet-row.is-descendant-included .dm-control {
   background-color: #ffffff;
   border-color: #bdc9d1;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Crect x='3.1' y='3.1' width='5.8' height='5.8' rx='1.1' fill='%2399a8b5'/%3E%3C/svg%3E");
+}
+
+.dm-facet-row.is-descendant-included .dm-control.is-radio {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='3.05' fill='%2399a8b5'/%3E%3C/svg%3E");
 }
 
 /* Excluded NOT state [−] */

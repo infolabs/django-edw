@@ -576,6 +576,7 @@ export default function regressionsTest() {
     })
   );
   assert.match(xorHtml, /dm-facet-excl-btn/, 'XOR-рубрики должны рендерить кнопку исключения [−]');
+  assert.doesNotMatch(xorHtml, /is-descendant-included/, 'До исключений в XOR-группе опции не должны подсвечиваться is-descendant-included');
 
   // Positive selection of 701, then excluding 702 must clear +701 while keeping -702 (and allow -703 alongside -702).
   xorStore.dispatch({ type: TOGGLE_TERM, term: opt701 });
@@ -583,14 +584,125 @@ export default function regressionsTest() {
   xorStore.dispatch({ type: TOGGLE_EXCLUDE_TERM, term: opt702 });
   assert.strictEqual(Boolean(xorStore.getState().terms.tagged[701]), false, 'Исключение XOR-опции должно снимать положительный выбор соседа');
   assert.strictEqual(Boolean(xorStore.getState().terms.tagged.excluded[702]), true);
+
+  const xorNegHtml = renderToStaticMarkup(
+    React.createElement(TermsTreeItem, {
+      term: xorLimb,
+      details: {},
+      tagged: xorStore.getState().terms.tagged,
+      expanded: { 700: true },
+      infoExpanded: {},
+      realPotential: { has_metadata: false, rils: {}, pots: {} },
+      filterQuery: '',
+      actions: {},
+    })
+  );
+  assert.match(
+    xorNegHtml,
+    /data-slug="article"[^>]*><div class="dm-facet-row is-xor-item is-descendant-included"/,
+    'Неисключённая XOR-опция «Статья» должна подсвечиваться is-descendant-included при отрицании соседа'
+  );
+  assert.match(
+    xorNegHtml,
+    /data-slug="interview"[^>]*><div class="dm-facet-row is-xor-item is-descendant-included"/,
+    'Неисключённая XOR-опция «Интервью» должна подсвечиваться is-descendant-included при отрицании соседа'
+  );
+  assert.match(
+    xorNegHtml,
+    /data-slug="analysis"[^>]*><div class="dm-facet-row is-xor-item is-excluded"/,
+    'Исключённая XOR-опция «Разбор» должна помечаться is-excluded'
+  );
+
   xorStore.dispatch({ type: TOGGLE_EXCLUDE_TERM, term: opt703 });
   assert.strictEqual(Boolean(xorStore.getState().terms.tagged.excluded[702]), true);
   assert.strictEqual(Boolean(xorStore.getState().terms.tagged.excluded[703]), true);
-  // Selecting positive 701 again must clear both -702 and -703 exclusions.
+  // Selecting positive 701 again must clear both -702 and -703 exclusions and remove is-descendant-included.
   xorStore.dispatch({ type: TOGGLE_TERM, term: opt701 });
   assert.strictEqual(Boolean(xorStore.getState().terms.tagged[701]), true);
   assert.strictEqual(Boolean(xorStore.getState().terms.tagged.excluded[702]), false);
   assert.strictEqual(Boolean(xorStore.getState().terms.tagged.excluded[703]), false);
+  const xorPosHtml = renderToStaticMarkup(
+    React.createElement(TermsTreeItem, {
+      term: xorLimb,
+      details: {},
+      tagged: xorStore.getState().terms.tagged,
+      expanded: { 700: true },
+      infoExpanded: {},
+      realPotential: { has_metadata: false, rils: {}, pots: {} },
+      filterQuery: '',
+      actions: {},
+    })
+  );
+  assert.doesNotMatch(xorPosHtml, /is-descendant-included/, 'При положительном выборе в XOR соседи не должны иметь is-descendant-included');
+
+  // 13. Hierarchical OR 4-state semantics: selecting mid-node marks parent as is-ancestor-path,
+  // mid-node as is-checked, mid-node children as is-descendant-included, and top-level siblings plain.
+  const orStore = createStore(rootReducer);
+  orStore.dispatch({
+    type: LOAD_TERMS_TREE,
+    json: [
+      {
+        id: 800,
+        slug: 'hpo',
+        name: 'Фенотипы HPO',
+        semantic_rule: 10,
+        structure: STRUCTURE_LIMB,
+        specification_mode: 10,
+        is_leaf: false,
+        view_class: null,
+        children: [
+          {
+            id: 810,
+            slug: 'head-neck',
+            name: 'Аномалия головы или шеи',
+            semantic_rule: 10,
+            structure: null,
+            specification_mode: 10,
+            is_leaf: false,
+            view_class: null,
+            children: [
+              {
+                id: 811,
+                slug: 'head',
+                name: 'Аномалия головы',
+                semantic_rule: 10,
+                structure: null,
+                specification_mode: 10,
+                is_leaf: false,
+                view_class: null,
+                children: [
+                  { id: 8111, slug: 'wide-mouth', name: 'Широкий рот', semantic_rule: 10, structure: null, specification_mode: 10, is_leaf: true, view_class: null, children: [] },
+                ],
+              },
+              { id: 812, slug: 'neck', name: 'Аномалия шеи', semantic_rule: 10, structure: null, specification_mode: 10, is_leaf: true, view_class: null, children: [] },
+            ],
+          },
+          { id: 820, slug: 'eye', name: 'Аномалия глаза', semantic_rule: 10, structure: null, specification_mode: 10, is_leaf: true, view_class: null, children: [] },
+        ],
+      },
+    ],
+  });
+  const orLimb = orStore.getState().terms.tree.root.children[0];
+  const headNode = orLimb.children[0].children[0];
+  orStore.dispatch({ type: TOGGLE_TERM, term: headNode });
+  const orHtml = renderToStaticMarkup(
+    React.createElement(TermsTreeItem, {
+      term: orLimb,
+      details: {},
+      tagged: orStore.getState().terms.tagged,
+      expanded: { 800: true, 810: true, 811: true },
+      infoExpanded: {},
+      realPotential: { has_metadata: false, rils: {}, pots: {} },
+      filterQuery: '',
+      actions: {},
+    })
+  );
+  assert.match(orHtml, /data-slug="head-neck"[^>]*><div class="dm-facet-row is-ancestor-path"/, 'Предок выбранного OR-узла должен иметь is-ancestor-path');
+  assert.match(orHtml, /data-slug="head"[^>]*><div class="dm-facet-row is-checked"/, 'Выбранный OR-узел должен иметь is-checked');
+  assert.match(orHtml, /data-slug="wide-mouth"[^>]*><div class="dm-facet-row is-descendant-included"/, 'Потомок выбранного OR-узла должен иметь is-descendant-included');
+  assert.match(orHtml, /data-slug="neck"[^>]*><div class="dm-facet-row"/, 'Невыбранный братский OR-узел не должен иметь is-descendant-included');
+  assert.doesNotMatch(orHtml, /data-slug="neck"[^>]*><div class="dm-facet-row is-descendant-included"/);
+  assert.doesNotMatch(orHtml, /data-slug="eye"[^>]*><div class="dm-facet-row is-descendant-included"/);
 
   return 'regressions';
 }

@@ -54,6 +54,76 @@ function hasRenderableNode(node, qFold, hideCalendarTerms = false) {
 }
 
 
+function hasPositiveTagInSubtree(node, tagged) {
+  if (!node || !tagged)
+    return false;
+  if (node.id != null && Boolean(tagged[node.id]))
+    return true;
+  return Array.isArray(node.children) && node.children.some((ch) => hasPositiveTagInSubtree(ch, tagged));
+}
+
+
+function hasPositiveDescendant(node, tagged) {
+  if (!node || !tagged)
+    return false;
+  if (Array.isArray(node.children) && node.children.length > 0)
+    return node.children.some((ch) => hasPositiveTagInSubtree(ch, tagged));
+  return Boolean(tagged.hasTaggedDescendant && tagged.hasTaggedDescendant(node));
+}
+
+
+function hasExcludedInSubtree(node, tagged) {
+  if (!node || !tagged)
+    return false;
+  if (node.id != null && Boolean(tagged.excluded && tagged.excluded[node.id]))
+    return true;
+  return Array.isArray(node.children) && node.children.some((ch) => hasExcludedInSubtree(ch, tagged));
+}
+
+
+function isNodeImplicitlyIncluded(node, tagged) {
+  if (!node || !tagged || (node.isLimbOrAnd && node.isLimbOrAnd()))
+    return false;
+  const isTagged = node.id != null && Boolean(tagged[node.id]);
+  const isExcluded = Boolean(tagged.excluded && tagged.excluded[node.id]);
+  const isInheritedExcluded = !isExcluded && Boolean(
+    tagged.isExcludedOrAncestorExcluded && tagged.isExcludedOrAncestorExcluded(node)
+  );
+  if (isTagged || isExcluded || isInheritedExcluded || hasPositiveDescendant(node, tagged))
+    return false;
+
+  const parent = node.parent;
+  if (!parent)
+    return false;
+
+  const parentRule = parent.semantic_rule || consts.SEMANTIC_RULE_AND;
+  const parentKids = Array.isArray(parent.children) ? parent.children : [];
+  const parentIsLimb = Boolean(parent.isLimbOrAnd && parent.isLimbOrAnd());
+
+  if (parentRule === consts.SEMANTIC_RULE_XOR) {
+    const hasPositiveSibling = parentKids.some((ch) => hasPositiveTagInSubtree(ch, tagged));
+    if (hasPositiveSibling)
+      return false;
+    const hasExcludedSibling = !hasExcludedInSubtree(node, tagged) && parentKids.some((ch) => hasExcludedInSubtree(ch, tagged));
+    if (hasExcludedSibling)
+      return true;
+    if (parentIsLimb)
+      return false;
+    const parentEffectiveChecked = parent.id != null && Boolean(tagged[parent.id]) && !hasPositiveDescendant(parent, tagged);
+    return parentEffectiveChecked || isNodeImplicitlyIncluded(parent, tagged);
+  }
+
+  if (parentRule === consts.SEMANTIC_RULE_OR) {
+    if (parentIsLimb)
+      return false;
+    const parentEffectiveChecked = parent.id != null && Boolean(tagged[parent.id]) && !hasPositiveDescendant(parent, tagged);
+    return parentEffectiveChecked || isNodeImplicitlyIncluded(parent, tagged);
+  }
+
+  return false;
+}
+
+
 export default class TermsTreeItem extends PureComponent {
   handleItemClick = (e) => {
     const { term, actions } = this.props;
@@ -302,12 +372,10 @@ export default class TermsTreeItem extends PureComponent {
 
     // 2. Selectable GoGen facet row (4-state hierarchical checkbox / XOR radio + [−] exclude)
     const isXor = rule === consts.SEMANTIC_RULE_XOR;
-    const isAncestorPath = !is_tagged && !is_excluded && !is_inherited_excluded && Boolean(
-      tagged.hasTaggedDescendant && tagged.hasTaggedDescendant(term)
-    );
-    const isDescendantIncluded = !isXor && !is_tagged && !is_excluded && !is_inherited_excluded && !isAncestorPath && Boolean(
-      tagged.isAncestorTagged && tagged.isAncestorTagged(term)
-    );
+    const hasPosDesc = hasPositiveDescendant(term, tagged);
+    const isAncestorPath = !is_excluded && !is_inherited_excluded && hasPosDesc;
+    const isEffectiveChecked = is_tagged && !is_excluded && !is_inherited_excluded && !isAncestorPath;
+    const isDescendantIncluded = isNodeImplicitlyIncluded(term, tagged);
     const hasExpandableKids = !term.is_leaf && Array.isArray(children) && children.length > 0;
 
     let rowRoleCls = '';
@@ -315,7 +383,7 @@ export default class TermsTreeItem extends PureComponent {
       rowRoleCls = ' is-excluded';
     } else if (is_inherited_excluded) {
       rowRoleCls = ' is-inherited-excluded';
-    } else if (is_tagged) {
+    } else if (isEffectiveChecked) {
       rowRoleCls = ' is-checked';
     } else if (isAncestorPath) {
       rowRoleCls = ' is-ancestor-path';
@@ -356,7 +424,7 @@ export default class TermsTreeItem extends PureComponent {
             aria-checked={
               !isXor && (is_excluded || is_inherited_excluded || isAncestorPath)
                 ? 'mixed'
-                : (is_tagged ? 'true' : 'false')
+                : (isEffectiveChecked ? 'true' : 'false')
             }
             className="dm-facet-label ex-label"
             onClick={this.handleItemClick}
