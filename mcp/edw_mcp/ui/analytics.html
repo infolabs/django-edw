@@ -133,7 +133,7 @@
   }
   .svg-label { fill: var(--color-text-primary, #1f2937); font-size: 11.5px; }
   .svg-val { fill: var(--color-text-primary, #1f2937); font-size: 11.5px; font-weight: 600; }
-  .svg-axis { fill: var(--color-text-secondary, #6b7280); font-size: 10.5px; }
+  .svg-axis { fill: var(--color-text-secondary, #6b7280); font-size: 11.5px; font-variant-numeric: tabular-nums; }
   .svg-grid { stroke: var(--color-border-primary, #e5e7eb); stroke-dasharray: 3 3; stroke-width: 1; }
   .table-scroll {
     max-height: 360px;
@@ -276,6 +276,10 @@
   .sim-chip-gen { background: rgba(2,132,199,0.11); color: #0369a1; border-color: rgba(2,132,199,0.28); }
   .sim-chip-miss { background: rgba(148,163,184,0.14); color: var(--color-text-secondary, #64748b); }
   .sim-chip-conf { background: rgba(220,38,38,0.11); color: #b91c1c; border-color: rgba(220,38,38,0.3); font-weight: 500; }
+  @media (prefers-reduced-motion: reduce) {
+    .spinner { animation: none; }
+    .sim-row { transition: none; }
+  }
 </style>
 </head>
 <body>

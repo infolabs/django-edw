@@ -52,9 +52,18 @@ const Dropdown = React.memo(function Dropdown({
       }
     };
 
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        actions.toggleDropdown(name);
+      }
+    };
+
     document.body.addEventListener('click', handleBodyClick);
+    document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.body.removeEventListener('click', handleBodyClick);
+      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [open, actions, name]);
 
@@ -92,17 +101,24 @@ const Dropdown = React.memo(function Dropdown({
 
   return (
     <div className="ex-sort-dropdown" ref={areaRef}>
-      <a
-        href="#"
+      <button
+        type="button"
         className="ex-btn ex-btn-default"
+        aria-haspopup="listbox"
+        aria-expanded={open ? 'true' : 'false'}
         onClick={handleSelectedClick}
       >
-        {selected}<span className="ex-icon-caret-down"/>
-      </a>
-      <ul className={open ? 'ex-dropdown-menu2' : 'ex-dropdown-menu2 ex-dropdown-hide'}>
+        <span>{selected}</span><span className="ex-icon-caret-down" aria-hidden="true"/>
+      </button>
+      <ul
+        role="listbox"
+        className={open ? 'ex-dropdown-menu2' : 'ex-dropdown-menu2 ex-dropdown-hide'}
+      >
         {optionKeys.map((k) => (
-          <li key={k} onClick={(e) => handleOptionClick(e, k)}>
-            <a href="#">{options[k]}</a>
+          <li key={k} role="option" aria-selected="false">
+            <button type="button" className="ex-dropdown-opt" onClick={(e) => handleOptionClick(e, k)}>
+              {options[k]}
+            </button>
           </li>
         ))}
       </ul>

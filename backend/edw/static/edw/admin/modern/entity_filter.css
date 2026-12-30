@@ -105,7 +105,17 @@
 .ef-row.is-excluded .ef-label {
   text-decoration: line-through;
   text-decoration-color: rgba(217, 83, 79, 0.85);
-  color: #d97774;
+  color: #991b1b;
+}
+:root[data-theme="dark"] .ef-row.is-excluded .ef-label {
+  color: #fca5a5;
+  text-decoration-color: rgba(252, 165, 165, 0.8);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .ef-row.is-excluded .ef-label {
+    color: #fca5a5;
+    text-decoration-color: rgba(252, 165, 165, 0.8);
+  }
 }
 .ef-row.is-excluded input.ef-checkbox {
   -webkit-appearance: none;
@@ -118,7 +128,8 @@
   background: #d9534f url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.7 6H9.3' fill='none' stroke='%23ffffff' stroke-width='2.1' stroke-linecap='round'/%3E%3C/svg%3E") center / 9px 9px no-repeat;
 }
 .ef-excl-btn {
-  display: none;
+  position: relative;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   margin-left: auto;
@@ -128,7 +139,7 @@
   border: 1px solid var(--border-color, rgba(128, 128, 128, 0.4));
   border-radius: 3px;
   background: transparent;
-  color: var(--body-quiet-color, #999);
+  color: var(--body-quiet-color, #666);
   font-size: 0.78rem;
   font-weight: 700;
   line-height: 1;
@@ -137,14 +148,20 @@
   pointer-events: none;
   flex-shrink: 0;
 }
-@media (hover: hover) and (pointer: fine) {
-  .ef-excl-btn {
-    display: inline-flex;
-  }
-  .ef-row:not(.is-excluded):hover .ef-excl-btn,
-  .ef-row:not(.is-excluded):focus-within .ef-excl-btn {
-    opacity: 1;
+.ef-row:not(.is-excluded):hover .ef-excl-btn,
+.ef-row:not(.is-excluded):focus-within .ef-excl-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none), (pointer: coarse) {
+  .ef-row:not(.is-excluded) .ef-excl-btn {
+    opacity: 0.88;
     pointer-events: auto;
+  }
+  .ef-excl-btn::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
   }
 }
 .ef-excl-btn:hover {
@@ -309,9 +326,10 @@
   line-height: 1.25;
 }
 .ef-rel-option:hover,
-.ef-rel-option:focus {
+.ef-rel-option:focus-visible {
   background: rgba(91, 155, 213, 0.16);
-  outline: none;
+  outline: 2px solid var(--link-fg, #5b9bd5);
+  outline-offset: -2px;
 }
 .ef-rel-opt-title {
   display: block;

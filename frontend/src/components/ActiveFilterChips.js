@@ -93,7 +93,7 @@ const ActiveFilterChips = React.memo(function ActiveFilterChips() {
   const resetLabel = tr('Reset all filters');
 
   return (
-    <div className="dm-active-bar" aria-label={tr('Active filters')}>
+    <div className="dm-active-bar" role="region" aria-label={tr('Active filters')}>
       {hasDateRange && (
         <span className="dm-chip is-date-chip">
           <span className="dm-chip-label">{dateLabel}</span>
@@ -117,6 +117,7 @@ const ActiveFilterChips = React.memo(function ActiveFilterChips() {
             className={`dm-chip-polarity ${ch.excluded ? 'is-exclude' : 'is-include'}`}
             onClick={() => handleFlip(ch)}
             title={ch.excluded ? tr('Excluded — click to include (✓)') : tr('Included — click to exclude (−)')}
+            aria-label={`${ch.excluded ? tr('Excluded — click to include (✓)') : tr('Included — click to exclude (−)')}: ${ch.label}`}
           >
             {ch.excluded ? '−' : '✓'}
           </button>
@@ -125,7 +126,7 @@ const ActiveFilterChips = React.memo(function ActiveFilterChips() {
             type="button"
             className="dm-chip-rm"
             onClick={() => handleRemove(ch)}
-            aria-label={`Удалить фильтр ${ch.label}`}
+            aria-label={`${tr('Remove filter')}: ${ch.label}`}
           >
             ×
           </button>

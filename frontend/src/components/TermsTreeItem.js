@@ -222,12 +222,18 @@ export default class TermsTreeItem extends PureComponent {
         <li className={`${reset_class} dm-facet-item`}>
           <div className={`dm-facet-row is-xor-item${any_tagged ? '' : ' is-checked'}`}>
             <span className="dm-branch-spacer" aria-hidden="true" />
-            <span className="dm-facet-label ex-label" onClick={this.handleResetTermClick}>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={any_tagged ? 'false' : 'true'}
+              className="dm-facet-label ex-label"
+              onClick={this.handleResetTermClick}
+            >
               <span className="dm-control is-radio" aria-hidden="true">
                 <i className="ex-icon-slug" />
               </span>
               <span className="dm-facet-text">{tr('All')}</span>
-            </span>
+            </button>
           </div>
         </li>
       );
@@ -344,7 +350,14 @@ export default class TermsTreeItem extends PureComponent {
             <span className="dm-branch-spacer" aria-hidden="true" />
           )}
 
-          <span
+          <button
+            type="button"
+            role={isXor ? 'radio' : 'checkbox'}
+            aria-checked={
+              !isXor && (is_excluded || is_inherited_excluded || isAncestorPath)
+                ? 'mixed'
+                : (is_tagged ? 'true' : 'false')
+            }
             className="dm-facet-label ex-label"
             onClick={this.handleItemClick}
             title={
@@ -357,21 +370,21 @@ export default class TermsTreeItem extends PureComponent {
               <i className="ex-icon-slug" />
             </span>
             <span className="dm-facet-text">{term.name}</span>
-          </span>
+          </button>
 
-          {!is_excluded && !is_inherited_excluded && (
+          {info}
+
+          {!is_excluded && !is_inherited_excluded && !isXor && (
             <button
               type="button"
               className="dm-facet-excl-btn"
               onClick={this.handleExcludeClick}
               title={tr('Exclude from selection (Alt + click)')}
-              aria-label={`Исключить ${term.name}`}
+              aria-label={`${tr('Exclude')}: ${term.name}`}
             >
               −
             </button>
           )}
-
-          {info}
         </div>
         {render_children}
       </li>

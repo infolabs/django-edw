@@ -71,6 +71,7 @@ const TermsTreeItemInfo = React.memo(function TermsTreeItemInfo({
         type="button"
         className={`dm-term-info-btn${expanded ? ' is-active' : ''}`}
         title={term.short_description || term.name}
+        aria-label={`${tr('Term description')}: ${term.name}`}
         aria-expanded={expanded ? 'true' : 'false'}
         onClick={handleIconClick}
       >

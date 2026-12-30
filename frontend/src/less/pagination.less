@@ -1,53 +1,61 @@
-/* todo: need refactoring */
-.ex-filters, .ex-order-by, .ex-statistic, .ex-pagination, .ex-view-as {
+/* Unified DataMart dropdowns, statistics counter & pagination */
+.ex-filters,
+.ex-pagination {
   margin-bottom: @ex-catalog-item-vertical-gap;
 }
 
-
-
-.ex-view-as, .ex-view-as a,
-.ex-order-by, .ex-order-by a,
-.ex-howmany-items, .ex-howmany-items a,
+.ex-view-as, .ex-view-as a, .ex-view-as button,
+.ex-order-by, .ex-order-by a, .ex-order-by button,
+.ex-howmany-items, .ex-howmany-items a, .ex-howmany-items button,
 .ex-statistic,
 .ex-pagination > li > a, .ex-pagination > li > span {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .ex-dropdown-menu2 {
   position: absolute;
-  top: 100%;
+  top: calc(100% + 4px);
   left: 0;
   z-index: 1000;
-  float: left;
-  min-width: 50px;
-  padding: 5px 0;
-  margin: 2px 0 0;
-  font-size: 14px;
+  min-width: 140px;
+  padding: 4px 0;
+  margin: 0;
+  font-size: 12.5px;
   list-style: none;
-  background-color: @dropdownBackground;
-  border: 1px solid @dropdownBorder;
-  border-radius: 0px;
-  box-shadow: 0 6px 12px rgba(0, 0, 0, 0.175);
+  background-color: #ffffff;
+  border: 1px solid #cbd7de;
+  border-radius: 6px;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.14);
   background-clip: padding-box;
 }
 
-.ex-dropdown-menu2>li>a {
+.ex-dropdown-menu2 > li > a,
+.ex-dropdown-menu2 > li > button.ex-dropdown-opt {
   display: block;
-  padding: 3px 20px;
-  clear: both;
-  font-weight: normal;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 14px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 400;
   line-height: 1.4;
-  color: @dropdownLinkColor;
+  color: var(--edw-text, #1e293b);
   white-space: nowrap;
   text-decoration: none;
-  border-bottom: 0;
+  cursor: pointer;
 }
 
-.ex-dropdown-menu2>li>a:hover, .ex-dropdown-menu2>li>a:focus {
-  color: @dropdownLinkColorHover;
+.ex-dropdown-menu2 > li > a:hover,
+.ex-dropdown-menu2 > li > a:focus-visible,
+.ex-dropdown-menu2 > li > button.ex-dropdown-opt:hover,
+.ex-dropdown-menu2 > li > button.ex-dropdown-opt:focus-visible {
+  color: #ffffff;
   text-decoration: none;
-  border-bottom: 0;
-  background-color: @dropdownLinkBackgroundHover;
+  background-color: var(--edw-accent, #12586b);
+  outline: none;
 }
 
 /*
@@ -56,6 +64,8 @@
 
 .ex-sort-dropdown {
   position: relative;
+  display: inline-flex;
+  align-items: center;
 }
 
 .ex-state-opened .ex-sort-dropdown > .ex-dropdown-menu2 {
@@ -67,76 +77,80 @@
 */
 
 .ex-pagination {
-  display: inline-block;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
   padding-left: 0;
-  margin: 20px 0;
-  border-radius: @paginationBorderRadius;
+  margin: 18px 0;
+  list-style: none;
 }
 
-.ex-pagination>li {
-  display: inline;
+.ex-pagination > li {
+  display: inline-flex;
 }
 
-.ex-pagination>li:first-child>a,
-.ex-pagination>li:first-child>span {
-  margin-left: 0;
-  border-bottom-left-radius: @paginationBorderRadius;
-  border-top-left-radius: @paginationBorderRadius;
-}
-
-.ex-pagination>li>a,
-.ex-pagination>li>span {
-  position: relative;
-  float: left;
-  padding: 6px 12px;
-  margin-left: -1px;
-  line-height: 1.4;
+.ex-pagination > li > a,
+.ex-pagination > li > span {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 10px;
+  margin: 0;
+  float: none;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
   text-decoration: none;
-  background-color: @paginationBackground;
-  border: 1px solid @paginationBorder;
+  color: var(--edw-text, #1e293b);
+  background-color: #ffffff;
+  border: 1px solid #cbd7de;
+  border-radius: 6px;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
 }
 
-.ex-pagination>li>a:hover,
-.ex-pagination>li>span:hover,
-.ex-pagination>li>a:focus,
-.ex-pagination>li>span:focus {
-  background-color: @paginationBackgroundHover;
+.ex-pagination > li > a:hover {
+  border-color: var(--edw-accent, #12586b);
+  color: var(--edw-accent, #12586b);
+  background-color: #f8fafc;
 }
 
-.ex-pagination>li:last-child>a,
-.ex-pagination>li:last-child>span {
-  border-top-right-radius: @paginationBorderRadius;
-  border-bottom-right-radius: @paginationBorderRadius;
+.ex-pagination > li > a:focus-visible {
+  outline: 2px solid var(--edw-accent, #12586b);
+  outline-offset: 2px;
 }
 
-.ex-pagination>.ex-active>a,
-.ex-pagination>.ex-active>span,
-.ex-pagination>.ex-active>a:hover,
-.ex-pagination>.ex-active>span:hover,
-.ex-pagination>.ex-active>a:focus,
-.ex-pagination>.ex-active>span:focus {
+.ex-pagination > .ex-active > a,
+.ex-pagination > .ex-active > span,
+.ex-pagination > .ex-active > a:hover,
+.ex-pagination > .ex-active > span:hover {
   z-index: 1;
-  color: @paginationTextColorActive;
+  color: #ffffff;
+  font-weight: 600;
   cursor: default;
-  background-color: @paginationBackgroundActive;
-  border-color: @paginationBorderActive;
+  background-color: var(--edw-accent, #12586b);
+  border-color: var(--edw-accent, #12586b);
 }
 
-.ex-pagination>.ex-disabled>span,
-.ex-pagination>.ex-disabled>span:hover,
-.ex-pagination>.ex-disabled>span:focus,
-.ex-pagination>.ex-disabled>a,
-.ex-pagination>.ex-disabled>a:hover,
-.ex-pagination>.ex-disabled>a:focus {
-  color: @paginationTextColorDisabled;
+.ex-pagination > .ex-disabled > span,
+.ex-pagination > .ex-disabled > span:hover,
+.ex-pagination > .ex-disabled > a,
+.ex-pagination > .ex-disabled > a:hover {
+  color: #94a3b8;
   cursor: not-allowed;
-  background-color: @paginationBackgroundDisabled;
-  border-color: @paginationBorderDisabled;
+  background-color: #f8fafc;
+  border-color: #e2e8f0;
 }
 
 .ex-statistic {
-  top: 6px;
-  position: relative;
+  position: static;
+  top: auto;
+  color: var(--edw-text-muted, #64748b);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
   text-align: right;
 }
 

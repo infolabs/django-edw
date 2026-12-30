@@ -52,6 +52,14 @@ const RU_DICT = {
   'More years': 'Ещё',
   'Collapse years': 'Свернуть',
   'Timeline': 'Шкала периодов',
+  'Exclude': 'Исключить',
+  'Remove filter': 'Удалить фильтр',
+  'Term description': 'Описание термина',
+  'No data to display': 'Нет данных для отображения',
+  'Pagination': 'Страницы',
+  'Previous page': 'Предыдущая страница',
+  'Next page': 'Следующая страница',
+  'Close filters': 'Скрыть фильтры',
 };
 
 

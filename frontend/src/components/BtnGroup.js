@@ -44,16 +44,18 @@ const BtnGroup = React.memo(function BtnGroup({
       {Object.keys(options).map((k) => {
         const is_selected = options[k] === selected;
         return (
-          <a
+          <button
             key={k}
+            type="button"
+            aria-pressed={is_selected ? 'true' : 'false'}
             onClick={(e) => {
               if (!is_selected)
                 handleOptionClick(e, k);
             }}
             className={'ex-btn ex-btn-default ' + k + (is_selected ? ' active' : '')}
           >
-            <i className="ex-icon-slug"/><span>{options[k]}</span>
-          </a>
+            <i className="ex-icon-slug" aria-hidden="true"/><span>{options[k]}</span>
+          </button>
         );
       })}
     </div>

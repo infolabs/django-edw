@@ -78,10 +78,10 @@
                 {% if r.level > 0 %}<span style="opacity:.55;margin-right:4px;">↳</span>{% endif %}
                 <a href="{{ r.detail_url }}"><strong>{{ r.name }}</strong></a>
                 {% for vc in r.view_classes %}<span class="dm-pill">{{ vc }}</span>{% endfor %}
-                <div style="font-size:.77rem;opacity:.76;margin-top:2px;"><code>{{ r.path }}</code></div>
-                {% if r.description %}<div style="font-size:.78rem;opacity:.8;margin-top:2px;">{{ r.description }}</div>{% endif %}
+                <div style="font-size:.8rem;opacity:.78;margin-top:2px;"><code>{{ r.path }}</code></div>
+                {% if r.description %}<div style="font-size:.81rem;opacity:.82;margin-top:2px;">{{ r.description }}</div>{% endif %}
                 {% if r.flag_badges %}
-                  <div style="font-size:.73rem;opacity:.72;margin-top:2px;">Ограничения: {{ r.flag_badges|join:', ' }}</div>
+                  <div style="font-size:.79rem;opacity:.76;margin-top:2px;">Ограничения: {{ r.flag_badges|join:', ' }}</div>
                 {% endif %}
               </div>
             </td>

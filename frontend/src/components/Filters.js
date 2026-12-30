@@ -36,17 +36,24 @@ const Filters = React.memo(function Filters({ entry_points, entry_point_id, comp
   return (
     <>
       <div className="ex-btn-group visible-xs ex-filters-mobile-bar d-md-none" role="group">
-        <a
+        <button
+          type="button"
+          aria-expanded={active ? 'true' : 'false'}
           className={'ex-btn ex-btn-default ' + (active ? 'active' : '')}
           onClick={handleToggle}
         >
-          <i className="fa fa-filter"/>&nbsp;
+          <i className="fa fa-filter" aria-hidden="true"/>&nbsp;
           <span>{tr('Filters')}{activeCount > 0 ? ` (${activeCount})` : ''}</span>
-        </a>
+        </button>
         {active && (
-          <a className="ex-btn ex-btn-default" onClick={handleToggle}>
+          <button
+            type="button"
+            className="ex-btn ex-btn-default"
+            onClick={handleToggle}
+            aria-label={tr('Close filters')}
+          >
             <i className="fa fa-times" aria-hidden="true"/>
-          </a>
+          </button>
         )}
       </div>
       <div className={active ? 'ex-filters-drawer is-open' : 'hidden-xs ex-filters-drawer d-none d-md-block'}>

@@ -4,6 +4,7 @@ import { bindActionCreators } from 'redux';
 import Actions from '../actions/index';
 import { setOffset } from '../utils/locationHash';
 import parseRequestParams from 'utils/parseRequestParams';
+import tr from '../utils/i18n';
 
 
 const PAGINATOR_OBJECT_ARRS_KEY = 'dm-paginator-object-arrs';
@@ -149,11 +150,11 @@ class Paginator extends PureComponent {
 
     const previous = hasPrevious ? (
       <li key="prev" onClick={this.handlePrevClick}>
-        <a href="#"><i className="ex-icon-chevron-left"/></a>
+        <a href="#" aria-label={tr('Previous page')}><i className="ex-icon-chevron-left" aria-hidden="true"/></a>
       </li>
     ) : (
       <li key="prev" className="ex-disabled">
-        <span><i className="ex-icon-chevron-left"/></span>
+        <span aria-disabled="true" aria-label={tr('Previous page')}><i className="ex-icon-chevron-left" aria-hidden="true"/></span>
       </li>
     );
 
@@ -167,12 +168,12 @@ class Paginator extends PureComponent {
             </li>
           );
         }
-        pages.push(<li key="lead-sep"><span className="ex-separator">…</span></li>);
+        pages.push(<li key="lead-sep"><span className="ex-separator" aria-hidden="true">…</span></li>);
       }
 
       for (const n of pageNumbers) {
         if (currentPage === n) {
-          pages.push(<li key={n} className="ex-active"><span>{n}</span></li>);
+          pages.push(<li key={n} className="ex-active"><span aria-current="page">{n}</span></li>);
         } else {
           pages.push(
             <li key={n} onClick={(e) => this.handlePageClick(e, n)}>
@@ -183,7 +184,7 @@ class Paginator extends PureComponent {
       }
 
       if (!inTrailingRange) {
-        pages.push(<li key="trail-sep"><span className="ex-separator">…</span></li>);
+        pages.push(<li key="trail-sep"><span className="ex-separator" aria-hidden="true">…</span></li>);
         for (const n of pagesOutsideLeadingRange.slice().reverse()) {
           pages.push(
             <li key={n} onClick={(e) => this.handlePageClick(e, n)}>
@@ -196,22 +197,22 @@ class Paginator extends PureComponent {
 
     const next = hasNext ? (
       <li key="next" onClick={this.handleNextClick}>
-        <a href="#"><i className="ex-icon-chevron-right"/></a>
+        <a href="#" aria-label={tr('Next page')}><i className="ex-icon-chevron-right" aria-hidden="true"/></a>
       </li>
     ) : (
       <li key="next" className="ex-disabled">
-        <span><i className="ex-icon-chevron-right"/></span>
+        <span aria-disabled="true" aria-label={tr('Next page')}><i className="ex-icon-chevron-right" aria-hidden="true"/></span>
       </li>
     );
 
     return (
-      <div className="ex-catalog-pagination">
+      <nav className="ex-catalog-pagination" aria-label={tr('Pagination')}>
         <ul className="ex-pagination">
           {previous}
           {pages}
           {next}
         </ul>
-      </div>
+      </nav>
     );
   }
 }

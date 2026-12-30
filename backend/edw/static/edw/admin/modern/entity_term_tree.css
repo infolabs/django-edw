@@ -291,9 +291,8 @@
   padding: .12rem .28rem !important;
 }
 .edw-tree-row.is-ai-new {
-  background: rgba(16, 185, 129, .18);
-  outline: 1px solid rgba(16, 185, 129, .65);
-  box-shadow: inset 3px 0 0 #10b981;
+  background: rgba(16, 185, 129, .16);
+  outline: 1.5px solid rgba(16, 185, 129, .72);
   animation: edwS1NewMarkPulse 1.5s ease-out 1;
 }
 .edw-tree-row.is-ai-confirmed {
@@ -751,4 +750,16 @@
 .edw-pager-ellipsis {
   padding: 0 .2rem;
   opacity: .65;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .edw-s1-spinner,
+  .edw-s1-progress-bar,
+  .edw-tree-row.is-ai-new {
+    animation: none !important;
+  }
+  .edw-s1-autotag-btn,
+  .edw-s1-term-pill {
+    transition: none !important;
+  }
 }

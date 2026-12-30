@@ -25,6 +25,8 @@ export const NODE_MODULES = process.env.EDW_NODE_MODULES
 
 export const BUNDLE_DIR = path.join(REPO_DIR, 'backend', 'edw', 'static', 'edw', 'js');
 export const BUNDLE_FILE = path.join(BUNDLE_DIR, 'bundle.js');
+export const CSS_BUNDLE_DIR = path.join(REPO_DIR, 'backend', 'edw', 'static', 'edw', 'css');
+export const CSS_BUNDLE_FILE = path.join(CSS_BUNDLE_DIR, 'edw.min.css');
 
 // ESM-резолвер node не использует NODE_PATH, поэтому инструменты сборки
 // (esbuild, less) подгружаются из предсобранного дерева через createRequire.
@@ -51,24 +53,30 @@ export function isInstalled(name) {
 }
 
 
-// Less компилируется в JS-модуль, который вставляет готовый CSS в документ —
-// это сохраняет прежнее поведение webpack style-loader (стили приезжают
-// вместе с бандлом, отдельный <link> в шаблонах не нужен).
+// Less компилируется как в отдельный статический CSS-файл (edw.min.css для
+// мгновенной отрисовки без FOUC при подключении через <link>), так и в
+// встроенный модуль для обратной совместимости со страницами, подключающими
+// только bundle.js (если edw.min.css уже подключён в <head>, повторная вставка
+// <style> пропускается).
 function styleInjectionModule(css, filename) {
   return `(function () {
   if (typeof document === 'undefined')
     return;
+  if (typeof document.querySelector === 'function' && document.querySelector('link[rel="stylesheet"][href*="edw/css/edw.min.css"], link[data-edw-stylesheet]'))
+    return;
   var css = ${JSON.stringify(css)};
   var attr = 'data-edw-style';
   var id = ${JSON.stringify(path.basename(filename))};
-  var existing = document.querySelector('style[' + attr + '="' + id + '"]');
+  var existing = typeof document.querySelector === 'function' ? document.querySelector('style[' + attr + '="' + id + '"]') : null;
   if (existing)
     existing.textContent = css;
   else {
     var style = document.createElement('style');
     style.setAttribute(attr, id);
     style.appendChild(document.createTextNode(css));
-    var firstSiteSheet = document.head.querySelector('link[rel="stylesheet"], style:not([' + attr + '])');
+    var firstSiteSheet = (document.head && typeof document.head.querySelector === 'function')
+      ? document.head.querySelector('link[rel="stylesheet"], style:not([' + attr + '])')
+      : null;
     if (firstSiteSheet)
       document.head.insertBefore(style, firstSiteSheet);
     else
@@ -79,21 +87,32 @@ function styleInjectionModule(css, filename) {
 }
 
 
+export async function compileLessFile(lessPath, {minify = true} = {}) {
+  const source = await fs.promises.readFile(lessPath, 'utf8');
+  const rendered = await less.render(source, {
+    filename: lessPath,
+    paths: [path.dirname(lessPath)],
+    math: 'always',
+    javascriptEnabled: false,
+  });
+  if (!minify)
+    return rendered.css;
+  const transformed = await esbuild.transform(rendered.css, {
+    loader: 'css',
+    minify: true,
+    legalComments: 'none',
+  });
+  return transformed.code.trim();
+}
+
+
 export const lessPlugin = {
   name: 'edw-less',
   setup(build) {
     build.onLoad({filter: /\.less$/}, async (args) => {
-      const source = await fs.promises.readFile(args.path, 'utf8');
-      // math: 'always' — старая (less 2/3) семантика арифметики: исходники EDW
-      // полагаются на вычисление выражений без скобок.
-      const rendered = await less.render(source, {
-        filename: args.path,
-        paths: [path.dirname(args.path)],
-        math: 'always',
-        javascriptEnabled: false,
-      });
+      const css = await compileLessFile(args.path, {minify: true});
       return {
-        contents: styleInjectionModule(rendered.css, args.path),
+        contents: styleInjectionModule(css, args.path),
         loader: 'js',
         resolveDir: path.dirname(args.path),
       };

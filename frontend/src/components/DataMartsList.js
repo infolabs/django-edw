@@ -60,20 +60,27 @@ const DataMartsList = React.memo(function DataMartsList({ entry_points, entry_po
         {orderedKeys.map((martKey) => {
           const item = entry_points[martKey] || {};
           const active = String(martKey) === activeIdStr;
-          const itemVis = active && item.url
-            ? <a href={item.url}>{item.name}</a>
-            : item.name;
 
           return (
             <li
               key={`datamart-list_${martKey}`}
               className={active ? 'active' : ''}
-              onClick={() => {
-                if (!active)
-                  changeDataMart(martKey);
-              }}
             >
-              <span>{itemVis}</span>
+              {active ? (
+                item.url ? (
+                  <a href={item.url} aria-current="page"><span>{item.name}</span></a>
+                ) : (
+                  <span aria-current="true">{item.name}</span>
+                )
+              ) : (
+                <button
+                  type="button"
+                  className="datamart-list__btn"
+                  onClick={() => changeDataMart(martKey)}
+                >
+                  <span>{item.name}</span>
+                </button>
+              )}
             </li>
           );
         })}

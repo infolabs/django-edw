@@ -97,8 +97,20 @@
 }
 .dm-term-chip.is-excluded {
   border-color: rgba(217, 83, 79, 0.48);
-  background: rgba(217, 83, 79, 0.12);
-  color: #9f2c28;
+  background: #fef2f2;
+  color: #991b1b;
+}
+:root[data-theme="dark"] .dm-term-chip.is-excluded {
+  border-color: rgba(248, 113, 113, 0.5);
+  background: rgba(220, 38, 38, 0.22);
+  color: #fecaca;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .dm-term-chip.is-excluded {
+    border-color: rgba(248, 113, 113, 0.5);
+    background: rgba(220, 38, 38, 0.22);
+    color: #fecaca;
+  }
 }
 .dm-term-chip-polarity {
   display: inline-flex;
@@ -181,7 +193,17 @@
 .dm-tree-row.is-excluded > .dm-tree-left > .dm-term-label {
   text-decoration: line-through;
   text-decoration-color: rgba(217, 83, 79, 0.82);
-  color: #a64440;
+  color: #991b1b;
+}
+:root[data-theme="dark"] .dm-tree-row.is-excluded > .dm-tree-left > .dm-term-label {
+  color: #fca5a5;
+  text-decoration-color: rgba(252, 165, 165, 0.78);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .dm-tree-row.is-excluded > .dm-tree-left > .dm-term-label {
+    color: #fca5a5;
+    text-decoration-color: rgba(252, 165, 165, 0.78);
+  }
 }
 .dm-tree-row.is-excluded > .dm-tree-left > input.dm-term-cb {
   -webkit-appearance: none;
@@ -199,7 +221,8 @@
   flex: 0 0 auto;
 }
 .dm-tree-excl-btn {
-  display: none;
+  position: relative;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 18px;
@@ -208,7 +231,7 @@
   border: 1px solid var(--border-color, rgba(128, 128, 128, 0.36));
   border-radius: 4px;
   background: var(--body-bg, #fff);
-  color: var(--body-quiet-color, #666);
+  color: var(--body-quiet-color, #555);
   font-size: 0.84rem;
   font-weight: 700;
   line-height: 1;
@@ -216,14 +239,20 @@
   opacity: 0;
   pointer-events: none;
 }
-@media (hover: hover) and (pointer: fine) {
-  .dm-tree-excl-btn {
-    display: inline-flex;
-  }
-  .dm-tree-row:not(.is-excluded):hover .dm-tree-excl-btn,
-  .dm-tree-row:not(.is-excluded):focus-within .dm-tree-excl-btn {
-    opacity: 1;
+.dm-tree-row:not(.is-excluded):hover .dm-tree-excl-btn,
+.dm-tree-row:not(.is-excluded):focus-within .dm-tree-excl-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none), (pointer: coarse) {
+  .dm-tree-row:not(.is-excluded) .dm-tree-excl-btn {
+    opacity: 0.88;
     pointer-events: auto;
+  }
+  .dm-tree-excl-btn::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
   }
 }
 .dm-tree-excl-btn:hover {

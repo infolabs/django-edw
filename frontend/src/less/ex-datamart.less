@@ -60,11 +60,8 @@ Datamart styles
     }
 
     &__message {
-        font-size: 16px;
-        
-        &:after {
-            content: 'Нет данных для отображения';
-        }
+        font-size: 15px;
+        color: var(--edw-text-muted, #64748b);
     }
 }
 
@@ -143,32 +140,68 @@ Datamart styles
   }
 }
 
-.datamart-list li {
-  display: inline-block;
-  padding: 15px;
-
-  span {
-    border-bottom: 1px dashed rgba(0,0,0,0.6);
-    color: #666666;
-    text-transform: uppercase;
-    background-color: transparent;
-    cursor: initial;
-    font-size: 25px;
-    padding: 0;
-    font-weight: bold;
-  }
-
-  span:hover {
-    color: #3d5896;
-    transition: all .5s;
-    cursor: pointer;
-  }
-
+.datamart-list {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
 }
 
-.datamart-list .active span{
-  border: 0;
-  color: #3d5896;
+.datamart-list li {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 0;
+
+  span {
+    border-bottom: 1px dashed rgba(30, 41, 59, 0.45);
+    color: var(--edw-text-muted, #475569);
+    text-transform: uppercase;
+    background-color: transparent;
+    font-size: 20px;
+    padding: 0;
+    font-weight: 700;
+    transition: color 0.16s ease, border-color 0.16s ease;
+  }
+
+  .datamart-list__btn {
+    border: 0;
+    padding: 2px 4px;
+    margin: -2px -4px;
+    border-radius: 6px;
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+
+    &:hover span {
+      color: var(--edw-accent, #12586b);
+      border-bottom-color: var(--edw-accent, #12586b);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--edw-accent, #12586b);
+      outline-offset: 2px;
+    }
+  }
+}
+
+.datamart-list .active {
+  a {
+    text-decoration: none;
+    border-radius: 4px;
+
+    &:focus-visible {
+      outline: 2px solid var(--edw-accent, #12586b);
+      outline-offset: 2px;
+    }
+  }
+
+  span {
+    border: 0;
+    color: var(--edw-accent, #12586b);
+  }
 }
 
 .sidebar-filter {
@@ -249,34 +282,121 @@ Datamart styles
     flex-direction: column;
     padding: 0 15px;
     max-width: 1000px;
-    min-width: 450px;
+    min-width: 0;
     width: 75%;
+  }
 
-    .main-col__top {
-      display: flex;
-      justify-content: space-between;
-      margin-bottom: 20px;
-      flex-wrap: wrap;
-
-      .maincol-top__col {
-        display: flex;
-        flex-wrap: wrap;
-        margin-right: 15px;
-        margin-bottom: 0;
-        min-width: 75px;
-
-        @media(max-width: 767px) {
-          margin-bottom: 15px;
-        }
-
-        &:last-child {
-          margin-right: 0;
-        }
-      }
-    }
+  .ex-datamart__col--full {
+    display: flex;
+    flex-direction: column;
+    padding: 0 15px;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
   }
 
   .main-col {
+    .main-col__top {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      flex-wrap: wrap;
+      gap: 10px 16px;
+      margin-bottom: 16px;
+
+      .maincol-top__col {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: nowrap;
+        margin: 0;
+        min-width: 0;
+      }
+
+      .maincol-top__col.ex-statistic {
+        margin-left: auto;
+      }
+
+      .ex-inline {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        list-style: none;
+        margin: 0;
+        padding: 0;
+
+        > li {
+          display: inline-flex;
+          align-items: center;
+          margin: 0;
+          padding: 0;
+        }
+      }
+
+      .ex-btn-group {
+        display: inline-flex;
+        align-items: stretch;
+        height: 34px;
+        vertical-align: middle;
+
+        > .ex-btn {
+          float: none;
+          border-radius: 0;
+        }
+
+        > .ex-btn:first-child {
+          border-top-left-radius: 6px;
+          border-bottom-left-radius: 6px;
+        }
+
+        > .ex-btn:last-child {
+          border-top-right-radius: 6px;
+          border-bottom-right-radius: 6px;
+        }
+      }
+
+      .ex-btn {
+        box-sizing: border-box;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        height: 34px;
+        min-height: 34px;
+        padding: 0 11px;
+        font-family: inherit;
+        font-size: 12.5px;
+        font-weight: 500;
+        line-height: 1;
+        border-radius: 6px;
+        border: 1px solid #cbd7de;
+        background-color: #ffffff;
+        color: var(--edw-text, #1e293b);
+        box-shadow: none;
+        transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+
+        &:hover {
+          border-color: var(--edw-accent, #12586b);
+          color: var(--edw-accent, #12586b);
+          background-color: #f8fafc;
+        }
+
+        &.active {
+          border-color: var(--edw-accent, #12586b);
+          background-color: var(--edw-accent-soft, rgba(18, 88, 107, 0.1));
+          color: var(--edw-accent, #12586b);
+          font-weight: 600;
+          box-shadow: none;
+          z-index: 2;
+        }
+
+        &:focus-visible {
+          outline: 2px solid var(--edw-accent, #12586b);
+          outline-offset: 2px;
+          z-index: 3;
+        }
+      }
+    }
+
     @media (max-width: 767px) {
       .ex-wrap-action {
         display: flex;

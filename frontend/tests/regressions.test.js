@@ -400,7 +400,14 @@ export default function regressionsTest() {
     })
   );
   assert.match(xorSiblingHtml, /is-radio/, 'XOR-элемент не отрисован как radio');
+  assert.match(xorSiblingHtml, /role="radio"/, 'XOR-элемент рубрикатора не имеет role="radio"');
+  assert.match(xorSiblingHtml, /aria-checked="false"/, 'XOR-элемент рубрикатора не имеет aria-checked');
   assert.doesNotMatch(xorSiblingHtml, /is-descendant-included/, 'Невыбранный XOR-элемент получил квадратный маркер .is-descendant-included');
+
+  assert.match(rootMarkup, /role="checkbox"/, 'Чекбоксы рубрикатора не имеют семантической роли role="checkbox"');
+  assert.match(rootMarkup, /aria-pressed="true"/, 'Активная кнопка переключателя вида не имеет aria-pressed="true"');
+  assert.match(rootMarkup, /aria-haspopup="listbox"/, 'Триггер Dropdown не имеет aria-haspopup="listbox"');
+  assert.match(rootMarkup, /aria-current="page"/, 'Активная страница пагинатора не имеет aria-current="page"');
 
   const prevDoc = global.document;
   try {
