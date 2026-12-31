@@ -14,7 +14,7 @@ default = ["extension-module"]
 extension-module = ["pyo3/extension-module", "pyo3/abi3-py312"]
 
 [dependencies]
-pyo3 = "=0.20.3"
+pyo3 = "=0.29.0"
 rayon = "=1.8.1"
 
 [profile.release]
