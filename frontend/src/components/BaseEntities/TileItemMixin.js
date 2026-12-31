@@ -1,4 +1,11 @@
 import React from 'react';
+import {
+  extractPubRubrics,
+  filterVisibleCharacteristics,
+  formatPubDate,
+  getVisibleRibbonMarks,
+} from './entityCardMeta';
+
 function formatAttrDisplayUrl(rawValue) {
   const s = String(rawValue || '').trim();
   if (!/^https?:\/\//i.test(s))
@@ -10,23 +17,6 @@ function formatAttrDisplayUrl(rawValue) {
     return { href: s, label: tail && tail.length <= 18 ? `${host}${tail}` : host };
   } catch (_e) {
     return { href: s, label: s.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '') };
-  }
-}
-
-function formatTilePubDate(extra) {
-  if (!extra || typeof extra !== 'object')
-    return '';
-  if (extra.published_date_display)
-    return String(extra.published_date_display).trim();
-  if (!extra.published_at)
-    return '';
-  try {
-    const dt = new Date(extra.published_at);
-    if (Number.isNaN(dt.getTime()))
-      return '';
-    return dt.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).replace(/\s*г\.$/, '');
-  } catch (_e) {
-    return '';
   }
 }
 
@@ -238,17 +228,18 @@ const TileItemMixin = (Base) => class extends Base {
       }
     }
 
-    if (!characteristics.length)
-      return null;
-
+    const visibleCharacteristics = filterVisibleCharacteristics(data, characteristics, [], 'balloon');
     const annotationKeys = Object.keys(annotations);
+
+    if (!visibleCharacteristics.length && !annotationKeys.length)
+      return null;
 
     return (
       <div className="ex-description-wrapper">
         <div className="ex-baloon">
           <div className="ex-arrow"/>
           <ul className="ex-attrs">
-            {characteristics.map((child, i) => {
+            {visibleCharacteristics.map((child, i) => {
               const isUrlOnly = Array.isArray(child.values) && child.values.length === 1 && Boolean(formatAttrDisplayUrl(child.values[0]));
               return (
                 <li
@@ -294,13 +285,13 @@ const TileItemMixin = (Base) => class extends Base {
     const visibleTags = stageMeta.items.slice(0, 3);
     const hiddenTags = stageMeta.items.slice(3);
     const hasStageTags = isPerson && visibleTags.length > 0;
-    const pubDate = !isPerson && data && data.extra ? formatTilePubDate(data.extra) : '';
+    const pubDate = !isPerson && data && data.extra ? formatPubDate(data.extra) : '';
     const pubSubtitle = !isPerson && data && data.extra && data.extra.short_subtitle
       ? String(data.extra.short_subtitle).trim()
       : '';
-    const pubRubrics = !isPerson && data && data.extra && Array.isArray(data.extra.rubrics)
-      ? data.extra.rubrics.filter(Boolean).slice(0, 2)
-      : [];
+    const { primaryRubrics: pubRubrics } = !isPerson ? extractPubRubrics(data, marks) : { primaryRubrics: [] };
+    const visibleRibbons = !isPerson ? getVisibleRibbonMarks(marks) : [];
+    const hasMedia = Boolean(String(media || '').trim());
     const hasPubMeta = !isPerson && Boolean(pubDate || pubRubrics.length > 0 || pubSubtitle);
     return (
       <div className={`ex-wrap-action${isPerson ? ' ex-wrap-action--person' : ''}`}>
@@ -336,9 +327,9 @@ const TileItemMixin = (Base) => class extends Base {
           )}
           {!isPerson && descriptionBalloon}
         </div>
-        {!isPerson && (
+        {!isPerson && hasMedia && visibleRibbons.length > 0 && (
           <ul className="ex-ribbons">
-            {marks.map((child, i) => (
+            {visibleRibbons.map((child, i) => (
               <li
                 className="ex-wrap-ribbon"
                 key={child.path || i}
@@ -355,11 +346,11 @@ const TileItemMixin = (Base) => class extends Base {
           {!isPerson ? (
             <div className="ex-pub-tile-body">
               {(pubDate || pubRubrics.length > 0) && (
-                <div className="ex-pub-tile-meta">
-                  {pubRubrics.slice(0, 1).map((rubric, rIdx) => (
-                    <span className="ex-pub-tile-rubric" key={rIdx}>{rubric}</span>
+                <div className="ex-pub-meta ex-pub-tile-meta">
+                  {pubRubrics.map((rubric, rIdx) => (
+                    <span className="ex-pub-rubric ex-pub-tile-rubric" key={rIdx}>{rubric}</span>
                   ))}
-                  {pubDate && <time className="ex-pub-tile-date">{pubDate}</time>}
+                  {pubDate && <time className="ex-pub-date ex-pub-tile-date">{pubDate}</time>}
                 </div>
               )}
               <h4 className="ex-title">

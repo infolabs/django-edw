@@ -1,6 +1,13 @@
 import React from 'react';
 import marked from 'utils/marked';
 import { addTargetBlankForHtml } from '../../utils/htmlChanger';
+import {
+  extractPubRubrics,
+  filterNonDuplicateListTags,
+  filterVisibleCharacteristics,
+  formatPubDate,
+  getVisibleRibbonMarks,
+} from './entityCardMeta';
 
 
 function formatListAttrUrl(rawValue) {
@@ -14,24 +21,6 @@ function formatListAttrUrl(rawValue) {
     return { href: s, label: tail && tail.length <= 18 ? `${host}${tail}` : host };
   } catch (_e) {
     return { href: s, label: s.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '') };
-  }
-}
-
-
-function formatListPubDate(extra) {
-  if (!extra || typeof extra !== 'object')
-    return '';
-  if (extra.published_date_display)
-    return String(extra.published_date_display).trim();
-  if (!extra.published_at)
-    return '';
-  try {
-    const dt = new Date(extra.published_at);
-    if (Number.isNaN(dt.getTime()))
-      return '';
-    return dt.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).replace(/\s*г\.$/, '');
-  } catch (_e) {
-    return '';
   }
 }
 
@@ -151,16 +140,23 @@ const ListItemMixin = (Base) => class extends Base {
     return posX >= 0 && posY >= 0 && posX <= areaRect.width && posY <= areaRect.height;
   }
 
-  getExAttrs(data, characteristics = []) {
+  getExAttrs(data, characteristics = [], marks = null) {
     const annotations = {};
-    if (data.extra && typeof data.extra === 'object') {
+    if (data && data.extra && typeof data.extra === 'object') {
       for (const [key, val] of Object.entries(data.extra)) {
-        if (val && typeof val === 'object' && 'name' in val && 'value' in val)
+        if (val && typeof val === 'object' && 'name' in val && 'value' in val && val.value != null)
           annotations[key] = val;
       }
     }
 
+    const resolvedMarks = Array.isArray(marks)
+      ? marks
+      : (data && Array.isArray(data.short_marks) ? data.short_marks : []);
+    const visibleCharacteristics = filterVisibleCharacteristics(data, characteristics, resolvedMarks, 'list');
     const annotationKeys = Object.keys(annotations);
+
+    if (!visibleCharacteristics.length && !annotationKeys.length)
+      return null;
 
     return (
       <ul className="ex-attrs">
@@ -178,7 +174,7 @@ const ListItemMixin = (Base) => class extends Base {
             ))}
           </li>
         )}
-        {characteristics.map((child, i) => {
+        {visibleCharacteristics.map((child, i) => {
           const vals = Array.isArray(child.values) ? child.values : [];
           const urlInfo = vals.length === 1 ? formatListAttrUrl(vals[0]) : null;
           return (
@@ -211,13 +207,8 @@ const ListItemMixin = (Base) => class extends Base {
     );
   }
 
-  getExTags(marks = []) {
-    if (!Array.isArray(marks) || !marks.length)
-      return null;
-    const visibleMarks = marks.filter((child) => {
-      const classes = Array.isArray(child && child.view_class) ? child.view_class : [];
-      return !classes.includes('hidden') && !classes.includes('hide-in-tags');
-    });
+  getExTags(marks = [], data = null) {
+    const visibleMarks = filterNonDuplicateListTags(data, marks);
     if (!visibleMarks.length)
       return null;
     return (
@@ -238,12 +229,13 @@ const ListItemMixin = (Base) => class extends Base {
     );
   }
 
-  getDescriptionBaloon(data, characteristics, _marks, descriptions, exAttrs, exTags) {
-    if (characteristics && characteristics.length) {
+  getDescriptionBaloon(data, _characteristics, _marks, descriptions, exAttrs, exTags) {
+    const showTags = Boolean(descriptions && descriptions.opened && data && descriptions.opened[data.id] && exTags);
+    if (exAttrs || showTags) {
       return (
         <div className="ex-description-wrapper">
           {exAttrs}
-          {descriptions.opened[data.id] && exTags}
+          {showTags ? exTags : null}
         </div>
       );
     }
@@ -255,7 +247,7 @@ const ListItemMixin = (Base) => class extends Base {
     return Boolean(chars.find((char) => char.path === 'entity/publication_wrapper/redirect-url'));
   }
 
-  getItemBlock(url, data, title, descriptionBaloon) {
+  getItemBlock(url, data, title, descriptionBaloon, marks = null) {
     const isRedirect = this._isRedirectEntity(data);
     const isPerson = data && data.entity_model === 'person';
     const position = data && data.extra && data.extra.position ? String(data.extra.position).trim() : '';
@@ -274,25 +266,28 @@ const ListItemMixin = (Base) => class extends Base {
       ? data.extra.competencies.filter(Boolean)
       : [];
     const pubDate = !isPerson && data && data.extra
-      ? formatListPubDate(data.extra)
+      ? formatPubDate(data.extra)
       : '';
     const pubSubtitle = !isPerson && data && data.extra && data.extra.short_subtitle
       ? String(data.extra.short_subtitle).trim()
       : '';
-    const pubRubrics = !isPerson && data && data.extra && Array.isArray(data.extra.rubrics)
-      ? data.extra.rubrics.filter(Boolean).slice(0, 3)
-      : [];
+    const resolvedMarks = Array.isArray(marks)
+      ? marks
+      : (data && Array.isArray(data.short_marks) ? data.short_marks : []);
+    const { primaryRubrics: pubRubrics } = !isPerson
+      ? extractPubRubrics(data, resolvedMarks)
+      : { primaryRubrics: [] };
     const simPct = data && data.similarity && data.similarity.score_pct != null
       ? Math.round(Number(data.similarity.score_pct))
       : null;
     return (
       <div className={`wrap-list-item__description${isPerson ? ' wrap-list-item__description--person' : ''}`}>
         {!isPerson && (pubDate || pubRubrics.length > 0) && (
-          <div className="ex-pub-list-meta">
-            {pubDate && <time className="ex-pub-list-date">{pubDate}</time>}
+          <div className="ex-pub-meta ex-pub-list-meta">
             {pubRubrics.map((rubric, rIdx) => (
-              <span className="ex-pub-list-rubric" key={rIdx}>{rubric}</span>
+              <span className="ex-pub-rubric ex-pub-list-rubric" key={rIdx}>{rubric}</span>
             ))}
+            {pubDate && <time className="ex-pub-date ex-pub-list-date">{pubDate}</time>}
           </div>
         )}
         <a
@@ -337,6 +332,8 @@ const ListItemMixin = (Base) => class extends Base {
     const isRedirect = this._isRedirectEntity(data);
     const isPerson = data && data.entity_model === 'person';
     const media = isRedirect ? addTargetBlankForHtml(data.media) : (data.media || '');
+    const hasMedia = Boolean(String(media || '').trim());
+    const visibleRibbons = !isPerson ? getVisibleRibbonMarks(marks) : [];
     const itemWrapperClass = isPerson ? `${wrapperClassName} wrap-list-item--person` : wrapperClassName;
     return (
       <div
@@ -346,25 +343,24 @@ const ListItemMixin = (Base) => class extends Base {
         <div className="row wrap-list-item__content">
           <div className="wrap-list-item__image">
             <div className="ex-media" dangerouslySetInnerHTML={{ __html: marked(media, { sanitize: false }) }}/>
+            {!isPerson && hasMedia && visibleRibbons.length > 0 && (
+              <ul className="ex-ribbons">
+                {visibleRibbons.map((child, i) => (
+                  <li
+                    className="ex-wrap-ribbon"
+                    key={child.path || i}
+                    data-name={child.name}
+                    data-path={child.path}
+                    data-view-class={(child.view_class || []).join(' ')}
+                  >
+                    <div className="ex-ribbon">{(child.values || []).join(', ')}</div>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
           {itemBlock}
         </div>
-
-        {!isPerson && (
-          <ul className="ex-ribbons">
-            {marks.map((child, i) => (
-              <li
-                className="ex-wrap-ribbon"
-                key={child.path || i}
-                data-name={child.name}
-                data-path={child.path}
-                data-view-class={(child.view_class || []).join(' ')}
-              >
-                <div className="ex-ribbon">{(child.values || []).join(', ')}</div>
-              </li>
-            ))}
-          </ul>
-        )}
       </div>
     );
   }

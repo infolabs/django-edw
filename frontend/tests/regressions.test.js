@@ -764,5 +764,67 @@ export default function regressionsTest() {
   assert.doesNotMatch(orHtml, /data-slug="neck"[^>]*><div class="dm-facet-row is-descendant-included"/);
   assert.doesNotMatch(orHtml, /data-slug="eye"[^>]*><div class="dm-facet-row is-descendant-included"/);
 
+  // 14. Unified Tile & List ribbon anchor, [RUBRIC] + date ordering, emotional mark exclusion,
+  // and List characteristic de-duplication (suppressing redundant Genre/Subject & redirect-url while keeping real chips).
+  const editorialEntity = {
+    ...state.entities.items.objects[0],
+    id: 77701,
+    entity_name: 'Цифровые итоги года',
+    entity_model: 'publication',
+    media: '<div class="ex-wrap-thumbnail"><a href="/territoriya/1.html"><img src="/media/1.jpg" alt=""/></a></div>',
+    short_marks: [
+      { name: 'Жанр', path: 'publication-genre', values: ['Лонгрид'], view_class: ['genre', 'longread'] },
+      { name: 'Эмоция', path: 'emocionalnaya-okraska', values: ['Умничает'], view_class: ['hide-in-ribbon', 'emotion-nerd'] },
+    ],
+    short_characteristics: [
+      { name: 'Перенаправление', path: 'entity/publication_wrapper/redirect-url', values: ['/territoriya/1.html'], view_class: ['hide-in-characteristics'] },
+      { name: 'Жанр', path: 'publication-genre/zhanr', values: ['Лонгрид'], view_class: ['genre', 'longread'] },
+      { name: 'Тематика', path: 'publication-subject', values: ['Территория'], view_class: [] },
+    ],
+    extra: {
+      url: '/territoriya/1.html',
+      published_date_display: '11 января 2022',
+      short_subtitle: 'Новые сервисы для жителей региона.',
+      rubrics: ['Белгородская область', 'Территория', 'Умничает'],
+    },
+  };
+  const editorialTileHtml = renderWithStore(
+    store,
+    React.createElement(Tile, {
+      items: [editorialEntity],
+      actions: {},
+      loading: false,
+      descriptions: state.entities.descriptions,
+      meta: state.entities.items.meta,
+    })
+  );
+  const editorialListHtml = renderWithStore(
+    store,
+    React.createElement(List, {
+      items: [editorialEntity],
+      actions: {},
+      loading: false,
+      descriptions: { ...state.entities.descriptions, opened: { 77701: true } },
+      meta: state.entities.items.meta,
+    })
+  );
+  for (const [viewLabel, html] of [['Tile', editorialTileHtml], ['List', editorialListHtml]]) {
+    assert.match(html, /<div class="ex-ribbon">Лонгрид<\/div>/, `${viewLabel} должен рендерить видимый риббон жанра`);
+    assert.doesNotMatch(html, /Умничает/, `${viewLabel} не должен пропускать эмоциональные маркеры в бейджи рубрик или риббоны`);
+    const rubricPos = html.indexOf('Белгородская область');
+    const datePos = html.indexOf('11 января 2022');
+    assert.ok(rubricPos > -1 && datePos > rubricPos, `${viewLabel} должен выводить метку рубрики перед датой публикации`);
+  }
+  assert.match(
+    editorialListHtml,
+    /<div class="wrap-list-item__image"><div class="ex-media">[\s\S]*?<ul class="ex-ribbons">/,
+    'В режиме Список .ex-ribbons должен крепиться непосредственно к контейнеру миниатюры .wrap-list-item__image'
+  );
+  assert.doesNotMatch(
+    editorialListHtml,
+    /ex-attrs|ex-tags|Перенаправление/,
+    'Режим Список должен подавлять дублирующие строки Жанр/Тематика и внутренний redirect-url'
+  );
+
   return 'regressions';
 }

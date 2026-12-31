@@ -8,24 +8,27 @@
   background-color: @ribbon-bg;
   color: @ribbon-color;
   &:after {
-    border-color: darken(@ribbon-bg, 20%) darken(@ribbon-bg, 20%) transparent transparent;
+    border-color: darken(@ribbon-bg, 22%) darken(@ribbon-bg, 22%) transparent transparent;
   }
 }
 
 
 
-.ex-ribbon (@ribbon-bg: @ex-gray-light; @ribbon-color: contrast(@ribbon-bg); @ex-ribbon-font-size: @ex-font-size-small; @ex-ribbon-font-weight: inherit; @ex-ribbon-text-transform: uppercase) {
+.ex-ribbon (@ribbon-bg: @ex-gray-light; @ribbon-color: contrast(@ribbon-bg); @ex-ribbon-font-size: 11px; @ex-ribbon-font-weight: 700; @ex-ribbon-text-transform: uppercase) {
 
   .ex-ribbon-color(@ribbon-bg; @ribbon-color);
-  padding: @ex-padding-base-vertical @ex-padding-large-horizontal;
+  padding: 4px 11px;
   display: inline-block;
   font-size: @ex-ribbon-font-size;
   position: relative;
   right: 0;
   white-space: nowrap;
-  line-height: floor((@ex-ribbon-font-size * @ex-line-height-base));
+  line-height: 1.38;
+  letter-spacing: 0.04em;
   text-transform: @ex-ribbon-text-transform;
   font-weight: @ex-ribbon-font-weight;
+  border-radius: 2px var(--edw-ribbon-radius, 5px) var(--edw-ribbon-radius, 5px) 0;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18);
 
   &:after {
     left: 0;
@@ -36,6 +39,7 @@
     position: absolute;
     width: 0;
     height: 0;
+    pointer-events: none;
   }
 }
 

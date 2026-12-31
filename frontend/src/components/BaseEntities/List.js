@@ -75,11 +75,11 @@ class ListItem extends ListItemMixin(Component) {
       (groupSize ? ' ex-catalog-item-variants' : '') +
       (descriptions.opened[data.id] ? ' ex-state-description' : '');
 
-    const exAttrs = this.getExAttrs(data, characteristics),
-      exTags = this.getExTags(marks),
+    const exAttrs = this.getExAttrs(data, characteristics, marks),
+      exTags = this.getExTags(marks, data),
       descriptionBaloon = this.getDescriptionBaloon(data, characteristics, marks, descriptions, exAttrs, exTags) || null,
       title = groupSize && !meta.alike ? data.extra.group_name : data.entity_name,
-      itemBlock = this.getItemBlock(url, data, title, descriptionBaloon),
+      itemBlock = this.getItemBlock(url, data, title, descriptionBaloon, marks),
       itemContent = this.getItemContent(url, data, itemBlock, marks);
 
     return (
