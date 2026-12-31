@@ -93,3 +93,19 @@ A `DataMart` acts as a saved semantic lens over an `Entity` model:
 - **`terms`**: baseline positive slice (e.g., `status = confirmed` or `entity_type = patient`). Omit broad dictionary roots (such as full disease or HPO trees) from `DataMart.terms` if not every entity carries a tag from that dictionary — otherwise the root `AND_RULE` would narrow the mart to tagged entities only.
 - **`exclude_terms`**: baseline negative slice (e.g., excluding synthetic test records, archived states, or asymptomatic controls from a clinical mart).
 - **`facet-counts` with `scope="authorized"`**: allows analytical clients and `edw_mcp` to inspect and cross-tabulate authorized dictionary axes (such as ICD-10 or HPO roots) even when those roots are intentionally omitted from `DataMart.terms`.
+
+---
+
+## 5. Visual Boolean Semantics in the Faceted Rubricator UI
+
+The React 18/19 DataMart rubricator (`TermsTree` / `TermsTreeItem`) renders a unified **5-state boolean visual grammar** across both `OR` and `XOR` facet groups:
+
+1. **Explicitly selected (`is-checked`)**: filled `var(--edw-accent)` square with white vector checkmark `[✓]` for `OR` checkboxes, and filled `var(--edw-accent)` circle with white center dot `(•)` for `XOR` radios (including the `"All"` reset option when no positive or negative filter narrows the `XOR` group).
+2. **Active ancestor trunk (`is-ancestor-path`)**: faint outline checkmark `[v]` on ancestor branches (`aria-checked="mixed"`) when a deeper child node is positively selected.
+3. **Participating in active slice (`is-descendant-included`)**: calm steel-slate inner marker (`5.2×5.2px` `[▪]` `#9fb0bc` for `OR`, `r=2.6` `(•)` for `XOR`) on every non-excluded node that has real matches in the current result set (`!isDimmed && rils[id]`) and logically passes its facet group's filter — both before the group is narrowed by a positive `+` selection (e.g., under `"All"` or when only `[−]` negations are active) and on descendants of an explicitly selected parent node.
+4. **Excluded via `NOT` (`is-excluded` / `is-inherited-excluded`)**: crimson `[−]` / `⊖` badge + strikethrough label triggered via the `[−]` button or `Alt + click` on both `OR` and `XOR` facets. Excluding an `XOR` option automatically clears any positive `XOR` sibling selection while allowing multiple simultaneous exclusions within the same `XOR` group.
+5. **Outside slice or zero matches (empty `[ ]` / `○`)**: sibling branches excluded by a positive `+` choice in the same `OR`/`XOR` group render as clean empty controls, while terms with `0` matching entities in the current slice add `.is-dimmed` without a participation marker.
+
+### Adaptive Search Box & Zero-FOUC Theming (`edw.min.css`)
+- **Rubricator search auto-hide**: `.dm-facet-search-wrap` automatically hides when the DataMart exposes `<= 10` visible selectable non-calendar terms (`FACET_SEARCH_MIN_TERMS = 10`) and no active search query is entered (overrideable via `data-facet-search="always"` or `"off"` on the DataMart mount element).
+- **Zero-FOUC CSS & tokens**: include `<link rel="stylesheet" href="{% static 'edw/css/edw.min.css' %}" data-edw-stylesheet>` in `<head>` (suppressing duplicate runtime `<style>` injection from `bundle.js`) and customize portal branding via `--edw-accent`, `--edw-accent-hover`, `--edw-accent-soft`, `--edw-sidebar-bg`, `--edw-sidebar-border`, `--edw-text`, `--edw-text-muted`, and `--edw-row-hover` (with built-in ГОСТ Р 52872 inverse `wb` high-contrast support).

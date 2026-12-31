@@ -7,9 +7,13 @@ cd frontend
 NODE_PATH=/home/agent/workspace/venvs/edw-frontend/node_modules node scripts/build.mjs
 ```
 
-* сборщик — esbuild из предсобранного дерева зависимостей; `npm install` не нужен;
-* результат — `backend/edw/static/edw/js/bundle.js` (минифицированный IIFE, CSS
-  вставляется в документ при инициализации, как раньше делал webpack style-loader);
+* сборщик — esbuild + less из предсобранного дерева зависимостей; `npm install` не нужен;
+* результат сборки — два детерминированных артефакта:
+  1. `backend/edw/static/edw/js/bundle.js` (минифицированный IIFE React 18/19 + Redux; вставляет
+     резервный `<style>` только если на странице ещё не подключён `edw.min.css`);
+  2. `backend/edw/static/edw/css/edw.min.css` (статическая таблица стилей Zero-FOUC для подключения
+     через `<link rel="stylesheet" href="{% static 'edw/css/edw.min.css' %}" data-edw-stylesheet>`,
+     темизируемая через CSS-переменные `--edw-*` и поддерживающая схемы ГОСТ Р 52872);
 * сборка детерминирована: тот же вход даёт побайтно тот же выход;
 * `npm run build` запускает тот же скрипт `scripts/build.mjs`.
 
