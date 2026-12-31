@@ -72,12 +72,13 @@ function hasPositiveDescendant(node, tagged) {
 }
 
 
-function hasExcludedInSubtree(node, tagged) {
+function hasPositiveNonLimbInSubtree(node, tagged) {
   if (!node || !tagged)
     return false;
-  if (node.id != null && Boolean(tagged.excluded && tagged.excluded[node.id]))
+  const isLimb = Boolean(node.isLimbOrAnd && node.isLimbOrAnd());
+  if (!isLimb && node.id != null && Boolean(tagged[node.id]))
     return true;
-  return Array.isArray(node.children) && node.children.some((ch) => hasExcludedInSubtree(ch, tagged));
+  return Array.isArray(node.children) && node.children.some((ch) => hasPositiveNonLimbInSubtree(ch, tagged));
 }
 
 
@@ -97,30 +98,23 @@ function isNodeImplicitlyIncluded(node, tagged) {
     return false;
 
   const parentRule = parent.semantic_rule || consts.SEMANTIC_RULE_AND;
+  if (parentRule !== consts.SEMANTIC_RULE_XOR && parentRule !== consts.SEMANTIC_RULE_OR)
+    return false;
+
   const parentKids = Array.isArray(parent.children) ? parent.children : [];
+  const hasPositiveSibling =
+    parentKids.some((ch) => hasPositiveNonLimbInSubtree(ch, tagged)) ||
+    (parentKids.length === 0 && Boolean(tagged.isAnyTagged && tagged.isAnyTagged(node.siblings || [])));
+  if (hasPositiveSibling)
+    return false;
+
   const parentIsLimb = Boolean(parent.isLimbOrAnd && parent.isLimbOrAnd());
+  if (parentIsLimb)
+    return true;
 
-  if (parentRule === consts.SEMANTIC_RULE_XOR) {
-    const hasPositiveSibling = parentKids.some((ch) => hasPositiveTagInSubtree(ch, tagged));
-    if (hasPositiveSibling)
-      return false;
-    const hasExcludedSibling = !hasExcludedInSubtree(node, tagged) && parentKids.some((ch) => hasExcludedInSubtree(ch, tagged));
-    if (hasExcludedSibling)
-      return true;
-    if (parentIsLimb)
-      return false;
-    const parentEffectiveChecked = parent.id != null && Boolean(tagged[parent.id]) && !hasPositiveDescendant(parent, tagged);
-    return parentEffectiveChecked || isNodeImplicitlyIncluded(parent, tagged);
-  }
-
-  if (parentRule === consts.SEMANTIC_RULE_OR) {
-    if (parentIsLimb)
-      return false;
-    const parentEffectiveChecked = parent.id != null && Boolean(tagged[parent.id]) && !hasPositiveDescendant(parent, tagged);
-    return parentEffectiveChecked || isNodeImplicitlyIncluded(parent, tagged);
-  }
-
-  return false;
+  const parentEffectiveChecked =
+    parent.id != null && Boolean(tagged[parent.id]) && !hasPositiveDescendant(parent, tagged);
+  return parentEffectiveChecked || isNodeImplicitlyIncluded(parent, tagged);
 }
 
 
@@ -375,7 +369,8 @@ export default class TermsTreeItem extends PureComponent {
     const hasPosDesc = hasPositiveDescendant(term, tagged);
     const isAncestorPath = !is_excluded && !is_inherited_excluded && hasPosDesc;
     const isEffectiveChecked = is_tagged && !is_excluded && !is_inherited_excluded && !isAncestorPath;
-    const isDescendantIncluded = isNodeImplicitlyIncluded(term, tagged);
+    const hasRealSliceMatch = !realPotential || !realPotential.has_metadata || Boolean(realPotential.rils && realPotential.rils[term.id]);
+    const isDescendantIncluded = !isDimmed && hasRealSliceMatch && isNodeImplicitlyIncluded(term, tagged);
     const hasExpandableKids = !term.is_leaf && Array.isArray(children) && children.length > 0;
 
     let rowRoleCls = '';

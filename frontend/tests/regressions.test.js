@@ -373,12 +373,14 @@ export default function regressionsTest() {
 
   // 9. XOR unselected radio siblings must never receive .is-descendant-included (square inside circle),
   // and centralized Russian i18n tr() must translate all UI strings under <html lang="ru"> even with identity gettext.
+  const xorParent = { semantic_rule: 20, isLimbOrAnd: () => true, children: [] };
+  const xorActivePeer = { id: 62, parent: xorParent, isLimbOrAnd: () => false, children: [] };
   const xorSibling = {
     id: 2001,
     name: 'ОСК',
     slug: 'osk',
     semantic_rule: 10,
-    parent: { semantic_rule: 20 }, // parent limb is SEMANTIC_RULE_XOR
+    parent: xorParent, // parent limb is SEMANTIC_RULE_XOR with peer 62 selected
     structure: 'branch',
     view_class: '',
     is_leaf: true,
@@ -386,14 +388,16 @@ export default function regressionsTest() {
     isVisible: () => true,
     isLimbOrAnd: () => false,
   };
+  xorParent.children = [xorActivePeer, xorSibling];
   const xorSiblingHtml = renderToStaticMarkup(
     React.createElement(TermsTreeItem, {
       term: xorSibling,
       details: {},
       tagged: {
+        62: true,
         items: [62, 112],
         excluded: {},
-        isAnyTagged: () => false,
+        isAnyTagged: () => true,
         isAncestorTagged: () => true,
         hasTaggedDescendant: () => false,
       },
@@ -576,7 +580,40 @@ export default function regressionsTest() {
     })
   );
   assert.match(xorHtml, /dm-facet-excl-btn/, 'XOR-рубрики должны рендерить кнопку исключения [−]');
-  assert.doesNotMatch(xorHtml, /is-descendant-included/, 'До исключений в XOR-группе опции не должны подсвечиваться is-descendant-included');
+  assert.match(
+    xorHtml,
+    /data-slug="article"[^>]*><div class="dm-facet-row is-xor-item is-descendant-included"/,
+    'При активном «Все» все доступные XOR-опции участвуют в отборе (is-descendant-included)'
+  );
+  assert.match(
+    xorHtml,
+    /data-slug="analysis"[^>]*><div class="dm-facet-row is-xor-item is-descendant-included"/,
+    'При активном «Все» все доступные XOR-опции участвуют в отборе (is-descendant-included)'
+  );
+
+  // Zero-match XOR options (is-dimmed / !rils[id]) must NOT show is-descendant-included.
+  const xorDimmedHtml = renderToStaticMarkup(
+    React.createElement(TermsTreeItem, {
+      term: xorLimb,
+      details: {},
+      tagged: xorStore.getState().terms.tagged,
+      expanded: { 700: true },
+      infoExpanded: {},
+      realPotential: { has_metadata: true, rils: { 701: true }, pots: { 701: true } },
+      filterQuery: '',
+      actions: {},
+    })
+  );
+  assert.match(
+    xorDimmedHtml,
+    /data-slug="article"[^>]*><div class="dm-facet-row is-xor-item is-descendant-included"/,
+    'Присутствующая в срезе XOR-опция (rils=true) должна сохранять is-descendant-included'
+  );
+  assert.match(
+    xorDimmedHtml,
+    /data-slug="analysis"[^>]*><div class="dm-facet-row is-xor-item is-dimmed"/,
+    'XOR-опция с 0 записей в срезе (!rils) не должна подсвечиваться is-descendant-included'
+  );
 
   // Positive selection of 701, then excluding 702 must clear +701 while keeping -702 (and allow -703 alongside -702).
   xorStore.dispatch({ type: TOGGLE_TERM, term: opt701 });
@@ -683,6 +720,29 @@ export default function regressionsTest() {
     ],
   });
   const orLimb = orStore.getState().terms.tree.root.children[0];
+  const orUnfilteredHtml = renderToStaticMarkup(
+    React.createElement(TermsTreeItem, {
+      term: orLimb,
+      details: {},
+      tagged: orStore.getState().terms.tagged,
+      expanded: { 800: true, 810: true, 811: true },
+      infoExpanded: {},
+      realPotential: { has_metadata: false, rils: {}, pots: {} },
+      filterQuery: '',
+      actions: {},
+    })
+  );
+  assert.match(
+    orUnfilteredHtml,
+    /data-slug="head-neck"[^>]*><div class="dm-facet-row is-descendant-included"/,
+    'До сужения OR-группы положительным выбором все доступные ветки участвуют в отборе (is-descendant-included)'
+  );
+  assert.match(
+    orUnfilteredHtml,
+    /data-slug="eye"[^>]*><div class="dm-facet-row is-descendant-included"/,
+    'До сужения OR-группы положительным выбором все доступные ветки участвуют в отборе (is-descendant-included)'
+  );
+
   const headNode = orLimb.children[0].children[0];
   orStore.dispatch({ type: TOGGLE_TERM, term: headNode });
   const orHtml = renderToStaticMarkup(
