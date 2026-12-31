@@ -852,6 +852,12 @@ html[data-a11y-theme="wb"] .dm-facet-row.is-checked .dm-control.is-checkbox {
   margin-bottom: 10px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--edw-sidebar-border, #e2e8f0);
+
+  &:has(+ .terms-tree:empty) {
+    margin-bottom: 0;
+    padding-bottom: 2px;
+    border-bottom: 0;
+  }
 }
 
 .dm-date-head {

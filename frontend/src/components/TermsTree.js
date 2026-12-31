@@ -11,6 +11,13 @@ import tr from '../utils/i18n';
 
 
 const CALENDAR_SLUG_SET = new Set(CALENDAR_TERM_SLUGS || ['added-year', 'added-month', 'added-day']);
+export const FACET_SEARCH_MIN_TERMS = 10;
+
+function hasViewClassToken(node, token) {
+  if (!node || !node.view_class)
+    return false;
+  return String(node.view_class).split(/\s+/).includes(token);
+}
 
 export function treeHasCalendarTerms(node) {
   if (!node)
@@ -18,6 +25,28 @@ export function treeHasCalendarTerms(node) {
   if (node.isVisible && node.isVisible() && CALENDAR_SLUG_SET.has(String(node.slug || '')))
     return true;
   return Array.isArray(node.children) && node.children.some((ch) => treeHasCalendarTerms(ch));
+}
+
+export function countSelectableTerms(node, hideCalendarTerms = false) {
+  if (!node)
+    return 0;
+  if (hideCalendarTerms && CALENDAR_SLUG_SET.has(String(node.slug || '')))
+    return 0;
+  if (hasViewClassToken(node, 'hide-in-tree'))
+    return 0;
+
+  let total = 0;
+  const isVisible = Boolean(node.isVisible && node.isVisible());
+  const isGroupHeader = Boolean(node.isLimbOrAnd && node.isLimbOrAnd());
+  if (isVisible && !isGroupHeader)
+    total += 1;
+
+  if (!hasViewClassToken(node, 'hide-children-in-tree') && Array.isArray(node.children)) {
+    for (const child of node.children) {
+      total += countSelectableTerms(child, hideCalendarTerms);
+    }
+  }
+  return total;
 }
 
 
@@ -200,6 +229,15 @@ class TermsTree extends PureComponent {
     const {component_attrs} = this.props;
     const labelOverride = (component_attrs && component_attrs['data-date-label']) || '';
     const showHistogram = !(component_attrs && (component_attrs['data-date-histogram'] === 'false' || component_attrs['data-date-histogram'] === false));
+    const facetSearchAttr = component_attrs && component_attrs['data-facet-search'];
+    const selectableTermCount = hasTerms ? countSelectableTerms(term, hideCalendar) : 0;
+    const showFacetSearch = hasTerms && (
+      facetSearchAttr === 'true' || facetSearchAttr === true || facetSearchAttr === 'always'
+        ? true
+        : (facetSearchAttr === 'false' || facetSearchAttr === false || facetSearchAttr === 'off'
+          ? false
+          : (Boolean(filterQuery) || selectableTermCount > FACET_SEARCH_MIN_TERMS))
+    );
 
     let tree = null;
     if (isColdLoading) {
@@ -257,7 +295,7 @@ class TermsTree extends PureComponent {
             onChange={this.handleDateRangeChange}
           />
         )}
-        {hasTerms && (
+        {showFacetSearch && (
           <div className="dm-facet-search-wrap">
             <div className="dm-facet-search-box">
               <input
