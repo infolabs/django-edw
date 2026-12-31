@@ -169,7 +169,12 @@ def _term_presentation(Term, term) -> dict:
 
 
 def _inspect_entity_class_terms() -> tuple[dict[str, type], list[tuple[str, str]]]:
-    """Map canonical ``entity/...`` paths to concrete ``Entity`` subclasses & report missing ones."""
+    """Map ``entity/...`` system term paths to concrete ``Entity`` subclasses & report missing ones.
+
+    Supports both flat class terms (``entity/publication``) and EDW wrapper branches
+    (``entity/publication_wrapper/publication`` or custom ``WRAPPER_SLUG`` / descendant slugs),
+    matching ``EntityModel.get_entities_types()`` and ``EntityModel.validate_term_model()``.
+    """
     from edw.models.entity import get_polymorphic_ancestors_models
 
     Term, _DataMart, Entity, *_ = _edw_models()
@@ -178,26 +183,70 @@ def _inspect_entity_class_terms() -> tuple[dict[str, type], list[tuple[str, str]
         for m in apps.get_models()
         if issubclass(m, Entity) and not m._meta.proxy and not m._meta.abstract and not m._meta.swapped
     ]
+    family_set = set(family)
+    root_slug = Entity.__name__.lower()
+    entity_terms = list(
+        Term.objects.filter(Q(path=root_slug) | Q(path__startswith=f"{root_slug}/"))
+        .only("id", "slug", "path", "level")
+        .order_by("level", "id")
+    )
+    existing_paths = {t.path for t in entity_terms if t.path}
+
+    def _has_ordered_segments(term_path: str, required: list[str]) -> bool:
+        parts = term_path.split("/")
+        pos = 0
+        for seg in required:
+            try:
+                pos = parts.index(seg, pos) + 1
+            except ValueError:
+                return False
+        return bool(parts) and parts[-1] == required[-1]
+
     path_to_model: dict[str, type] = {}
+    problems: list[tuple[str, str]] = []
     for model in family:
-        chain = [m for m in get_polymorphic_ancestors_models(model) if m in family]
+        chain = [m for m in get_polymorphic_ancestors_models(model) if m in family_set]
         if not chain:
             chain = [Entity, model] if model is not Entity else [Entity]
         segments: list[str] = []
+        class_slugs: list[str] = []
         for cls in chain:
             w_slug = cls.__dict__.get("WRAPPER_SLUG")
+            if not w_slug:
+                for base in cls.__mro__[1:]:
+                    if base in family_set:
+                        break
+                    if "WRAPPER_SLUG" in base.__dict__ and base.__dict__["WRAPPER_SLUG"]:
+                        w_slug = base.__dict__["WRAPPER_SLUG"]
+                        break
             if w_slug:
                 segments.append(str(w_slug))
-            segments.append(cls.__name__.lower())
-        path_to_model["/".join(segments)] = model
+            cls_slug = cls.__name__.lower()
+            segments.append(cls_slug)
+            class_slugs.append(cls_slug)
 
-    existing_paths = set(
-        Term.objects.filter(path__in=list(path_to_model.keys())).values_list("path", flat=True)
-    )
-    problems: list[tuple[str, str]] = []
-    for p, model in sorted(path_to_model.items()):
-        if p not in existing_paths:
-            problems.append((model._meta.label, f"Отсутствует системный термин «{p}»"))
+        canonical_path = "/".join(segments)
+        resolved_path: str | None = None
+        if canonical_path in existing_paths:
+            resolved_path = canonical_path
+        elif model is not Entity:
+            wrapper_path = "/".join([*segments[:-1], f"{segments[-1]}_wrapper", segments[-1]])
+            if wrapper_path in existing_paths:
+                resolved_path = wrapper_path
+            else:
+                target_slug = segments[-1]
+                for t in entity_terms:
+                    if t.slug == target_slug and t.path and _has_ordered_segments(t.path, class_slugs):
+                        resolved_path = t.path
+                        break
+
+        if resolved_path is not None:
+            path_to_model[resolved_path] = model
+        else:
+            path_to_model[canonical_path] = model
+            problems.append((model._meta.label, f"Отсутствует системный термин «{canonical_path}»"))
+
+    problems.sort(key=lambda item: item[0])
     return path_to_model, problems
 
 
