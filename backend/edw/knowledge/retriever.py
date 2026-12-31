@@ -10,17 +10,80 @@ from dataclasses import dataclass
 import html
 import math
 import re
+import threading
 import time
 from typing import Any
 
 from django.db import connection
-from django.db.models import F, FloatField, Q, Subquery
+from django.db.models import Count, F, FloatField, Max, Q, Subquery
 from django.db.models.expressions import RawSQL
 
 from edw import settings as edw_settings
 from . import conf
-from .embedders import NoopEmbedder, batch_cosine_scores, get_embedder
+from .embedders import (
+    NoopEmbedder,
+    _edw_accel,
+    batch_cosine_scores,
+    get_embedder,
+    get_vector_index_generation,
+)
 from .models import functional_fts_tsvector_sql
+
+_RUST_VEC_CACHE_LOCK = threading.Lock()
+_RUST_VEC_INDEX_CACHE: dict[tuple[str, str, int], tuple[tuple[int, int, int], Any]] = {}
+
+
+def clear_local_vector_index_cache() -> None:
+    with _RUST_VEC_CACHE_LOCK:
+        _RUST_VEC_INDEX_CACHE.clear()
+
+
+def _get_or_build_rust_vector_index(
+    ChunkModel: Any,
+    *,
+    dim: int,
+    model_name: str = "",
+    required_cids: list[int] | None = None,
+) -> Any | None:
+    """Return a coherent process-local `edw_accel.Float16VectorIndex` without per-query TOAST BYTEA loads."""
+    if _edw_accel is None or not hasattr(_edw_accel, "Float16VectorIndex") or dim <= 0:
+        return None
+
+    vec_filter: dict[str, Any] = {
+        "embedding_f16__isnull": False,
+        "embedding_dim": int(dim),
+    }
+    eff_model = str(model_name or "").strip()
+    if eff_model and eff_model != "none":
+        vec_filter["embedding_model"] = eff_model
+
+    agg = ChunkModel.objects.filter(**vec_filter).aggregate(_cnt=Count("id"), _max=Max("id"))
+    total_cnt = int(agg.get("_cnt") or 0)
+    max_id = int(agg.get("_max") or 0)
+    gen_tok = get_vector_index_generation()
+    slot_key = (str(ChunkModel._meta.db_table), eff_model, int(dim))
+    stamp = (gen_tok, total_cnt, max_id)
+
+    with _RUST_VEC_CACHE_LOCK:
+        cached = _RUST_VEC_INDEX_CACHE.get(slot_key)
+        if cached is not None and cached[0] == stamp:
+            idx_obj = cached[1]
+            if not required_cids or idx_obj.contains_all(required_cids):
+                return idx_obj
+
+    raw_rows = [
+        (int(cid), int(eid or 0), bytes(buf))
+        for cid, eid, buf in ChunkModel.objects.filter(**vec_filter)
+        .order_by("id")
+        .values_list("id", "entity_id", "embedding_f16")
+        if buf is not None
+    ]
+    idx_obj = _edw_accel.Float16VectorIndex(int(dim), raw_rows)
+    with _RUST_VEC_CACHE_LOCK:
+        if len(_RUST_VEC_INDEX_CACHE) >= 6 and slot_key not in _RUST_VEC_INDEX_CACHE:
+            _RUST_VEC_INDEX_CACHE.clear()
+        _RUST_VEC_INDEX_CACHE[slot_key] = (stamp, idx_obj)
+    return idx_obj
 
 # Preserves clinical/catalog CURIE codes (HP:0001250, ORPHA:155, G60.0) and hyphenated terms
 _WORD_RE = re.compile(r"[0-9A-Za-zА-Яа-яЁё][0-9A-Za-zА-Яа-яЁё:.\-_]{1,48}")
@@ -823,36 +886,77 @@ def search_knowledge(
                 }
                 if embedder.model_name and embedder.model_name != "none":
                     vec_filter["embedding_model"] = embedder.model_name
-                vec_rows = list(base_qs.filter(**vec_filter).values_list("id", "embedding_f16")[:20000])
-                if vec_rows:
-                    mode_used = "hybrid"
-                    cids = [int(r[0]) for r in vec_rows]
-                    bufs = [bytes(r[1]) for r in vec_rows]
-                    sims = batch_cosine_scores(q_f16, bufs, embedder.dim)
-                    base_min_sim = float(cfg.get("min_vector_similarity") or 0.38)
-                    vec_only_min = float(cfg.get("vector_only_min_similarity") or 0.56)
-                    vec_max_drop = float(cfg.get("vector_only_max_drop") or 0.08)
-                    max_sim = max(sims) if sims else 0.0
-                    has_lexical = bool(lexical_rank_pos)
 
-                    paired: list[tuple[int, float]] = []
-                    for cid, sim in zip(cids, sims):
-                        if cid in anchored_lexical_ids:
-                            if sim >= base_min_sim:
-                                paired.append((cid, sim))
-                        else:
-                            eff_floor = (
-                                max(vec_only_min, max_sim - vec_max_drop)
-                                if has_lexical
-                                else max(base_min_sim, max_sim - vec_max_drop)
+                use_rust_vec = bool(
+                    cfg.get("use_rust_accel", True)
+                    and _edw_accel is not None
+                    and hasattr(_edw_accel, "Float16VectorIndex")
+                )
+                base_min_sim = float(cfg.get("min_vector_similarity") or 0.38)
+                vec_only_min = float(cfg.get("vector_only_min_similarity") or 0.56)
+                vec_max_drop = float(cfg.get("vector_only_max_drop") or 0.08)
+                has_lexical = bool(lexical_rank_pos)
+
+                if use_rust_vec:
+                    allowed_cids = [
+                        int(cid)
+                        for cid in base_qs.filter(**vec_filter).values_list("id", flat=True)[:100000]
+                    ]
+                    if allowed_cids:
+                        rust_idx = _get_or_build_rust_vector_index(
+                            ChunkModel,
+                            dim=int(embedder.dim),
+                            model_name=embedder.model_name or "",
+                            required_cids=allowed_cids,
+                        )
+                        if rust_idx is not None:
+                            mode_used = "hybrid"
+                            top_hits = rust_idx.search_top_k(
+                                bytes(q_f16),
+                                allowed_cids,
+                                [int(x) for x in anchored_lexical_ids],
+                                has_lexical,
+                                base_min_sim,
+                                vec_only_min,
+                                vec_max_drop,
+                                int(cand_limit),
                             )
-                            if sim >= eff_floor:
-                                paired.append((cid, sim))
+                            for pos, (cid, sim) in enumerate(top_hits, start=1):
+                                cid_int = int(cid)
+                                vector_scores[cid_int] = float(sim)
+                                vector_rank_pos[cid_int] = pos
+                else:
+                    vec_rows = list(base_qs.filter(**vec_filter).values_list("id", "embedding_f16")[:20000])
+                    if vec_rows:
+                        mode_used = "hybrid"
+                        cids = [int(r[0]) for r in vec_rows]
+                        bufs = [bytes(r[1]) for r in vec_rows]
+                        sims = batch_cosine_scores(
+                            q_f16,
+                            bufs,
+                            embedder.dim,
+                            use_rust_accel=False,
+                        )
+                        max_sim = max(sims) if sims else 0.0
 
-                    paired.sort(key=lambda kv: -kv[1])
-                    for pos, (cid, sim) in enumerate(paired[:cand_limit], start=1):
-                        vector_scores[cid] = float(sim)
-                        vector_rank_pos[cid] = pos
+                        paired: list[tuple[int, float]] = []
+                        for cid, sim in zip(cids, sims):
+                            if cid in anchored_lexical_ids:
+                                if sim >= base_min_sim:
+                                    paired.append((cid, sim))
+                            else:
+                                eff_floor = (
+                                    max(vec_only_min, max_sim - vec_max_drop)
+                                    if has_lexical
+                                    else max(base_min_sim, max_sim - vec_max_drop)
+                                )
+                                if sim >= eff_floor:
+                                    paired.append((cid, sim))
+
+                        paired.sort(key=lambda kv: -kv[1])
+                        for pos, (cid, sim) in enumerate(paired[:cand_limit], start=1):
+                            vector_scores[cid] = float(sim)
+                            vector_rank_pos[cid] = pos
 
     # --- 3. Reciprocal Rank Fusion (RRF), Optional Domain Reranker & Pagination ---
     all_candidate_ids = set(lexical_rank_pos) | set(vector_rank_pos)
@@ -1054,7 +1158,70 @@ def find_semantic_crosslink_candidates(
         block_type="header",
         embedding_f16__isnull=False,
         embedding_dim__gt=0,
-    ).order_by("entity_id", "chunk_index")
+    ).order_by("entity_id", "chunk_index", "id")
+
+    use_rust_vec = bool(
+        cfg.get("use_rust_accel", True)
+        and _edw_accel is not None
+        and hasattr(_edw_accel, "Float16VectorIndex")
+    )
+    if use_rust_vec:
+        header_meta = list(qs.values_list("id", "embedding_dim", "embedding_model")[:10000])
+        if len(header_meta) < 2:
+            return []
+        dim = int(header_meta[0][1])
+        primary_model = str(header_meta[0][2] or "")
+        ordered_cids = [
+            int(cid)
+            for cid, c_dim, c_mod in header_meta
+            if int(c_dim) == dim and (not primary_model or str(c_mod or "") == primary_model)
+        ]
+        if len(ordered_cids) < 2:
+            return []
+        rust_idx = _get_or_build_rust_vector_index(
+            ChunkModel,
+            dim=dim,
+            model_name=primary_model,
+            required_cids=ordered_cids,
+        )
+        if rust_idx is not None:
+            raw_pairs = rust_idx.top_crosslink_pairs(
+                ordered_cids,
+                int(entity_id) if entity_id else None,
+                float(min_similarity),
+                int(limit),
+            )
+            if not raw_pairs:
+                return []
+            needed_cids = {int(src_cid) for _, src_cid, _, _, _ in raw_pairs} | {
+                int(dst_cid) for _, _, _, dst_cid, _ in raw_pairs
+            }
+            meta_by_cid = {
+                int(r["id"]): r
+                for r in ChunkModel.objects.filter(pk__in=needed_cids).values(
+                    "id", "entity_id", "entity_kind", "title", "url"
+                )
+            }
+            out_rust: list[dict[str, Any]] = []
+            for sim, src_cid, _src_eid, dst_cid, _dst_eid in raw_pairs:
+                a = meta_by_cid.get(int(src_cid))
+                b = meta_by_cid.get(int(dst_cid))
+                if a is None or b is None:
+                    continue
+                out_rust.append(
+                    {
+                        "similarity": round(float(sim), 4),
+                        "source_entity_id": int(a["entity_id"]),
+                        "source_kind": a["entity_kind"],
+                        "source_title": a["title"],
+                        "source_url": a["url"],
+                        "target_entity_id": int(b["entity_id"]),
+                        "target_kind": b["entity_kind"],
+                        "target_title": b["title"],
+                        "target_url": b["url"],
+                    }
+                )
+            return out_rust
 
     rows = list(qs.values("entity_id", "entity_kind", "title", "url", "embedding_f16", "embedding_dim")[:500])
     if len(rows) < 2:
@@ -1081,7 +1248,7 @@ def find_semantic_crosslink_candidates(
     for i in range(n):
         if entity_id and int(dedup[i]["entity_id"]) != int(entity_id):
             continue
-        sims = batch_cosine_scores(raw_rows[i], raw_rows, dim)
+        sims = batch_cosine_scores(raw_rows[i], raw_rows, dim, use_rust_accel=False)
         j_start = 0 if entity_id else i + 1
         for j in range(j_start, n):
             if i == j:

@@ -360,6 +360,7 @@ KNOWLEDGE_DEFAULTS = {
     'vector_only_min_similarity': 0.56,
     'vector_only_max_drop': 0.08,
     'relative_score_cutoff': 0.55,
+    'use_rust_accel': True,
     'scrubber': None,
     'chunk_builder': None,
     'extra_sources_builder': None,

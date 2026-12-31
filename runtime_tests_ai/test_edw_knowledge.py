@@ -263,3 +263,50 @@ class EdwKnowledgeContractTests(TestCase):
             sr_data = sr.json()
             self.assertTrue(sr_data["ok"])
             self.assertEqual(sr_data["documents"][0]["source_key"], "hpo:HP:0001250")
+
+    def test_rust_float16_vector_index_and_crosslink_parity(self):
+        from edw.knowledge.retriever import (
+            clear_local_vector_index_cache,
+            find_semantic_crosslink_candidates,
+        )
+
+        e1 = AIEntity.objects.create(
+            title="Кетогенная диета при эпилепсии",
+            text="Эффективность кетогенной диеты при судорогах.",
+            active=True,
+        )
+        e2 = AIEntity.objects.create(
+            title="Рефрактерные судороги и кетогенная терапия",
+            text="Опыт ведения эпилепсии и кетогенной диеты.",
+            active=True,
+        )
+        e3 = AIEntity.objects.create(
+            title="Миопатия Дюшенна и слабость мышц",
+            text="Наследственная мышечная слабость.",
+            active=True,
+        )
+
+        with patch("edw.knowledge.indexer.get_embedder", return_value=self.fake_emb), patch(
+            "edw.knowledge.retriever.get_embedder", return_value=self.fake_emb
+        ):
+            for ent in (e1, e2, e3):
+                index_entity(ent, embed=True)
+            clear_local_vector_index_cache()
+
+            with override_settings(
+                EDW_KNOWLEDGE={"enabled": True, "chunk_model": "edw_ai_test.KnowledgeChunk", "use_rust_accel": False}
+            ):
+                py_search = search_knowledge("судороги и кетогенная диета")
+                py_cross = find_semantic_crosslink_candidates(min_similarity=0.70, limit=10)
+
+            with override_settings(
+                EDW_KNOWLEDGE={"enabled": True, "chunk_model": "edw_ai_test.KnowledgeChunk", "use_rust_accel": True}
+            ):
+                rs_search = search_knowledge("судороги и кетогенная диета")
+                rs_cross = find_semantic_crosslink_candidates(min_similarity=0.70, limit=10)
+
+            self.assertEqual(
+                [(d["entity_id"], d["score"], d["semantic_score"]) for d in py_search["documents"]],
+                [(d["entity_id"], d["score"], d["semantic_score"]) for d in rs_search["documents"]],
+            )
+            self.assertEqual(py_cross, rs_cross)

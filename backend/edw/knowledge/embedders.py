@@ -36,10 +36,42 @@ try:
 except Exception:  # pragma: no cover
     np = None
 
+try:
+    import edw_accel as _edw_accel
+except Exception:  # pragma: no cover
+    _edw_accel = None
+
 QWEN3_QUERY_INSTRUCT = (
     "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"
 )
 EMBED_WORKER_HEARTBEAT_KEY = "edw:ai:worker_embed_hb:v1"
+VECTOR_INDEX_GEN_KEY = "edw:kb:vec_gen:v1"
+
+
+def get_vector_index_generation() -> int:
+    try:
+        from django.core.cache import cache
+
+        val = cache.get(VECTOR_INDEX_GEN_KEY)
+        return int(val) if val is not None else 0
+    except Exception:
+        return 0
+
+
+def bump_vector_index_generation() -> int:
+    try:
+        from django.core.cache import cache
+
+        if cache.add(VECTOR_INDEX_GEN_KEY, 1, None):
+            return 1
+        try:
+            return int(cache.incr(VECTOR_INDEX_GEN_KEY))
+        except ValueError:
+            nxt = int(time.time() * 1000) & 0x7FFF_FFFF
+            cache.set(VECTOR_INDEX_GEN_KEY, nxt, None)
+            return nxt
+    except Exception:
+        return 0
 
 
 def l2_normalize_list(vec: list[float]) -> list[float]:
@@ -71,13 +103,22 @@ def unpack_vector_f32(raw: bytes | memoryview) -> Any:
     return list(struct.unpack(f"<{dim}e", buf))
 
 
-def batch_cosine_scores(query_f16: bytes, matrix_f16_rows: list[bytes], dim: int) -> list[float]:
+def batch_cosine_scores(
+    query_f16: bytes,
+    matrix_f16_rows: list[bytes],
+    dim: int,
+    *,
+    use_rust_accel: bool = True,
+) -> list[float]:
     """Compute cosine similarities between one L2-normalized query and N float16 vectors."""
     if not matrix_f16_rows or not query_f16 or dim <= 0:
         return []
     expected_bytes = dim * 2
     if len(query_f16) != expected_bytes:
         return [0.0] * len(matrix_f16_rows)
+
+    if use_rust_accel and _edw_accel is not None and hasattr(_edw_accel, "batch_cosine_f16"):
+        return [float(x) for x in _edw_accel.batch_cosine_f16(bytes(query_f16), list(matrix_f16_rows), int(dim))]
 
     if np is not None:
         q = np.frombuffer(query_f16, dtype=np.float16).astype(np.float32)

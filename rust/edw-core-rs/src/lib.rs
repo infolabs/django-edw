@@ -4,6 +4,12 @@ use rayon::prelude::*;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
+pub mod autolink;
+pub mod vector;
+
+use autolink::SurfaceAutolinker;
+use vector::{batch_cosine_f16, Float16VectorIndex};
+
 pub const DIR_SAME: u8 = 0;
 pub const DIR_BROADER: u8 = 1;
 pub const DIR_NARROWER: u8 = 2;
@@ -1174,6 +1180,9 @@ fn version() -> &'static str {
 #[pymodule]
 fn edw_accel(_py: Python<'_>, m: &PyModule) -> PyResult<()> {
     m.add_class::<TermICIndex>()?;
+    m.add_class::<Float16VectorIndex>()?;
+    m.add_class::<SurfaceAutolinker>()?;
+    m.add_function(wrap_pyfunction!(batch_cosine_f16, m)?)?;
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add("DIR_SAME", DIR_SAME)?;
     m.add("DIR_BROADER", DIR_BROADER)?;

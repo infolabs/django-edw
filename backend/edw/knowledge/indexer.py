@@ -13,7 +13,14 @@ from django.db.models import Count, Q
 
 from . import conf
 from .chunker import ChunkSpec, build_entity_chunks, sanitize_chunk_specs
-from .embedders import BaseEmbedder, NoopEmbedder, PullWorkerEmbedder, get_embedder
+from .embedders import (
+    BaseEmbedder,
+    NoopEmbedder,
+    PullWorkerEmbedder,
+    _edw_accel,
+    bump_vector_index_generation,
+    get_embedder,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -92,8 +99,13 @@ def delete_entity_chunks(entity_id: int) -> int:
     writer = conf.resolve_callable(conf.knowledge("chunk_writer"))
     if writer is not None:
         res = writer(ChunkModel, [], delete_filter={"entity_id": int(entity_id)})
-        return int((res or {}).get("deleted", 0)) if isinstance(res, dict) else 0
+        deleted = int((res or {}).get("deleted", 0)) if isinstance(res, dict) else 0
+        if deleted:
+            bump_vector_index_generation()
+        return deleted
     deleted, _ = ChunkModel.objects.filter(entity_id=int(entity_id)).delete()
+    if deleted:
+        bump_vector_index_generation()
     return int(deleted)
 
 
@@ -104,8 +116,13 @@ def delete_source_chunks(source_key: str) -> int:
     writer = conf.resolve_callable(conf.knowledge("chunk_writer"))
     if writer is not None:
         res = writer(ChunkModel, [], delete_filter={"source_key": str(source_key)})
-        return int((res or {}).get("deleted", 0)) if isinstance(res, dict) else 0
+        deleted = int((res or {}).get("deleted", 0)) if isinstance(res, dict) else 0
+        if deleted:
+            bump_vector_index_generation()
+        return deleted
     deleted, _ = ChunkModel.objects.filter(source_key=str(source_key)).delete()
+    if deleted:
+        bump_vector_index_generation()
     return int(deleted)
 
 
@@ -119,6 +136,7 @@ def _persist_chunk_rows(
     writer = conf.resolve_callable(cfg.get("chunk_writer"))
     if writer is not None:
         res = writer(ChunkModel, rows_to_create, delete_filter=delete_filter)
+        bump_vector_index_generation()
         if isinstance(res, dict) and isinstance(res.get("chunk_ids"), list):
             return [int(x) for x in res["chunk_ids"]]
         return list(ChunkModel.objects.filter(**delete_filter).values_list("id", flat=True))
@@ -129,6 +147,7 @@ def _persist_chunk_rows(
         created = ChunkModel.objects.bulk_create(rows_to_create, batch_size=100)
         if connection.vendor == "postgresql" and "search_vector" in model_field_names:
             ChunkModel.objects.filter(**delete_filter).update(search_vector=combined_search_vector())
+    bump_vector_index_generation()
     return [int(r.pk) for r in created if getattr(r, "pk", None)]
 
 
@@ -222,6 +241,7 @@ def apply_embedded_chunk_vectors(job_payload: dict[str, Any], worker_result: dic
     vec_writer = conf.resolve_callable(cfg.get("vector_writer"))
     if vec_writer is not None:
         res = vec_writer(ChunkModel, decoded_rows)
+        bump_vector_index_generation()
         return res if isinstance(res, dict) else {"updated": len(decoded_rows)}
 
     updated = 0
@@ -235,6 +255,8 @@ def apply_embedded_chunk_vectors(job_payload: dict[str, Any], worker_result: dic
                 embedding_model=item["embedding_model"],
                 embedding_dim=item["embedding_dim"],
             )
+    if updated:
+        bump_vector_index_generation()
     return {"updated": int(updated)}
 
 
@@ -500,6 +522,8 @@ def rebuild_knowledge_index(
                 p_src, _ = ChunkModel.objects.filter(entity_id__isnull=True).exclude(source_key__in=seen_source_keys).delete()
                 pruned += int(p_src)
 
+    if pruned:
+        bump_vector_index_generation()
     if embed and (isinstance(active_embedder, PullWorkerEmbedder) or bool(cfg.get("async_pull_embed", False))):
         q_rep = enqueue_missing_vector_batches(batch_size=32, max_batches=500)
         queued_async_total = int(q_rep.get("queued_chunks") or 0)
@@ -582,6 +606,11 @@ def get_knowledge_status(*, use_cache: bool = False) -> dict[str, Any]:
         "embedder_online": embedder_online,
         "pgvector_installed": detect_pgvector_installed(),
         "vector_engine": "pgvector_hnsw" if detect_pgvector_installed() else "float16_simd",
+        "rust_accel_active": bool(
+            _edw_accel is not None
+            and hasattr(_edw_accel, "Float16VectorIndex")
+            and bool(cfg.get("use_rust_accel", True))
+        ),
         "total_entities": int(agg.get("entities") or 0),
         "total_chunks": total,
         "vector_chunks": vec,
