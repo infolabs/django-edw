@@ -25,12 +25,30 @@ from edw import settings as edw_settings
 from edw.models.term import TermModel
 from edw.rest.analytics import (
     _compile_entity_pk_subquery,
+    _count_distinct_entities,
     _is_exact_match,
     _parse_bool,
     _parse_int,
     authorized_active_terms,
     resolve_authorized_term,
 )
+
+try:
+    import edw_accel as _edw_accel
+except ImportError:
+    _edw_accel = None
+
+_RUST_DIR_NAMES = {
+    0: 'same',
+    1: 'broader',
+    2: 'narrower',
+    3: 'sideways',
+}
+
+
+def has_rust_accelerator():
+    """Return ``True`` when the optional native ``edw_accel`` Rust extension is available."""
+    return _edw_accel is not None
 
 
 TERM_IC_GEN_CACHE_KEY = 'edw:term_ic:gen:v1'
@@ -371,12 +389,15 @@ class TermICTable:
         n_eff = max(total_entities, max(prop_df.values()) if prop_df else 0)
         self.effective_corpus_size = n_eff
         self.ic = {}
+        self.mica_rank = {}
         for tid in all_tids:
             lvl = self.level[tid]
             df_val = min(n_eff, prop_df[tid])
             corpus_ic = math.log((n_eff + 1.0) / (df_val + 1.0)) if n_eff > 0 else 0.0
             depth_ic = beta * math.log(1.0 + lvl) if lvl > 0 else 0.0
-            self.ic[tid] = corpus_ic + depth_ic
+            ic_val = corpus_ic + depth_ic
+            self.ic[tid] = ic_val
+            self.mica_rank[tid] = (round(ic_val, 12), lvl, tid)
 
         # Optional semantic EntityRelation virtual leaf nodes (e.g. diagnosed-disease -> Disease)
         self.rel_term_ids = ()
@@ -543,6 +564,7 @@ class TermICTable:
                             if v_ic <= max_parent_ic:
                                 v_ic = max_parent_ic + 0.15
                         self.ic[v_id] = v_ic
+                        self.mica_rank[v_id] = (round(v_ic, 12), self.level[v_id], v_id)
 
     def active_descendants(self, tid, auth_term_ids=None, limit=None):
         """Return active MPTT + secondary-DAG descendants of ``tid`` (excluding ``tid`` itself)."""
@@ -576,6 +598,29 @@ class TermICTable:
             if limit is not None and len(out) >= limit:
                 break
         return out
+
+    def get_rust_index(self):
+        """Lazily build and cache the immutable native ``edw_accel.TermICIndex`` for this snapshot."""
+        if _edw_accel is None:
+            return None
+        idx = getattr(self, '_rust_index', None)
+        if idx is not None:
+            return idx
+        tids = list(self.ic.keys())
+        xor_rule = TermModel.XOR_RULE
+        idx = _edw_accel.TermICIndex(
+            tids,
+            [float(self.ic[t]) for t in tids],
+            [float(round(self.ic[t], 12)) for t in tids],
+            [int(self.level.get(t, 0)) for t in tids],
+            [int(self.tree_id.get(t, 0)) for t in tids],
+            [int(self.lft.get(t, 0)) for t in tids],
+            [int(self.axis_id.get(t, 0)) for t in tids],
+            [bool(self.semantic_rule.get(t) == xor_rule) for t in tids],
+            [list(self.ancestors_inclusive.get(t, ())) for t in tids],
+        )
+        self._rust_index = idx
+        return idx
 
 
 def get_term_ic_table(db_alias='default'):
@@ -637,7 +682,7 @@ def reduce_most_specific_terms(term_ids, ic_table):
     return reduced
 
 
-def _pair_similarity_and_mica(q_tid, c_tid, ic_table, mode, routing_decay, auth_term_ids=None):
+def _pair_similarity_and_mica(q_tid, c_tid, ic_table, mode, routing_decay, auth_term_ids=None, q_anc_pre=None, rel_decay=None):
     """
     Compute ``(similarity_ratio, direction, mica_tid)`` between query slot
     ``q_tid`` and candidate term ``c_tid``:
@@ -648,25 +693,30 @@ def _pair_similarity_and_mica(q_tid, c_tid, ic_table, mode, routing_decay, auth_
     if q_tid == c_tid:
         return 1.0, 'same', q_tid
 
-    q_anc = ic_table.ancestors_inclusive.get(q_tid, frozenset())
+    q_anc_raw = ic_table.ancestors_inclusive.get(q_tid, frozenset())
+    q_anc = q_anc_pre if q_anc_pre is not None else q_anc_raw
     c_anc = ic_table.ancestors_inclusive.get(c_tid, frozenset())
     common = q_anc & c_anc
-    if auth_term_ids is not None:
+    if q_anc_pre is None and auth_term_ids is not None and common:
         common = frozenset(a for a in common if a in auth_term_ids)
     if not common:
         return 0.0, None, None
 
-    mica_tid = max(
-        common,
-        key=lambda a: (round(ic_table.ic.get(a, 0.0), 12), ic_table.level.get(a, 0), a),
-    )
+    mica_rank_map = getattr(ic_table, 'mica_rank', None)
+    if mica_rank_map is not None:
+        mica_tid = max(common, key=mica_rank_map.__getitem__)
+    else:
+        mica_tid = max(
+            common,
+            key=lambda a: (round(ic_table.ic.get(a, 0.0), 12), ic_table.level.get(a, 0), a),
+        )
     ic_mica = ic_table.ic.get(mica_tid, 0.0)
     ic_q = ic_table.ic.get(q_tid, 0.0)
     ic_c = ic_table.ic.get(c_tid, 0.0)
     if ic_mica <= 0.0 or (ic_q + ic_c) <= 0.0:
         return 0.0, None, None
 
-    if c_tid in q_anc:
+    if c_tid in q_anc_raw:
         # Candidate term is a broader generalizing ancestor of query slot
         direction = 'broader'
         if mode == 'routing':
@@ -694,7 +744,8 @@ def _pair_similarity_and_mica(q_tid, c_tid, ic_table, mode, routing_decay, auth_
     if q_tid < 0 and c_tid < 0:
         # Two distinct EntityRelation targets (e.g. different specific diagnoses in the same
         # broader DiseaseGroup) share only group-level affinity, not nosological identity.
-        rel_decay = float(edw_settings.get_semantic_similarity_setting('relation_sideways_decay', 0.55))
+        if rel_decay is None:
+            rel_decay = float(edw_settings.get_semantic_similarity_setting('relation_sideways_decay', 0.55))
         lin *= rel_decay
     if mode == 'routing':
         ratio = routing_decay * lin
@@ -1321,6 +1372,7 @@ def _execute_similarity_pipeline(
     exclude_self=True,
     request=None,
     view=None,
+    use_rust_accel=None,
 ):
     """Core two-phase semantic similarity & routing engine shared by ORM and REST."""
     from edw.models.entity import EntityModel
@@ -1381,11 +1433,13 @@ def _execute_similarity_pipeline(
         # and any project-specific operational status axes via similarity_profile_term_filter).
         non_tech_auth_ids = {tid for tid in auth_term_ids if not ic_table.is_default_technical.get(tid, False)}
         if profile_filter_hook is not None and non_tech_auth_ids:
-            profile_qs = TermModel.objects.using(db_alias).filter(pk__in=non_tech_auth_ids)
             profile_qs = edw_settings.filter_rest_queryset(
-                'similarity_profile_term_filter', profile_qs, request=request, view=view
+                'similarity_profile_term_filter', auth_terms_qs, request=request, view=view
             )
-            profile_term_ids = set(profile_qs.values_list('pk', flat=True))
+            profile_term_ids = {
+                tid for tid in profile_qs.values_list('pk', flat=True)
+                if tid in non_tech_auth_ids
+            }
         else:
             profile_term_ids = set(non_tech_auth_ids)
 
@@ -1711,6 +1765,7 @@ def _execute_similarity_pipeline(
 
     routing_decay = float(cfg['routing_ancestor_decay'])
     routing_breadth_damping = max(0.0, float(cfg.get('routing_breadth_damping', 0.0) or 0.0))
+    rel_sideways_decay = float(cfg.get('relation_sideways_decay', 0.55))
     min_ratio = float(cfg['min_match_ratio'])
     xor_lambda = float(cfg['xor_conflict_weight'])
     if mode == 'routing':
@@ -1730,165 +1785,286 @@ def _execute_similarity_pipeline(
                 if p_ax is not None:
                     query_axes_set.add(p_ax)
 
-    ranked_entries = []
-    for eid in pool_ids:
-        raw_tids = cand_raw_terms.get(eid, set())
-        if not raw_tids:
-            continue
+    if use_rust_accel is None:
+        use_rust_accel = bool(cfg.get('use_rust_accel', True))
+    rust_index = ic_table.get_rust_index() if use_rust_accel else None
 
-        # Evaluate XOR and custom polarity conflicts
-        hit_conflict_labels = []
-        hit_conflict_weights = []
-        for g in conflict_groups:
-            if raw_tids & g['conflicting_term_ids']:
-                hit_conflict_labels.append(g['label'])
-                hit_conflict_weights.append(g['weight'])
-        if strict_xor_val and hit_conflict_labels:
-            continue
-        s_xor = xor_lambda * sum(hit_conflict_weights)
-
-        cand_profile_seeds = [
-            tid for tid in raw_tids
-            if tid in profile_term_ids and ic_table.ic.get(tid, 0.0) > 0.0
+    if rust_index is not None:
+        accel_engine = 'rust'
+        candidates_payload = [
+            (int(eid), list(cand_raw_terms[eid]))
+            for eid in pool_ids
+            if cand_raw_terms.get(eid)
         ]
-        cand_leaves = reduce_most_specific_terms(cand_profile_seeds, ic_table)
-        if not cand_leaves:
-            continue
-
-        # Sum IC over sorted term IDs so float results never depend on hash seed.
-        # In asymmetric similarity search, only candidate terms inside axes actually
-        # populated on the query contribute excess penalty (so unannotated axes on an
-        # unreviewed query case never penalize verified candidates).
-        if axis_scoped_excess:
-            s_cand = sum(
-                ic_table.ic[t]
-                for t in sorted(cand_leaves)
-                if ic_table.axis_id.get(t) in query_axes_set
+        conflict_payload = [
+            (list(g['conflicting_term_ids']), float(g['weight']))
+            for g in conflict_groups
+        ]
+        rust_hits = rust_index.score_candidates_batch(
+            slots,
+            candidates_payload,
+            list(auth_term_ids),
+            list(profile_term_ids),
+            conflict_payload,
+            list(query_axes_set),
+            int(total_axes),
+            mode,
+            bool(strict_xor_val),
+            bool(axis_scoped_excess),
+            float(theta),
+            float(routing_decay),
+            float(routing_breadth_damping),
+            float(rel_sideways_decay),
+            float(min_ratio),
+            float(xor_lambda),
+            float(axis_exp),
+            float(min_score_val),
+            int(limit_val),
+        )
+        top_entries = []
+        for eid, score, covered_axes_cnt, matched_slots_cnt, matches_raw, conflict_idxs in rust_hits:
+            slot_matches = {
+                s_idx: (c_tid, ratio, _RUST_DIR_NAMES[dir_code], mica_tid)
+                for s_idx, c_tid, ratio, dir_code, mica_tid in matches_raw
+            }
+            exact_matches = []
+            generalized_matches = []
+            missing_terms = []
+            for s_idx, q_tid, _ax_id, w_i in slots:
+                match = slot_matches.get(s_idx)
+                if match is None:
+                    missing_terms.append(ic_table.name[q_tid])
+                    continue
+                c_tid, ratio, direction, mica_tid = match
+                if direction == 'same':
+                    exact_matches.append({
+                        'term_id': q_tid,
+                        'slug': ic_table.slug[q_tid],
+                        'path': ic_table.path[q_tid],
+                        'name': ic_table.name[q_tid],
+                        'ic': round(w_i, 3),
+                    })
+                else:
+                    generalized_matches.append({
+                        'query_term': ic_table.name[q_tid],
+                        'query_path': ic_table.path[q_tid],
+                        'matched_term': ic_table.name[c_tid],
+                        'matched_path': ic_table.path[c_tid],
+                        'direction': direction,
+                        'mica_term': ic_table.name.get(mica_tid, ''),
+                        'similarity': round(ratio, 3),
+                    })
+            hit_conflict_labels = [conflict_groups[g_i]['label'] for g_i in conflict_idxs]
+            top_entries.append((
+                -round(score, 8),
+                -covered_axes_cnt,
+                -matched_slots_cnt,
+                eid,
+                {
+                    'score': round(score, 4),
+                    'score_pct': round(score * 100.0, 1),
+                    'matched_slots': matched_slots_cnt,
+                    'total_slots': total_slots,
+                    'covered_axes': covered_axes_cnt,
+                    'total_axes': total_axes,
+                    'exact_matches': exact_matches,
+                    'generalized_matches': generalized_matches,
+                    'missing_terms': missing_terms,
+                    'xor_conflicts': hit_conflict_labels,
+                },
+            ))
+        top_ids = [item[3] for item in top_entries]
+    else:
+        accel_engine = 'python'
+        # Pre-filter each query slot's ancestor closure against auth_term_ids once
+        # and memoize (q_tid, c_tid) pair similarity across the 250-candidate pool.
+        q_anc_auth_by_slot = {
+            q_tid: frozenset(
+                a for a in ic_table.ancestors_inclusive.get(q_tid, frozenset())
+                if a in auth_term_ids
             )
-        else:
-            s_cand = sum(ic_table.ic[t] for t in sorted(cand_leaves))
+            for q_tid in slot_term_ids
+        }
+        pair_memo = {}
 
-        slot_matches = {}  # s_idx -> (c_tid, ratio, direction, mica_tid)
-        used_cand_indices = set()
-
-        if mode == 'routing':
-            # In routing mode, an executor's exact or broader competence covers
-            # every query slot within its subtree (MAX per slot), while narrower
-            # and sideways matches align 1-to-1.
-            for s_idx, q_tid, _ax_id, _w_i in slots:
-                best_broader = None
-                for c_idx, c_tid in enumerate(cand_leaves):
-                    if c_tid not in ic_table.ancestors_inclusive.get(q_tid, ()):
-                        continue
-                    ratio, direction, mica_tid = _pair_similarity_and_mica(
-                        q_tid, c_tid, ic_table, mode, routing_decay, auth_term_ids=auth_term_ids
-                    )
-                    if ratio < min_ratio:
-                        continue
-                    key = (round(ratio, 12), ic_table.level.get(c_tid, 0), -c_idx)
-                    if best_broader is None or key > best_broader[0]:
-                        best_broader = (key, c_idx, c_tid, ratio, direction, mica_tid)
-                if best_broader is not None:
-                    _k, _c_idx, c_tid, ratio, direction, mica_tid = best_broader
-                    slot_matches[s_idx] = (c_tid, ratio, direction, mica_tid)
-
-        # Greedy 1-to-1 alignment across remaining slots and candidate terms
-        pair_candidates = []
-        for s_idx, q_tid, _ax_id, w_i in slots:
-            if s_idx in slot_matches:
+        ranked_entries = []
+        for eid in pool_ids:
+            raw_tids = cand_raw_terms.get(eid, set())
+            if not raw_tids:
                 continue
-            for c_idx, c_tid in enumerate(cand_leaves):
-                ratio, direction, mica_tid = _pair_similarity_and_mica(
-                    q_tid, c_tid, ic_table, mode, routing_decay, auth_term_ids=auth_term_ids
+
+            # Evaluate XOR and custom polarity conflicts
+            hit_conflict_labels = []
+            hit_conflict_weights = []
+            for g in conflict_groups:
+                if raw_tids & g['conflicting_term_ids']:
+                    hit_conflict_labels.append(g['label'])
+                    hit_conflict_weights.append(g['weight'])
+            if strict_xor_val and hit_conflict_labels:
+                continue
+            s_xor = xor_lambda * sum(hit_conflict_weights)
+
+            cand_profile_seeds = [
+                tid for tid in raw_tids
+                if tid in profile_term_ids and ic_table.ic.get(tid, 0.0) > 0.0
+            ]
+            cand_leaves = reduce_most_specific_terms(cand_profile_seeds, ic_table)
+            if not cand_leaves:
+                continue
+
+            # Sum IC over sorted term IDs so float results never depend on hash seed.
+            # In asymmetric similarity search, only candidate terms inside axes actually
+            # populated on the query contribute excess penalty (so unannotated axes on an
+            # unreviewed query case never penalize verified candidates).
+            if axis_scoped_excess:
+                s_cand = sum(
+                    ic_table.ic[t]
+                    for t in sorted(cand_leaves)
+                    if ic_table.axis_id.get(t) in query_axes_set
                 )
-                if ratio >= min_ratio and direction is not None:
-                    pair_candidates.append((
-                        -round(ratio, 12),
-                        -round(w_i * ratio, 12),
-                        s_idx,
-                        c_idx,
-                        c_tid,
-                        ratio,
-                        direction,
-                        mica_tid,
-                    ))
-        pair_candidates.sort()
-        for _neg_r, _neg_wr, s_idx, c_idx, c_tid, ratio, direction, mica_tid in pair_candidates:
-            if s_idx in slot_matches or c_idx in used_cand_indices:
-                continue
-            slot_matches[s_idx] = (c_tid, ratio, direction, mica_tid)
-            used_cand_indices.add(c_idx)
-
-        if not slot_matches:
-            continue
-
-        s_matched = 0.0
-        covered_axes_set = set()
-        exact_matches = []
-        generalized_matches = []
-        missing_terms = []
-
-        for s_idx, q_tid, ax_id, w_i in slots:
-            match = slot_matches.get(s_idx)
-            if match is None:
-                missing_terms.append(ic_table.name[q_tid])
-                continue
-            c_tid, ratio, direction, mica_tid = match
-            s_matched += w_i * ratio
-            covered_axes_set.add(ax_id)
-            if direction == 'same':
-                exact_matches.append({
-                    'term_id': q_tid,
-                    'slug': ic_table.slug[q_tid],
-                    'path': ic_table.path[q_tid],
-                    'name': ic_table.name[q_tid],
-                    'ic': round(w_i, 3),
-                })
             else:
-                generalized_matches.append({
-                    'query_term': ic_table.name[q_tid],
-                    'query_path': ic_table.path[q_tid],
-                    'matched_term': ic_table.name[c_tid],
-                    'matched_path': ic_table.path[c_tid],
-                    'direction': direction,
-                    'mica_term': ic_table.name.get(mica_tid, ''),
-                    'similarity': round(ratio, 3),
-                })
+                s_cand = sum(ic_table.ic[t] for t in sorted(cand_leaves))
 
-        covered_axes_cnt = len(covered_axes_set)
-        c_axes = ((float(covered_axes_cnt) / float(total_axes)) ** axis_exp) if total_axes > 1 else 1.0
-        denom = theta * s_query + (1.0 - theta) * max(s_cand, s_matched) + s_xor
-        if mode == 'routing' and routing_breadth_damping > 0.0 and s_cand > s_matched and s_query > 0.0:
-            excess_ratio = (s_cand - s_matched) / max(s_query, 1.0)
-            denom += routing_breadth_damping * s_query * math.log1p(excess_ratio)
-        score = (c_axes * s_matched / denom) if denom > 0.0 else 0.0
-        score = min(1.0, max(0.0, score))
-        if score < min_score_val:
-            continue
+            slot_matches = {}  # s_idx -> (c_tid, ratio, direction, mica_tid)
+            used_cand_indices = set()
 
-        matched_slots_cnt = len(slot_matches)
-        ranked_entries.append((
-            -round(score, 8),
-            -covered_axes_cnt,
-            -matched_slots_cnt,
-            eid,
-            {
-                'score': round(score, 4),
-                'score_pct': round(score * 100.0, 1),
-                'matched_slots': matched_slots_cnt,
-                'total_slots': total_slots,
-                'covered_axes': covered_axes_cnt,
-                'total_axes': total_axes,
-                'exact_matches': exact_matches,
-                'generalized_matches': generalized_matches,
-                'missing_terms': missing_terms,
-                'xor_conflicts': hit_conflict_labels,
-            },
-        ))
+            if mode == 'routing':
+                # In routing mode, an executor's exact or broader competence covers
+                # every query slot within its subtree (MAX per slot), while narrower
+                # and sideways matches align 1-to-1.
+                for s_idx, q_tid, _ax_id, _w_i in slots:
+                    q_anc_raw = ic_table.ancestors_inclusive.get(q_tid, ())
+                    q_anc_pre = q_anc_auth_by_slot[q_tid]
+                    best_broader = None
+                    for c_idx, c_tid in enumerate(cand_leaves):
+                        if c_tid not in q_anc_raw:
+                            continue
+                        pm_key = (q_tid, c_tid)
+                        pm_val = pair_memo.get(pm_key)
+                        if pm_val is None:
+                            pm_val = _pair_similarity_and_mica(
+                                q_tid, c_tid, ic_table, mode, routing_decay,
+                                auth_term_ids=auth_term_ids,
+                                q_anc_pre=q_anc_pre,
+                                rel_decay=rel_sideways_decay,
+                            )
+                            pair_memo[pm_key] = pm_val
+                        ratio, direction, mica_tid = pm_val
+                        if ratio < min_ratio:
+                            continue
+                        key = (round(ratio, 12), ic_table.level.get(c_tid, 0), -c_idx)
+                        if best_broader is None or key > best_broader[0]:
+                            best_broader = (key, c_idx, c_tid, ratio, direction, mica_tid)
+                    if best_broader is not None:
+                        _k, _c_idx, c_tid, ratio, direction, mica_tid = best_broader
+                        slot_matches[s_idx] = (c_tid, ratio, direction, mica_tid)
 
-    ranked_entries.sort()
-    top_entries = ranked_entries[:limit_val]
-    top_ids = [item[3] for item in top_entries]
+            # Greedy 1-to-1 alignment across remaining slots and candidate terms
+            pair_candidates = []
+            for s_idx, q_tid, _ax_id, w_i in slots:
+                if s_idx in slot_matches:
+                    continue
+                q_anc_pre = q_anc_auth_by_slot[q_tid]
+                for c_idx, c_tid in enumerate(cand_leaves):
+                    pm_key = (q_tid, c_tid)
+                    pm_val = pair_memo.get(pm_key)
+                    if pm_val is None:
+                        pm_val = _pair_similarity_and_mica(
+                            q_tid, c_tid, ic_table, mode, routing_decay,
+                            auth_term_ids=auth_term_ids,
+                            q_anc_pre=q_anc_pre,
+                            rel_decay=rel_sideways_decay,
+                        )
+                        pair_memo[pm_key] = pm_val
+                    ratio, direction, mica_tid = pm_val
+                    if ratio >= min_ratio and direction is not None:
+                        pair_candidates.append((
+                            -round(ratio, 12),
+                            -round(w_i * ratio, 12),
+                            s_idx,
+                            c_idx,
+                            c_tid,
+                            ratio,
+                            direction,
+                            mica_tid,
+                        ))
+            pair_candidates.sort()
+            for _neg_r, _neg_wr, s_idx, c_idx, c_tid, ratio, direction, mica_tid in pair_candidates:
+                if s_idx in slot_matches or c_idx in used_cand_indices:
+                    continue
+                slot_matches[s_idx] = (c_tid, ratio, direction, mica_tid)
+                used_cand_indices.add(c_idx)
+
+            if not slot_matches:
+                continue
+
+            s_matched = 0.0
+            covered_axes_set = set()
+            exact_matches = []
+            generalized_matches = []
+            missing_terms = []
+
+            for s_idx, q_tid, ax_id, w_i in slots:
+                match = slot_matches.get(s_idx)
+                if match is None:
+                    missing_terms.append(ic_table.name[q_tid])
+                    continue
+                c_tid, ratio, direction, mica_tid = match
+                s_matched += w_i * ratio
+                covered_axes_set.add(ax_id)
+                if direction == 'same':
+                    exact_matches.append({
+                        'term_id': q_tid,
+                        'slug': ic_table.slug[q_tid],
+                        'path': ic_table.path[q_tid],
+                        'name': ic_table.name[q_tid],
+                        'ic': round(w_i, 3),
+                    })
+                else:
+                    generalized_matches.append({
+                        'query_term': ic_table.name[q_tid],
+                        'query_path': ic_table.path[q_tid],
+                        'matched_term': ic_table.name[c_tid],
+                        'matched_path': ic_table.path[c_tid],
+                        'direction': direction,
+                        'mica_term': ic_table.name.get(mica_tid, ''),
+                        'similarity': round(ratio, 3),
+                    })
+
+            covered_axes_cnt = len(covered_axes_set)
+            c_axes = ((float(covered_axes_cnt) / float(total_axes)) ** axis_exp) if total_axes > 1 else 1.0
+            denom = theta * s_query + (1.0 - theta) * max(s_cand, s_matched) + s_xor
+            if mode == 'routing' and routing_breadth_damping > 0.0 and s_cand > s_matched and s_query > 0.0:
+                excess_ratio = (s_cand - s_matched) / max(s_query, 1.0)
+                denom += routing_breadth_damping * s_query * math.log1p(excess_ratio)
+            score = (c_axes * s_matched / denom) if denom > 0.0 else 0.0
+            score = min(1.0, max(0.0, score))
+            if score < min_score_val:
+                continue
+
+            matched_slots_cnt = len(slot_matches)
+            ranked_entries.append((
+                -round(score, 8),
+                -covered_axes_cnt,
+                -matched_slots_cnt,
+                eid,
+                {
+                    'score': round(score, 4),
+                    'score_pct': round(score * 100.0, 1),
+                    'matched_slots': matched_slots_cnt,
+                    'total_slots': total_slots,
+                    'covered_axes': covered_axes_cnt,
+                    'total_axes': total_axes,
+                    'exact_matches': exact_matches,
+                    'generalized_matches': generalized_matches,
+                    'missing_terms': missing_terms,
+                    'xor_conflicts': hit_conflict_labels,
+                },
+            ))
+
+        ranked_entries.sort()
+        top_entries = ranked_entries[:limit_val]
+        top_ids = [item[3] for item in top_entries]
 
     by_pk = {}
     if top_ids:
@@ -1918,6 +2094,7 @@ def _execute_similarity_pipeline(
         'ranked': final_ranked,
         'candidate_pool_count': len(pool_ids),
         'expanded_sql_terms_count': len(phase1_rows),
+        'accel_engine': accel_engine,
     }
 
 
@@ -1932,7 +2109,7 @@ def compute_entity_similar(view, request):
         raw_limit = None
     entities_qs = view.filter_queryset(view.get_queryset())
     query = request.query_params
-    total_scoped = int(entities_qs.order_by().values('pk').distinct().count())
+    total_scoped = _count_distinct_entities(entities_qs)
 
     outcome = _execute_similarity_pipeline(
         entities_qs,
@@ -1949,40 +2126,61 @@ def compute_entity_similar(view, request):
 
     ranked = outcome['ranked']
     entity_objs = [row['entity'] for row in ranked]
+    src_obj = outcome['source_entity']
+    real_src = (
+        src_obj.get_real_instance()
+        if (src_obj is not None and hasattr(src_obj, 'get_real_instance'))
+        else src_obj
+    )
+
     context = view.get_serializer_context()
+    group_by = context.get('group_by') or []
+    attr_targets = []
     if entity_objs:
-        group_by = context.get('group_by') or []
         if group_by:
-            singletons = [
+            attr_targets.extend(
                 obj for obj in entity_objs
                 if getattr(obj, EntitySummarySerializer.group_size_alias, 0) <= 1
-            ]
-            if singletons:
-                prefetch_entities_attributes(singletons)
+            )
         else:
-            prefetch_entities_attributes(entity_objs)
+            attr_targets.extend(entity_objs)
+    if real_src is not None:
+        attr_targets.append(real_src)
+    if attr_targets:
+        prefetch_entities_attributes(attr_targets)
+    if entity_objs:
         prefetch_entities_summary(entity_objs, context)
 
+    # Reuse one EntitySummarySerializer instance per concrete entity class and
+    # share attributes_ancestors_local_cache across all ranked entities.
+    # Passing `ent` on first construction sets `_permissions_cache = None`, so
+    # `ser.to_representation(ent)` enforces `check_object_permissions(ent)`.
+    shared_attr_cache = {}
+    serializers_by_cls = {}
     serialized_results = []
     for row in ranked:
         ent = row['entity']
-        ser = EntitySummarySerializer(ent, context=context)
+        ent_cls = ent.__class__
+        ser = serializers_by_cls.get(ent_cls)
+        if ser is None:
+            ser = EntitySummarySerializer(ent, context=context)
+            ser.attributes_ancestors_local_cache = shared_attr_cache
+            serializers_by_cls[ent_cls] = ser
         serialized_results.append({
-            'entity': ser.data,
+            'entity': ser.to_representation(ent),
             'similarity': row['similarity'],
         })
 
     source_payload = None
-    src_obj = outcome['source_entity']
-    if src_obj is not None:
-        real_src = src_obj.get_real_instance() if hasattr(src_obj, 'get_real_instance') else src_obj
+    if real_src is not None:
         src_context = dict(context)
         src_context.pop('data_mart', None)
         src_context.pop('group_by', None)
         src_context.pop('group_by_mode', None)
-        prefetch_entities_attributes([real_src])
         prefetch_entities_summary([real_src], src_context)
-        source_payload = dict(EntitySummarySerializer(real_src, context=src_context).data)
+        src_ser = EntitySummarySerializer(real_src, context=src_context)
+        src_ser.attributes_ancestors_local_cache = shared_attr_cache
+        source_payload = dict(src_ser.to_representation(real_src))
         src_name = (
             real_src.get_entity_name(src_context)
             if hasattr(real_src, 'get_entity_name')
@@ -2023,5 +2221,6 @@ def compute_entity_similar(view, request):
             'expanded_terms_count': expanded_cnt,
             'equivalent_rest_calls': max(4, slots_cnt * 3 + 2),
             'raw_records_exposed': len(serialized_results),
+            'accel_engine': outcome.get('accel_engine', 'python'),
         },
     }

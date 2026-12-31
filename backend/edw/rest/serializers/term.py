@@ -1,5 +1,6 @@
 
 from django.core.cache import cache
+from django.db import models
 from django.core.exceptions import (
     ValidationError,
     ObjectDoesNotExist,
@@ -294,6 +295,13 @@ class _TermsFilterMixin:
         if old_key != buf.empty:
             cache.delete(old_key)
 
+    def _should_expand_level(self, next_depth, is_expanded, selected_terms):
+        if self.max_depth is None:
+            return bool(is_expanded or selected_terms is not None)
+        if next_depth <= self.max_depth:
+            return bool(is_expanded or selected_terms is not None or next_depth > 2)
+        return False
+
     def prepare_data(self, data):
         if self.cached and edw_settings.resolve_rest_callable('term_queryset_filter') is None:
             return data.cache(on_cache_set=_TermsFilterMixin.on_cache_set, timeout=TermModel.CHILDREN_CACHE_TIMEOUT)
@@ -303,11 +311,7 @@ class _TermsFilterMixin:
     def to_representation(self, data):
         next_depth = self.depth + 1
         selected_terms = self.get_selected_terms()
-        if self.is_expanded_specification or selected_terms is not None if self.max_depth is None else (
-            self.is_expanded_specification or selected_terms is not None or next_depth > 2 if (
-                    next_depth <= self.max_depth
-            ) else False
-        ):
+        if self._should_expand_level(next_depth, self.is_expanded_specification, selected_terms):
             terms = self.prepare_data(self.active_only_filter(data))
             for term in terms:
                 term._depth = next_depth
@@ -324,6 +328,18 @@ class TermTreeListField(_TermsFilterMixin, serializers.ListField):
     """
     TermTreeListField
     """
+    def get_attribute(self, instance):
+        if hasattr(instance, '_prefetched_tree_children'):
+            return instance._prefetched_tree_children
+        return super().get_attribute(instance)
+
+    def to_representation(self, data):
+        if isinstance(data, list):
+            if not data:
+                return []
+            return serializers.ListField.to_representation(self, data)
+        return super().to_representation(data)
+
     def get_selected_terms(self):
         term_info = self.parent._selected_term_info
         return None if term_info is None else term_info.get_children_dict()
@@ -341,6 +357,81 @@ class _TermTreeRootSerializer(_TermsFilterMixin, serializers.ListSerializer):
     """
     Term Tree Root Serializer
     """
+    def to_representation(self, data):
+        if not isinstance(data, models.QuerySet):
+            return super().to_representation(data)
+
+        next_depth = self.depth + 1
+        selected_terms = self.get_selected_terms()
+        if not self._should_expand_level(next_depth, self.is_expanded_specification, selected_terms):
+            return []
+
+        root_terms = list(self.prepare_data(self.active_only_filter(data)))
+        if not root_terms:
+            return []
+
+        for term in root_terms:
+            term._depth = next_depth
+            try:
+                term._selected_term_info = selected_terms.pop(term.id)
+            except (KeyError, AttributeError):
+                term._selected_term_info = None
+
+        # Batch-preload visible tree descendants level-by-level (1 SQL query per
+        # expanded tree depth instead of N+1 queries and repeated policy filters
+        # per folder node).
+        db_alias = data.db
+        opts = TermModel._mptt_meta
+        order_fields = (opts.tree_id_attr, opts.left_attr)
+        current_level = root_terms
+        cur_depth = next_depth
+
+        while current_level:
+            child_depth = cur_depth + 1
+            parents_to_fetch = []
+            sel_by_parent = {}
+            for parent_term in current_level:
+                p_info = parent_term._selected_term_info
+                p_sel_children = None if p_info is None else p_info.get_children_dict()
+                p_expanded = (parent_term.specification_mode == TermModel.EXPANDED_SPECIFICATION)
+                if (
+                    not parent_term.is_leaf_node()
+                    and self._should_expand_level(child_depth, p_expanded, p_sel_children)
+                ):
+                    parents_to_fetch.append(parent_term)
+                    sel_by_parent[parent_term.id] = p_sel_children
+                else:
+                    parent_term._prefetched_tree_children = []
+
+            if not parents_to_fetch:
+                break
+
+            parent_ids = [p.id for p in parents_to_fetch]
+            level_qs = TermModel.objects.using(db_alias).filter(parent_id__in=parent_ids).order_by(*order_fields)
+            level_rows = list(self.active_only_filter(level_qs))
+
+            by_parent = {}
+            for child in level_rows:
+                by_parent.setdefault(child.parent_id, []).append(child)
+
+            next_level = []
+            for parent_term in parents_to_fetch:
+                kids = by_parent.get(parent_term.id, [])
+                p_sel = sel_by_parent.get(parent_term.id)
+                for kid in kids:
+                    kid._depth = child_depth
+                    try:
+                        kid._selected_term_info = p_sel.pop(kid.id)
+                    except (KeyError, AttributeError):
+                        kid._selected_term_info = None
+                parent_term._prefetched_tree_children = kids
+                if kids:
+                    next_level.extend(kids)
+
+            current_level = next_level
+            cur_depth = child_depth
+
+        return serializers.ListSerializer.to_representation(self, root_terms)
     def get_selected_terms(self):
         selected = [abs(pk) for pk in self.selected if pk != 0]
         has_selected = bool(selected)

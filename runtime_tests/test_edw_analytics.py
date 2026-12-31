@@ -1099,6 +1099,85 @@ def test_relation_axis_pivot_facet_counts_and_rel_targets_filter(api_client, ent
     assert disjoint_res.json()['count'] == 0
 
 
+@pytest.mark.django_db
+def test_semantic_similarity_rust_python_kernel_parity(api_client, entity_types):
+    """
+    Verify optional ``edw_accel`` Rust/PyO3 kernel parity with the pure-Python
+    Phase-2 similarity/routing fallback (and transparent fallback when disabled).
+    """
+    from edw.models.related import EntityRelationModel
+    from edw.rest import similarity as sim_mod
+
+    RelModel = EntityRelationModel.materialized
+    hpo_root = Term.objects.create(name='Parity HPO', slug='parity-hpo', semantic_rule=Term.AND_RULE, active=True)
+    neuro = Term.objects.create(name='Neuro', slug='p-neuro', parent=hpo_root, semantic_rule=Term.OR_RULE, active=True)
+    polyneuro = Term.objects.create(name='Polyneuropathy', slug='p-poly', parent=neuro, semantic_rule=Term.OR_RULE, active=True)
+    sord_leaf = Term.objects.create(name='SORD Axonal', slug='p-sord', parent=polyneuro, semantic_rule=Term.OR_RULE, active=True)
+    epilepsy = Term.objects.create(name='Epilepsy', slug='p-epi', parent=neuro, semantic_rule=Term.OR_RULE, active=True)
+
+    sex_root = Term.objects.create(name='Parity Sex', slug='parity-sex', semantic_rule=Term.XOR_RULE, active=True)
+    male = Term.objects.create(name='Male', slug='p-male', parent=sex_root, semantic_rule=Term.OR_RULE, active=True)
+    female = Term.objects.create(name='Female', slug='p-female', parent=sex_root, semantic_rule=Term.OR_RULE, active=True)
+
+    rel_dx = Term.objects.create(
+        name='Parity Dx',
+        slug='parity-dx',
+        semantic_rule=Term.OR_RULE,
+        attributes=Term.attributes.is_relation,
+        active=True,
+    )
+    dx_sord = ContractEntity.objects.create(name='DX SORD', active=True)
+    dx_sord.terms.add(entity_types['root'], polyneuro)
+
+    q_ent = ContractEntity.objects.create(name='Query SORD', active=True)
+    q_ent.terms.add(entity_types['root'], sord_leaf, male)
+    RelModel.objects.create(term=rel_dx, from_entity=q_ent, to_entity=dx_sord)
+
+    c_exact = ContractEntity.objects.create(name='Cand Exact', active=True)
+    c_exact.terms.add(entity_types['root'], sord_leaf, male)
+    RelModel.objects.create(term=rel_dx, from_entity=c_exact, to_entity=dx_sord)
+
+    c_broader = ContractEntity.objects.create(name='Cand Broader', active=True)
+    c_broader.terms.add(entity_types['root'], polyneuro, male)
+
+    c_xor_conflict = ContractEntity.objects.create(name='Cand XOR Conflict', active=True)
+    c_xor_conflict.terms.add(entity_types['root'], sord_leaf, female)
+
+    c_sideways = ContractEntity.objects.create(name='Cand Sideways', active=True)
+    c_sideways.terms.add(entity_types['root'], epilepsy, male)
+
+    sim_mod.clear_term_ic_cache()
+    with override_settings(EDW_REST={'similarity_relation_terms': ('parity-dx',)}):
+        qs = ContractEntity.objects.active().exclude(pk=dx_sord.pk)
+        for mode in ('similarity', 'routing', 'symmetric'):
+            for strict_xor in (False, True):
+                py_out = sim_mod._execute_similarity_pipeline(
+                    qs,
+                    similar_to=q_ent.pk,
+                    mode=mode,
+                    strict_xor=strict_xor,
+                    min_score=0.01,
+                    limit=20,
+                    use_rust_accel=False,
+                )
+                assert py_out['accel_engine'] == 'python'
+                auto_out = sim_mod._execute_similarity_pipeline(
+                    qs,
+                    similar_to=q_ent.pk,
+                    mode=mode,
+                    strict_xor=strict_xor,
+                    min_score=0.01,
+                    limit=20,
+                    use_rust_accel=True,
+                )
+                expected_engine = 'rust' if sim_mod.has_rust_accelerator() else 'python'
+                assert auto_out['accel_engine'] == expected_engine
+                assert [(r['entity'].pk, r['similarity']) for r in auto_out['ranked']] == [
+                    (r['entity'].pk, r['similarity']) for r in py_out['ranked']
+                ]
+
+
+
 
 
 

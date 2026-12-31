@@ -639,6 +639,7 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
         limit=None,
         exclude_self=True,
         include_scores=True,
+        use_rust_accel=None,
     ):
         """
         ENG: Rank candidate entities in this QuerySet by hybrid Information-Content
@@ -658,6 +659,7 @@ class BaseEntityQuerySet(JoinQuerySetMixin, CustomCountQuerySetMixin, CustomGrou
             min_score=min_score,
             limit=limit,
             exclude_self=exclude_self,
+            use_rust_accel=use_rust_accel,
         )
         ranked = outcome['ranked']
         if include_scores:
@@ -1227,6 +1229,23 @@ class EntityCharacteristicOrMarkInfo:
         return result
 
 
+class _AttrTermNode:
+    """Lightweight plain-Python ``Term`` node without ``BitHandler`` lazy proxies."""
+
+    def __init__(self, pk, parent_id, name, path, view_class, attributes, tree_id, lft, rght):
+        self.id = pk
+        self.pk = pk
+        self.parent_id = parent_id
+        self.parent = None
+        self.name = name
+        self.path = path
+        self.view_class = view_class
+        self.attributes = attributes
+        self.tree_id = tree_id
+        self.lft = lft
+        self.rght = rght
+
+
 class EntityCharacteristicOrMarkGetter:
     """
     Класс для ленивого получения и кэширования характеристик или меток сущности.
@@ -1329,33 +1348,165 @@ class EntityCharacteristicOrMarkGetter:
             cache.delete(old_key)
 
     @staticmethod
+    def _get_or_build_attr_topology(term, local_cache):
+        """
+        Return a lightweight plain-Python snapshot of ``TermModel`` hierarchy
+        without ORM ``BitHandler`` / ``gettext_lazy`` wrappers, eliminating
+        hundreds of Redis ``_pickle.loads`` / ``_lazy_proxy_unpickle`` calls
+        per page or similarity response.
+        """
+        from .term import (
+            ATTR_ANCESTORS_GEN_CACHE_KEY,
+            _LOCAL_ATTR_TOPOLOGY,
+            _get_or_init_cache_gen_token,
+        )
+
+        db_alias = getattr(getattr(term, '_state', None), 'db', None) or 'default'
+        opts = TermModel._mptt_meta
+        tree_attr = opts.tree_id_attr
+        left_attr = opts.left_attr
+        right_attr = opts.right_attr
+
+        topo = None
+        if isinstance(local_cache, dict):
+            topo = local_cache.get(('__attr_topo__', db_alias))
+
+        if topo is None:
+            gen_token = _get_or_init_cache_gen_token(
+                ATTR_ANCESTORS_GEN_CACHE_KEY,
+                TermModel.ATTRIBUTE_ANCESTORS_CACHE_TIMEOUT,
+                _LOCAL_ATTR_TOPOLOGY,
+            )
+            cache_key = (db_alias, gen_token)
+            topo = _LOCAL_ATTR_TOPOLOGY.get(cache_key)
+            if topo is None:
+                topo = EntityCharacteristicOrMarkGetter._load_attr_topology(
+                    db_alias, tree_attr, left_attr, right_attr
+                )
+                if len(_LOCAL_ATTR_TOPOLOGY) >= 8:
+                    _LOCAL_ATTR_TOPOLOGY.clear()
+                _LOCAL_ATTR_TOPOLOGY[cache_key] = topo
+            if isinstance(local_cache, dict):
+                local_cache[('__attr_topo__', db_alias)] = topo
+
+        t_pk = getattr(term, 'pk', None)
+        if t_pk is not None:
+            node = topo.get(t_pk)
+            if (
+                node is None
+                or node.parent_id != term.parent_id
+                or getattr(node, left_attr) != getattr(term, left_attr)
+                or getattr(node, right_attr) != getattr(term, right_attr)
+                or node.attributes != int(term.attributes or 0)
+            ):
+                # Self-heal if a caller mutated Term rows via queryset.update() bypassing signals
+                gen_token = _get_or_init_cache_gen_token(
+                    ATTR_ANCESTORS_GEN_CACHE_KEY,
+                    TermModel.ATTRIBUTE_ANCESTORS_CACHE_TIMEOUT,
+                    _LOCAL_ATTR_TOPOLOGY,
+                )
+                topo = EntityCharacteristicOrMarkGetter._load_attr_topology(
+                    db_alias, tree_attr, left_attr, right_attr
+                )
+                _LOCAL_ATTR_TOPOLOGY[(db_alias, gen_token)] = topo
+                if isinstance(local_cache, dict):
+                    local_cache[('__attr_topo__', db_alias)] = topo
+        return topo
+
+    @staticmethod
+    def _load_attr_topology(db_alias, tree_attr, left_attr, right_attr):
+        nodes = {}
+        rows = TermModel.objects.using(db_alias).order_by(tree_attr, left_attr).values_list(
+            'id',
+            'parent_id',
+            'name',
+            'path',
+            'view_class',
+            'attributes',
+            tree_attr,
+            left_attr,
+            right_attr,
+        )
+        custom_mptt_names = (tree_attr != 'tree_id' or left_attr != 'lft' or right_attr != 'rght')
+        for pk, parent_id, name, path, view_class, attrs_val, t_id, lft_val, rght_val in rows:
+            node = _AttrTermNode(
+                pk=int(pk),
+                parent_id=int(parent_id) if parent_id is not None else None,
+                name=name,
+                path=path,
+                view_class=view_class,
+                attributes=int(attrs_val or 0),
+                tree_id=int(t_id),
+                lft=int(lft_val),
+                rght=int(rght_val),
+            )
+            if custom_mptt_names:
+                setattr(node, tree_attr, int(t_id))
+                setattr(node, left_attr, int(lft_val))
+                setattr(node, right_attr, int(rght_val))
+            nodes[int(pk)] = node
+        for node in nodes.values():
+            if node.parent_id is not None:
+                node.parent = nodes.get(node.parent_id)
+        return nodes
+
+    @staticmethod
     def _get_attribute_ancestors(term, attribute_mode, local_cache):
         """
         RUS: Получает родительские термины содержащие заданный режим атрибута.
         """
-        ancestors = term.get_ancestors(ascending=True, include_self=False).attribute_filter(
-            attribute_mode=attribute_mode).select_related('parent').cache(
-            on_cache_set=EntityCharacteristicOrMarkGetter.on_attribute_ancestors_cache_set,
-            timeout=TermModel.ATTRIBUTE_ANCESTORS_CACHE_TIMEOUT,
-            local_cache=local_cache
-        )
-        return ancestors
+        t_pk = getattr(term, 'pk', None)
+        if t_pk is None:
+            return []
+        mode_mask = int(attribute_mode)
+        memo_key = ('anc_f', int(t_pk), mode_mask)
+        if isinstance(local_cache, dict) and memo_key in local_cache:
+            return list(local_cache[memo_key])
+
+        topo = EntityCharacteristicOrMarkGetter._get_or_build_attr_topology(term, local_cache)
+        node = topo.get(int(t_pk))
+        if node is None:
+            return []
+
+        matched = []
+        curr = node.parent
+        while curr is not None:
+            if (curr.attributes & mode_mask) == mode_mask:
+                matched.append(curr)
+            curr = curr.parent
+
+        res_tuple = tuple(matched)
+        if isinstance(local_cache, dict):
+            local_cache[memo_key] = res_tuple
+        return list(res_tuple)
 
     @staticmethod
     def _get_no_attribute_ancestor(term, attribute_mode, local_cache):
         """
         RUS: Получает родительский термин у которого отсудствует заданный режим атрибута.
         """
-        try:
-            term = term.get_ancestors(ascending=True, include_self=False).attribute_exclude(
-                attribute_mode=attribute_mode).slice_first().cache(
-                on_cache_set=EntityCharacteristicOrMarkGetter.on_attribute_ancestors_cache_set,
-                timeout=TermModel.ATTRIBUTE_ANCESTORS_CACHE_TIMEOUT,
-                local_cache=local_cache
-            )[0]
-        except IndexError:
-            term = None
-        return term
+        t_pk = getattr(term, 'pk', None)
+        if t_pk is None:
+            return None
+        mode_mask = int(attribute_mode)
+        memo_key = ('anc_ex', int(t_pk), mode_mask)
+        if isinstance(local_cache, dict) and memo_key in local_cache:
+            return local_cache[memo_key]
+
+        topo = EntityCharacteristicOrMarkGetter._get_or_build_attr_topology(term, local_cache)
+        node = topo.get(int(t_pk))
+        found = None
+        if node is not None:
+            curr = node.parent
+            while curr is not None:
+                if (curr.attributes & mode_mask) != mode_mask:
+                    found = curr
+                    break
+                curr = curr.parent
+
+        if isinstance(local_cache, dict):
+            local_cache[memo_key] = found
+        return found
 
     def _get_attributes(self, limit=None):
         """
@@ -2615,10 +2766,16 @@ def prefetch_entities_attributes(entities):
         through = terms_field.remote_field.through
         entity_fk, term_fk = terms_field.m2m_field_name(), terms_field.m2m_reverse_field_name()
         entity_attname = through._meta.get_field(entity_fk).attname
-        rows = through.objects.filter(**{
+        filter_kwargs = {
             '{}__in'.format(entity_fk): ids,
-            '{}__in'.format(term_fk): wanted_ids,
-        }).select_related(term_fk).order_by(
+        }
+        # Avoid sending thousands of term_id placeholders when prefetching a small
+        # page of entities (where entity_id IN (...) is already an indexed selectivity filter).
+        if len(wanted_ids) <= 256 or len(ids) > 500:
+            filter_kwargs['{}__in'.format(term_fk)] = wanted_ids
+        else:
+            filter_kwargs['{}__active'.format(term_fk)] = True
+        rows = through.objects.filter(**filter_kwargs).select_related(term_fk).order_by(
             '{}__{}'.format(term_fk, tree_opts.tree_id_attr),
             '{}__{}'.format(term_fk, tree_opts.left_attr),
         )

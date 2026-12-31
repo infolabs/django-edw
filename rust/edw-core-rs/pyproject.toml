@@ -1,0 +1,22 @@
+[build-system]
+requires = ["maturin>=1.4,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "edw-accel"
+version = "0.2.0"
+requires-python = ">=3.12"
+description = "Optional Rust/PyO3 ontology DAG similarity and routing accelerator for django-edw"
+readme = "README.md"
+license = { text = "BSD-3-Clause" }
+classifiers = [
+    "Framework :: Django",
+    "License :: OSI Approved :: BSD License",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Rust",
+]
+
+[tool.maturin]
+module-name = "edw_accel"
+features = ["extension-module"]

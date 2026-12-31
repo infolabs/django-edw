@@ -7,6 +7,8 @@
 /build/
 /dist/
 *.egg-info/
+/rust/*/target/
+/rust/*/dist/
 
 # артефакты сборки фронтенда (frontend/scripts/build.mjs, frontend/scripts/test.mjs)
 /backend/edw/static/edw/js/bundle.js

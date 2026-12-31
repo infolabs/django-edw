@@ -250,6 +250,7 @@ SEMANTIC_SIMILARITY_DEFAULTS = {
     'similarity_axis_exponent': 0.25,
     'symmetric_axis_exponent': 0.25,
     'axis_scoped_excess': True,
+    'use_rust_accel': True,
     'ic_cache_timeout': 300,
 }
 

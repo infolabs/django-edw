@@ -200,7 +200,11 @@ def _term_model():
     return TermModel
 
 
-def _preload_children_map(roots: list[Any]) -> dict[int, list[Any]]:
+def _preload_children_map(
+    roots: list[Any],
+    *,
+    max_depth_offset: int | None = None,
+) -> dict[int, list[Any]]:
     """Preload all active descendant `Term` rows under `roots` in bounded MPTT range queries."""
     if not roots:
         return {}
@@ -211,21 +215,24 @@ def _preload_children_map(roots: list[Any]) -> dict[int, list[Any]]:
     if not root_pks:
         return {}
 
-    # Always read fresh `(tree_id, lft, rght)` from DB in case caller created child terms
+    # Always read fresh `(tree_id, lft, rght, level)` from DB in case caller created child terms
     # without calling `root.refresh_from_db()` on the in-memory MPTT instance.
     fresh_bounds = list(
-        TermModel.objects.filter(pk__in=root_pks).values_list("pk", "tree_id", "lft", "rght")
+        TermModel.objects.filter(pk__in=root_pks).values_list("pk", "tree_id", "lft", "rght", "level")
     )
     if not fresh_bounds:
         return {}
 
     pred = Q()
     by_parent: dict[int, list[Any]] = {}
-    for r_pk, t_id, lft, rght in fresh_bounds:
+    for r_pk, t_id, lft, rght, lvl in fresh_bounds:
         if t_id is None or lft is None or rght is None:
             return {}
         by_parent.setdefault(int(r_pk), [])
-        pred |= Q(tree_id=t_id, lft__gte=int(lft), rght__lte=int(rght))
+        branch_q = Q(tree_id=t_id, lft__gte=int(lft), rght__lte=int(rght))
+        if max_depth_offset is not None and lvl is not None:
+            branch_q &= Q(level__lte=int(lvl) + int(max_depth_offset) + 1)
+        pred |= branch_q
 
     for node in TermModel.objects.filter(pred, active=True).order_by("tree_id", "lft"):
         n_pk = getattr(node, "pk", None)
@@ -1174,7 +1181,11 @@ def run_cascade_classification(
     root_slug = str(getattr(root, "slug", "") or "")
 
     span_est = max(0, (int(getattr(root, "rght", 2) or 2) - int(getattr(root, "lft", 1) or 1) - 1) // 2)
-    cascade_preloaded = _preload_children_map([root]) if span_est <= 1024 else None
+    cascade_preloaded = (
+        _preload_children_map([root], max_depth_offset=max_depth)
+        if span_est <= 16384
+        else None
+    )
 
     frontier = _children(
         root,

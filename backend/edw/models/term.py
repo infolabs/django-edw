@@ -1,5 +1,6 @@
 
 import inspect
+import uuid
 
 from typing import (
     TYPE_CHECKING,
@@ -36,6 +37,33 @@ from ..signals.mptt import MPTTModelSignalSenderMixin
 from ..utils.circular_buffer_in_cache import RingBuffer
 from ..utils.hash_helpers import get_unique_slug, hash_unsorted_list
 from ..utils.set_helpers import uniq
+
+
+# Process-local caches guarded by cross-worker cache generation tokens so
+# repeated decompress / attribute-ancestor lookups avoid Redis pickle roundtrips
+# (and BitField gettext_lazy proxy unpickling) while remaining coherent across
+# workers and test `cache.clear()` calls.
+DECOMPRESS_GEN_CACHE_KEY = 'edw:term_decompress:gen:v1'
+ATTR_ANCESTORS_GEN_CACHE_KEY = 'edw:term_attr_anc:gen:v1'
+_LOCAL_DECOMPRESS_TREES = {}
+_LOCAL_ATTR_TOPOLOGY = {}
+
+
+def _get_or_init_cache_gen_token(cache_key: str, timeout: int, local_store: dict) -> str:
+    token = cache.get(cache_key)
+    if not token:
+        local_store.clear()
+        token = uuid.uuid4().hex
+        cache.set(cache_key, token, timeout)
+    return str(token)
+
+
+def _rotate_cache_gen_token(cache_key: str, timeout: int, local_store: dict) -> None:
+    local_store.clear()
+    try:
+        cache.set(cache_key, uuid.uuid4().hex, timeout)
+    except Exception:
+        cache.delete(cache_key)
 
 
 # ==============================================================================
@@ -579,6 +607,11 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
         """
         RUS: Очищает буфер, удаляя по указанным ключам.
         """
+        _rotate_cache_gen_token(
+            DECOMPRESS_GEN_CACHE_KEY,
+            BaseTerm.DECOMPRESS_CACHE_TIMEOUT,
+            _LOCAL_DECOMPRESS_TREES,
+        )
         buf = BaseTerm.get_decompress_buffer()
         keys = buf.get_all()
         buf.clear()
@@ -594,6 +627,16 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
             "value_hash": hash_unsorted_list(value) if value else '',
             "fix_it": 'Y' if fix_it else 'N'
         })
+        gen_token = _get_or_init_cache_gen_token(
+            DECOMPRESS_GEN_CACHE_KEY,
+            BaseTerm.DECOMPRESS_CACHE_TIMEOUT,
+            _LOCAL_DECOMPRESS_TREES,
+        )
+        local_key = (gen_token, key)
+        local_tree = _LOCAL_DECOMPRESS_TREES.get(local_key)
+        if local_tree is not None:
+            return local_tree.deepcopy()
+
         tree = cache.get(key, None)
         if tree is None:
             tree = BaseTerm.decompress(value=value, fix_it=fix_it)
@@ -602,6 +645,9 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
             old_key = buf.record(key)
             if old_key != buf.empty:
                 cache.delete(old_key)
+        if len(_LOCAL_DECOMPRESS_TREES) >= 64:
+            _LOCAL_DECOMPRESS_TREES.clear()
+        _LOCAL_DECOMPRESS_TREES[local_key] = tree.deepcopy()
         return tree
 
     @staticmethod
@@ -692,6 +738,11 @@ class BaseTerm(AndRuleFilterMixin, OrRuleFilterMixin, MPTTModelSignalSenderMixin
         """
         RUS: Очищает буфер атрибутов предков, удаляет кэш по ключам.
         """
+        _rotate_cache_gen_token(
+            ATTR_ANCESTORS_GEN_CACHE_KEY,
+            BaseTerm.ATTRIBUTE_ANCESTORS_CACHE_TIMEOUT,
+            _LOCAL_ATTR_TOPOLOGY,
+        )
         buf = BaseTerm.get_attribute_ancestors_buffer()
         keys = buf.get_all()
         buf.clear()

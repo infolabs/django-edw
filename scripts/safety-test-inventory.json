@@ -16,6 +16,7 @@
         "runtime_tests.test_edw_analytics::test_semantic_similarity_cross_tree_relation_comorbidity_penalty_and_source_extra_terms",
         "runtime_tests.test_edw_analytics::test_semantic_similarity_entity_relations_and_axis_scoped_excess",
         "runtime_tests.test_edw_analytics::test_semantic_similarity_phenomizer_ic_tversky_and_dag_hooks",
+        "runtime_tests.test_edw_analytics::test_semantic_similarity_rust_python_kernel_parity",
         "runtime_tests.test_edw_rest_policy::test_edw_rest_queryset_scoping_tree_depth_and_disabled_additional_attrs",
         "runtime_tests.test_edw_rest_policy::test_edw_rest_read_only_permissions_and_cache_control",
         "runtime_tests.test_edw_rest_policy::test_excluded_fields_are_stripped_from_entity_ordering",

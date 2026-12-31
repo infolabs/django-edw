@@ -160,6 +160,27 @@ def _compile_entity_pk_subquery(entities_qs):
     return db_alias, sql, params
 
 
+def _count_distinct_entities(entities_qs):
+    """
+    Fast entity PK cardinality check: skips redundant ``SELECT DISTINCT pk``
+    sorting when the outer query has no multi-valued (1-to-many / M2M) joins.
+    """
+    q = entities_qs.query
+    has_multivalued_join = bool(q.combinator or q.distinct)
+    if not has_multivalued_join:
+        for alias, refcnt in q.alias_refcount.items():
+            if refcnt <= 0 or alias == q.base_table:
+                continue
+            join = q.alias_map.get(alias)
+            jf = getattr(join, 'join_field', None)
+            if jf is None or getattr(jf, 'one_to_many', False) or getattr(jf, 'many_to_many', False):
+                has_multivalued_join = True
+                break
+    if has_multivalued_join:
+        return int(entities_qs.order_by().values('pk').distinct().count())
+    return int(entities_qs.order_by().count())
+
+
 def _axis_expanded_count(parent_term, children, auth_terms_qs):
     if not children:
         return 0
@@ -206,37 +227,62 @@ def _query_1d_bucket_counts(entities_qs, entity_sql, entity_params, db_alias, bu
     ph = ', '.join(['%s'] * len(bucket_ids))
     exact_bit = _exact_match_bit()
 
+    cte_sql = (
+        "WITH term_map(bucket_id, term_id) AS ("
+        "SELECT b.id, b.id FROM {term_table} b "
+        "WHERE b.id IN ({ph}) AND b.{active_col} = %s "
+        "AND ((COALESCE(b.{flags_col}, 0) & %s) <> 0 OR b.{rght_col} <= b.{lft_col} + 1) "
+        "UNION ALL "
+        "SELECT b.id, td.id FROM {term_table} b "
+        "INNER JOIN {term_table} td ON td.{active_col} = %s "
+        "AND td.{tree_col} = b.{tree_col} "
+        "AND td.{lft_col} BETWEEN b.{lft_col} AND b.{rght_col} "
+        "WHERE b.id IN ({ph}) "
+        "AND (COALESCE(b.{flags_col}, 0) & %s) = 0 "
+        "AND b.{rght_col} > b.{lft_col} + 1"
+        ") "
+    ).format(
+        term_table=term_table,
+        ph=ph,
+        active_col=active_col,
+        flags_col=flags_col,
+        tree_col=tree_col,
+        lft_col=lft_col,
+        rght_col=rght_col,
+    )
     join_clause = (
         "FROM {through_table} et "
-        "INNER JOIN {term_table} td ON td.id = et.{term_col} AND td.{active_col} = %s "
-        "INNER JOIN {term_table} b ON b.id IN ({ph}) "
-        "AND td.{tree_col} = b.{tree_col} "
-        "AND (CASE WHEN (COALESCE(b.{flags_col}, 0) & %s) <> 0 "
-        "THEN td.id = b.id "
-        "ELSE td.{lft_col} BETWEEN b.{lft_col} AND b.{rght_col} END) "
+        "INNER JOIN term_map tm ON tm.term_id = et.{term_col} "
         "WHERE et.{entity_col} IN ({entity_sql})"
     ).format(
         through_table=through_table,
-        term_table=term_table,
         term_col=term_col,
-        active_col=active_col,
-        ph=ph,
-        tree_col=tree_col,
-        flags_col=flags_col,
-        lft_col=lft_col,
-        rght_col=rght_col,
         entity_col=entity_col,
         entity_sql=entity_sql,
     )
-    params = [True] + list(bucket_ids) + [exact_bit] + list(entity_params)
+    params = (
+        list(bucket_ids) + [True, exact_bit, True]
+        + list(bucket_ids) + [exact_bit]
+        + list(entity_params)
+    )
 
     counts = {}
     with conn.cursor() as cursor:
-        cursor.execute("SELECT b.id, COUNT(DISTINCT et.{}) {} GROUP BY b.id".format(entity_col, join_clause), params)
+        cursor.execute(
+            "{cte}SELECT tm.bucket_id, COUNT(DISTINCT et.{ecol}) {join} GROUP BY tm.bucket_id".format(
+                cte=cte_sql, ecol=entity_col, join=join_clause
+            ),
+            params,
+        )
         for bid, cnt in cursor.fetchall():
             counts[int(bid)] = int(cnt)
         if counts:
-            cursor.execute("SELECT COUNT(DISTINCT et.{}) {}".format(entity_col, join_clause), params)
+            cursor.execute(
+                "{cte}SELECT COUNT(DISTINCT et.{ecol}) {join}".format(
+                    cte=cte_sql, ecol=entity_col, join=join_clause
+                ),
+                params,
+            )
             row = cursor.fetchone()
             assigned_distinct = int(row[0] or 0) if row else 0
         else:
@@ -632,7 +678,7 @@ def compute_entity_pivot(view, request):
     if entity_sql is None:
         total_distinct = 0
     else:
-        total_distinct = int(entities_qs.order_by().values('pk').distinct().count())
+        total_distinct = _count_distinct_entities(entities_qs)
 
     opts = TermModel._mptt_meta
     row_children = list(auth_terms.filter(parent_id=rows_parent.pk).order_by(opts.left_attr))
@@ -804,7 +850,7 @@ def compute_entity_facet_counts(view, request):
     if entity_sql is None:
         total_distinct = 0
     else:
-        total_distinct = int(entities_qs.order_by().values('pk').distinct().count())
+        total_distinct = _count_distinct_entities(entities_qs)
 
     data_mart = request.GET.get('_data_mart')
     dm_term_ids = set(data_mart.active_terms_ids) if data_mart is not None else set()
@@ -928,24 +974,33 @@ def compute_entity_facet_counts(view, request):
         active_col = qn(TermModel._meta.get_field('active').column)
         exact_bit = _exact_match_bit()
 
-        exact_ids = [t.pk for t in candidates if (int(getattr(t, 'system_flags', 0) or 0) & exact_bit) != 0]
-        range_ids = [t.pk for t in candidates if (int(getattr(t, 'system_flags', 0) or 0) & exact_bit) == 0]
+        # Direct-ID fast path: both explicit exact_match terms and MPTT leaf terms
+        # match only ``et.term_id = anc.id``. Because ``(entity_id, term_id)`` is
+        # unique on the M2M through table and ``IN ({entity_sql})`` is a semi-join,
+        # direct pairs need neither an MPTT range join nor a DISTINCT disk sort.
+        direct_ids = [
+            t.pk
+            for t in candidates
+            if (int(getattr(t, 'system_flags', 0) or 0) & exact_bit) != 0 or t.is_leaf_node()
+        ]
+        folder_range_terms = [
+            t
+            for t in candidates
+            if (int(getattr(t, 'system_flags', 0) or 0) & exact_bit) == 0 and not t.is_leaf_node()
+        ]
         # Chunk candidate ids to stay well below SQLite's 999 host-parameter limit
         chunk_size = 400
         with conn.cursor() as cursor:
-            for idx in range(0, len(exact_ids), chunk_size):
-                chunk = exact_ids[idx:idx + chunk_size]
+            for idx in range(0, len(direct_ids), chunk_size):
+                chunk = direct_ids[idx:idx + chunk_size]
                 ph = ', '.join(['%s'] * len(chunk))
                 sql = (
-                    "SELECT pairs.anc_id, COUNT(*) "
-                    "FROM ("
-                    "SELECT DISTINCT et.{term_col} AS anc_id, et.{entity_col} AS eid "
+                    "SELECT et.{term_col} AS anc_id, COUNT(*) "
                     "FROM {through_table} et "
                     "INNER JOIN {term_table} td ON td.id = et.{term_col} AND td.{active_col} = %s "
                     "WHERE et.{term_col} IN ({ph}) "
-                    "AND et.{entity_col} IN ({entity_sql})"
-                    ") pairs "
-                    "GROUP BY pairs.anc_id"
+                    "AND et.{entity_col} IN ({entity_sql}) "
+                    "GROUP BY et.{term_col}"
                 ).format(
                     term_col=term_col,
                     entity_col=entity_col,
@@ -960,37 +1015,118 @@ def compute_entity_facet_counts(view, request):
                 for aid, cnt in cursor.fetchall():
                     counts[int(aid)] = int(cnt)
 
-            for idx in range(0, len(range_ids), chunk_size):
-                chunk = range_ids[idx:idx + chunk_size]
-                ph = ', '.join(['%s'] * len(chunk))
-                sql = (
-                    "SELECT pairs.anc_id, COUNT(*) "
-                    "FROM ("
-                    "SELECT DISTINCT anc.id AS anc_id, et.{entity_col} AS eid "
-                    "FROM {through_table} et "
-                    "INNER JOIN {term_table} td ON td.id = et.{term_col} AND td.{active_col} = %s "
-                    "INNER JOIN {term_table} anc ON anc.id IN ({ph}) "
-                    "AND td.{tree_col} = anc.{tree_col} "
-                    "AND td.{lft_col} BETWEEN anc.{lft_col} AND anc.{rght_col} "
-                    "WHERE et.{entity_col} IN ({entity_sql})"
-                    ") pairs "
-                    "GROUP BY pairs.anc_id"
-                ).format(
-                    through_table=through_table,
-                    term_table=term_table,
-                    term_col=term_col,
-                    active_col=active_col,
-                    ph=ph,
-                    tree_col=tree_col,
-                    lft_col=lft_col,
-                    rght_col=rght_col,
-                    entity_col=entity_col,
-                    entity_sql=entity_sql,
-                )
-                params = [True] + chunk + list(entity_params)
-                cursor.execute(sql, params)
-                for aid, cnt in cursor.fetchall():
-                    counts[int(aid)] = int(cnt)
+            if conn.vendor == 'postgresql' and folder_range_terms:
+                # 4 x 62-bit (248 folders/pass) in-memory BIT_OR aggregation per entity_id:
+                # eliminates external merge disk sorts on hundreds of thousands of M2M pairs.
+                bit_chunk_size = 248
+                for idx in range(0, len(folder_range_terms), bit_chunk_size):
+                    f_chunk = folder_range_terms[idx:idx + bit_chunk_size]
+                    val_ph = ', '.join(
+                        ['(%s::bigint, %s::bigint, %s::bigint, %s::bigint, %s::int, %s::int, %s::int)']
+                        * len(f_chunk)
+                    )
+                    val_params = []
+                    for b_i, f_term in enumerate(f_chunk):
+                        w_idx, bit_pos = divmod(b_i, 62)
+                        words = [0, 0, 0, 0]
+                        words[w_idx] = 1 << bit_pos
+                        val_params.extend([
+                            words[0],
+                            words[1],
+                            words[2],
+                            words[3],
+                            int(getattr(f_term, tree_attr)),
+                            int(getattr(f_term, left_attr)),
+                            int(getattr(f_term, right_attr)),
+                        ])
+                    sql = (
+                        "WITH folder_bits(m0, m1, m2, m3, tree_id, lft, rght) AS ("
+                        "VALUES {val_ph}"
+                        "), "
+                        "term_masks(term_id, m0, m1, m2, m3) AS ("
+                        "SELECT td.id, BIT_OR(fb.m0), BIT_OR(fb.m1), BIT_OR(fb.m2), BIT_OR(fb.m3) "
+                        "FROM {term_table} td "
+                        "INNER JOIN folder_bits fb ON td.{tree_col} = fb.tree_id "
+                        "AND td.{lft_col} BETWEEN fb.lft AND fb.rght "
+                        "WHERE td.{active_col} = %s "
+                        "GROUP BY td.id"
+                        "), "
+                        "entity_masks(m0, m1, m2, m3) AS ("
+                        "SELECT BIT_OR(tm.m0), BIT_OR(tm.m1), BIT_OR(tm.m2), BIT_OR(tm.m3) "
+                        "FROM {through_table} et "
+                        "INNER JOIN term_masks tm ON tm.term_id = et.{term_col} "
+                        "WHERE et.{entity_col} IN ({entity_sql}) "
+                        "GROUP BY et.{entity_col}"
+                        ") "
+                        "SELECT m0, m1, m2, m3, COUNT(*) "
+                        "FROM entity_masks "
+                        "GROUP BY m0, m1, m2, m3"
+                    ).format(
+                        val_ph=val_ph,
+                        term_table=term_table,
+                        tree_col=tree_col,
+                        lft_col=lft_col,
+                        rght_col=rght_col,
+                        active_col=active_col,
+                        through_table=through_table,
+                        term_col=term_col,
+                        entity_col=entity_col,
+                        entity_sql=entity_sql,
+                    )
+                    params = val_params + [True] + list(entity_params)
+                    cursor.execute(sql, params)
+                    acc = [0] * len(f_chunk)
+                    for m0, m1, m2, m3, cnt in cursor.fetchall():
+                        c_int = int(cnt)
+                        for w_idx, w_val in enumerate((int(m0), int(m1), int(m2), int(m3))):
+                            if not w_val:
+                                continue
+                            base = w_idx * 62
+                            v = w_val
+                            while v:
+                                lsb = v & -v
+                                pos = base + (lsb.bit_length() - 1)
+                                if pos < len(f_chunk):
+                                    acc[pos] += c_int
+                                v ^= lsb
+                    for b_i, f_term in enumerate(f_chunk):
+                        if acc[b_i] > 0:
+                            counts[int(f_term.pk)] = acc[b_i]
+            else:
+                folder_range_ids = [t.pk for t in folder_range_terms]
+                for idx in range(0, len(folder_range_ids), chunk_size):
+                    chunk = folder_range_ids[idx:idx + chunk_size]
+                    ph = ', '.join(['%s'] * len(chunk))
+                    sql = (
+                        "WITH term_map(anc_id, term_id) AS ("
+                        "SELECT anc.id, td.id "
+                        "FROM {term_table} anc "
+                        "INNER JOIN {term_table} td ON td.{active_col} = %s "
+                        "AND td.{tree_col} = anc.{tree_col} "
+                        "AND td.{lft_col} BETWEEN anc.{lft_col} AND anc.{rght_col} "
+                        "WHERE anc.id IN ({ph})"
+                        ") "
+                        "SELECT tm.anc_id, COUNT(DISTINCT et.{entity_col}) "
+                        "FROM {through_table} et "
+                        "INNER JOIN term_map tm ON tm.term_id = et.{term_col} "
+                        "WHERE et.{entity_col} IN ({entity_sql}) "
+                        "GROUP BY tm.anc_id"
+                    ).format(
+                        through_table=through_table,
+                        term_table=term_table,
+                        term_col=term_col,
+                        active_col=active_col,
+                        ph=ph,
+                        tree_col=tree_col,
+                        lft_col=lft_col,
+                        rght_col=rght_col,
+                        entity_col=entity_col,
+                        entity_sql=entity_sql,
+                    )
+                    params = [True] + chunk + list(entity_params)
+                    cursor.execute(sql, params)
+                    for aid, cnt in cursor.fetchall():
+                        counts[int(aid)] = int(cnt)
 
         rel_candidates = [t for t in candidates if _is_relation_term(t) and t.is_leaf_node()]
         if rel_candidates:

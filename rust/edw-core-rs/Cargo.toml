@@ -1,0 +1,23 @@
+[package]
+name = "edw_accel"
+version = "0.2.0"
+edition = "2021"
+description = "Optional Rust/PyO3 ontology DAG similarity and routing accelerator for django-edw"
+license = "BSD-3-Clause"
+
+[lib]
+name = "edw_accel"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["extension-module"]
+extension-module = ["pyo3/extension-module", "pyo3/abi3-py312"]
+
+[dependencies]
+pyo3 = "=0.20.3"
+rayon = "=1.8.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
