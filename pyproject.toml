@@ -91,6 +91,7 @@ dev = [
 
 [project.scripts]
 edw-ai-worker = "edw.ai.pull_worker:main"
+edw-s1-serve = "edw.ai.serve:main"
 edw-distill-trainer = "edw.ai.distill_trainer:main"
 
 [tool.setuptools]
