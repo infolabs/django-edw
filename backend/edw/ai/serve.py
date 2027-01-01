@@ -15,15 +15,15 @@ Wire-compatible with `edw.ai.backends.LayaHttpBackend`:
 from __future__ import annotations
 
 import argparse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
 import math
 import os
-from pathlib import Path
 import threading
 import time
-from typing import Any
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Protocol
 
 logger = logging.getLogger("edw.ai.serve")
 
@@ -85,7 +85,7 @@ def _resolve_noul_labels(labels: Any = None) -> tuple[str, str]:
 
 def _to_internal_question(qid: str, qdef: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(qdef, dict):
-        raise ValueError(f"questions.{qid}: object required")
+        raise TypeError(f"questions.{qid}: object required")
     t = qdef.get("type")
     if t not in QTYPES:
         raise ValueError(f"questions.{qid}: unknown type {t!r} (expected choice, score, or noul)")
@@ -120,10 +120,10 @@ def _render_options(q: dict[str, Any]) -> list[str]:
     if t == "choice":
         return [
             k if (v is None or v == "") else f"{k}: {_render_criterion(v)}"
-            for k, v in crit.items()
+            for k, v in (crit or {}).items()
         ]
     if t == "score":
-        return [f"level {i}: {_render_criterion(c)}" for i, c in enumerate(crit)]
+        return [f"level {i}: {_render_criterion(c)}" for i, c in enumerate(crit or ())]
     crit = crit or {}
     false_label, true_label = _resolve_noul_labels(q.get("labels"))
     false_crit, true_crit = crit.get("false"), crit.get("true")
@@ -141,7 +141,7 @@ class FastLayaTokenizer:
     """Lightweight `tokenizers.Tokenizer` wrapper matching `AutoTokenizer` special tokens 1:1."""
 
     def __init__(self, tok_dir: Path):
-        from tokenizers import Tokenizer  # type: ignore
+        from tokenizers import Tokenizer
 
         tok_json = tok_dir / "tokenizer.json"
         if not tok_json.is_file():
@@ -205,7 +205,7 @@ class PureOnnxS1Daemon:
         self.reload(ckpt_dir=ckpt_dir, onnx_path=onnx_path, version_tag=version_tag)
 
     def _load_bundle(self, ckpt_dir: str, onnx_path: str) -> dict[str, Any]:
-        import onnxruntime as ort  # type: ignore
+        import onnxruntime as ort
 
         cdir = Path(ckpt_dir)
         cfg_path = cdir / "rl_agent_config.json"
@@ -228,7 +228,7 @@ class PureOnnxS1Daemon:
         )
         try:
             sess = ort.InferenceSession(onnx_path, so, providers=providers)
-        except Exception:
+        except Exception:  # noqa: BLE001
             sess = ort.InferenceSession(onnx_path, so, providers=["CPUExecutionProvider"])
 
         temp_raw = cfg.get("temperature", [1.0, 1.0, 1.0])
@@ -442,7 +442,22 @@ class PureOnnxS1Daemon:
         return self._infer_with_bundle(bundle, state, questions)
 
 
-def build_http_handler(daemon: PureOnnxS1Daemon):
+class S1DaemonProtocol(Protocol):
+    version_tag: str
+    generation: int
+    onnx_path: str
+
+    def infer(self, state: Any, questions: dict[str, dict[str, Any]]) -> dict[str, Any]: ...
+    def reload(
+        self,
+        *,
+        ckpt_dir: str | None = None,
+        onnx_path: str | None = None,
+        version_tag: str | None = None,
+    ) -> dict[str, Any]: ...
+
+
+def build_http_handler(daemon: S1DaemonProtocol):
     class S1RequestHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -457,7 +472,7 @@ def build_http_handler(daemon: PureOnnxS1Daemon):
             self.end_headers()
             self.wfile.write(raw)
 
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             p = self.path.split("?", 1)[0].rstrip("/")
             if p in ("", "/health"):
                 self._send_json(
@@ -476,13 +491,13 @@ def build_http_handler(daemon: PureOnnxS1Daemon):
                 return
             self._send_json(404, {"ok": False, "error": "not_found"})
 
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
             p = self.path.split("?", 1)[0].rstrip("/")
             try:
                 length = int(self.headers.get("Content-Length") or "0")
                 raw = self.rfile.read(min(length, 8 * 1024 * 1024))
                 body = json.loads(raw.decode("utf-8")) if raw else {}
-            except Exception as exc:
+            except (ValueError, OSError) as exc:
                 self._send_json(400, {"ok": False, "error": f"bad_json: {exc}"})
                 return
 
@@ -495,7 +510,7 @@ def build_http_handler(daemon: PureOnnxS1Daemon):
                         return
                     out = daemon.infer(state, questions)
                     self._send_json(200, out)
-                except ValueError as exc:
+                except (ValueError, TypeError) as exc:
                     self._send_json(422, {"ok": False, "error": str(exc)})
                 except Exception as exc:
                     logger.exception("S1 inference failed")
@@ -511,6 +526,7 @@ def build_http_handler(daemon: PureOnnxS1Daemon):
                     )
                     self._send_json(200, res)
                 except Exception as exc:
+                    logger.exception("S1 reload failed")
                     self._send_json(500, {"ok": False, "error": str(exc)})
                 return
 

@@ -1,11 +1,11 @@
 """Contract tests for zero-PyTorch HTTP ONNX System-One daemon (`edw.ai.serve`)."""
 from __future__ import annotations
 
-from http.server import ThreadingHTTPServer
 import json
 import threading
 import unittest
 import urllib.request
+from http.server import ThreadingHTTPServer
 
 from edw.ai import serve
 
@@ -36,6 +36,15 @@ class DummyDaemon:
             "answers": answers,
             "usage": {"input_tokens": 42, "output_tokens": 0},
         }
+
+    def reload(
+        self,
+        *,
+        ckpt_dir: str | None = None,
+        onnx_path: str | None = None,
+        version_tag: str | None = None,
+    ) -> dict[str, object]:
+        return {"ok": True, "model": version_tag or self.version_tag, "generation": self.generation + 1}
 
 
 class EdwAiServeContractTests(unittest.TestCase):

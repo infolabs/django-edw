@@ -13,9 +13,20 @@ exclude = ["backend/edw/migrations", "backend/edw/tests/contract/stubs"]
 
 # Standalone GPU/ONNX distillation trainer, JEV/TypeSafe backend, and ONNX embedding backends import optional ML packages lazily.
 [[overrides]]
-include = ["backend/edw/ai/backends.py", "backend/edw/ai/distill_trainer.py", "backend/edw/knowledge/embedders.py"]
+include = [
+    "backend/edw/ai/backends.py",
+    "backend/edw/ai/distill_trainer.py",
+    "backend/edw/ai/serve.py",
+    "backend/edw/knowledge/embedders.py",
+]
 [overrides.rules]
 import-not-found = "ignore"
+
+# `models.ForeignKey(settings.AUTH_USER_MODEL, ...)` passes LazySettings `Any`, triggering django-stubs's overload notice.
+[[overrides]]
+include = ["backend/edw/ai/models.py"]
+[overrides.rules]
+deprecated = "ignore"
 
 # Deferred ORM materialization (`edw.deferred`), optional extras (`celery`, `geoposition`, `dynamic_raw_id`), and DRF shims.
 [[overrides]]

@@ -114,7 +114,7 @@ class LayaOnnxBackend(DecisionBackend):
     def _build_onnx_agent(cls, ckpt: str, onnx_path: str) -> Any:
         if cls._agent_factory is not None:
             return cls._agent_factory(ckpt, onnx_path=onnx_path)
-        from laya.onnx_agent import ONNXAgent  # type: ignore
+        from laya.onnx_agent import ONNXAgent
 
         return ONNXAgent(ckpt, onnx_path=onnx_path)
 
@@ -183,7 +183,7 @@ class LayaTorchBackend(DecisionBackend):
         from .pull_worker import prepare_torch_cuda_environment
 
         prepare_torch_cuda_environment(device)
-        from laya.agent import Agent  # type: ignore
+        from laya.agent import Agent
 
         return Agent(ckpt, device=device)
 
@@ -223,7 +223,7 @@ class LayaTorchBackend(DecisionBackend):
         if not eff_ckpt or not os.path.isfile(os.path.join(eff_ckpt, "model.safetensors")):
             return False
         try:
-            import torch  # type: ignore  # noqa: F401
+            import torch  # noqa: F401
         except ImportError:
             return False
         return True
