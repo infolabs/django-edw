@@ -194,9 +194,18 @@ class FastLayaTokenizer:
 class PureOnnxS1Daemon:
     """Thread-safe pure ONNX Runtime System-One engine with Double-Buffered Hot-Swap."""
 
-    def __init__(self, *, ckpt_dir: str, onnx_path: str, version_tag: str = "s1-onnx", threads: int = 6):
+    def __init__(
+        self,
+        *,
+        ckpt_dir: str,
+        onnx_path: str,
+        version_tag: str = "s1-onnx",
+        threads: int = 6,
+        max_batch: int = 8,
+    ):
         self._lock = threading.RLock()
         self.threads = max(1, int(threads))
+        self.max_batch = max(1, min(int(max_batch), 64))
         self.ckpt_dir = ckpt_dir
         self.onnx_path = onnx_path
         self.version_tag = version_tag
@@ -350,37 +359,44 @@ class PureOnnxS1Daemon:
             internal_qs.append(iq)
 
         n = len(items)
-        seq_l = max(len(it["ids"]) for it in items)
-        kmax = max(len(it["markers"]) for it in items)
+        chunk_sz = max(1, int(getattr(self, "max_batch", 8)))
+        n_tokens = 0
+        row_outputs: list[tuple[Any, Any]] = []
 
-        input_ids = np.full((n, seq_l), tok.pad_token_id, dtype=np.int64)
-        attention_mask = np.zeros((n, seq_l), dtype=np.int64)
-        marker_pos = np.zeros((n, kmax), dtype=np.int64)
-        marker_mask = np.zeros((n, kmax), dtype=bool)
-        qtype_arr = np.array([it["qtype"] for it in items], dtype=np.int64)
+        for start in range(0, n, chunk_sz):
+            chunk = items[start : start + chunk_sz]
+            cn = len(chunk)
+            seq_l = max(len(it["ids"]) for it in chunk)
+            kmax = max(len(it["markers"]) for it in chunk)
 
-        for i, it in enumerate(items):
-            l_i = len(it["ids"])
-            input_ids[i, :l_i] = it["ids"]
-            attention_mask[i, :l_i] = 1
-            k_i = len(it["markers"])
-            marker_pos[i, :k_i] = it["markers"]
-            marker_mask[i, :k_i] = True
+            input_ids = np.full((cn, seq_l), tok.pad_token_id, dtype=np.int64)
+            attention_mask = np.zeros((cn, seq_l), dtype=np.int64)
+            marker_pos = np.zeros((cn, kmax), dtype=np.int64)
+            marker_mask = np.zeros((cn, kmax), dtype=bool)
+            qtype_arr = np.array([it["qtype"] for it in chunk], dtype=np.int64)
 
-        logits, act_logits = bundle["session"].run(
-            ["logits", "act_logits"],
-            {
-                "input_ids": input_ids,
-                "attention_mask": attention_mask,
-                "marker_pos": marker_pos,
-                "marker_mask": marker_mask,
-                "qtype": qtype_arr,
-            },
-        )
+            for i, it in enumerate(chunk):
+                l_i = len(it["ids"])
+                input_ids[i, :l_i] = it["ids"]
+                attention_mask[i, :l_i] = 1
+                k_i = len(it["markers"])
+                marker_pos[i, :k_i] = it["markers"]
+                marker_mask[i, :k_i] = True
 
-        act_exp = np.exp(act_logits - np.max(act_logits, axis=-1, keepdims=True))
-        act = act_exp / np.sum(act_exp, axis=-1, keepdims=True)
-        n_tokens = int(attention_mask.sum())
+            c_logits, c_act_logits = bundle["session"].run(
+                ["logits", "act_logits"],
+                {
+                    "input_ids": input_ids,
+                    "attention_mask": attention_mask,
+                    "marker_pos": marker_pos,
+                    "marker_mask": marker_mask,
+                    "qtype": qtype_arr,
+                },
+            )
+            n_tokens += int(attention_mask.sum())
+            for i, it in enumerate(chunk):
+                k_i = len(it["markers"])
+                row_outputs.append((c_logits[i, :k_i], c_act_logits[i]))
 
         temp_by_opt = bundle["temperature_by_options"]
         temps = bundle["temperature"]
@@ -391,12 +407,15 @@ class PureOnnxS1Daemon:
             k = len(items[r]["markers"])
             qt = QTYPES[iq["t"]]
             t_scale = temp_by_opt.get(_temp_bucket(qt, k), temps[qt])
-            z = logits[r, :k] / t_scale
+            r_logits, r_act_logits = row_outputs[r]
+            act_exp = np.exp(r_act_logits - np.max(r_act_logits))
+            act_p = act_exp / np.sum(act_exp)
+            z = r_logits / t_scale
             p = np.exp(z - np.max(z))
             p = p / np.sum(p)
 
             conf_score = round(_confidence_from_probs(p, k), 4)
-            ext = {"act_probability": round(float(act[r, 0]), 4)}
+            ext = {"act_probability": round(float(act_p[0]), 4)}
 
             if iq["t"] == "choice":
                 keys = list(iq["crit"].keys())
@@ -543,6 +562,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--onnx", required=True, help="Path to laya_s1_quant.onnx or laya_s1_fp32.onnx")
     parser.add_argument("--version", default=os.environ.get("S1_MODEL_VERSION", "s1-v0.6.0"))
     parser.add_argument("--threads", type=int, default=int(os.environ.get("S1_THREADS", "6")))
+    parser.add_argument("--max-batch", type=int, default=int(os.environ.get("S1_MAX_BATCH", "8")))
     ns = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
@@ -551,6 +571,7 @@ def main(argv: list[str] | None = None) -> int:
         onnx_path=ns.onnx,
         version_tag=ns.version,
         threads=ns.threads,
+        max_batch=ns.max_batch,
     )
     server = ThreadingHTTPServer((ns.host, ns.port), build_http_handler(daemon))
     logger.info(

@@ -1,6 +1,7 @@
 """Contract tests for zero-PyTorch HTTP ONNX System-One daemon (`edw.ai.serve`)."""
 from __future__ import annotations
 
+import importlib.util
 import json
 import threading
 import unittest
@@ -8,6 +9,8 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 
 from edw.ai import serve
+
+_HAS_NUMPY = importlib.util.find_spec("numpy") is not None
 
 
 class DummyDaemon:
@@ -95,3 +98,67 @@ class EdwAiServeContractTests(unittest.TestCase):
         finally:
             httpd.shutdown()
             httpd.server_close()
+
+    @unittest.skipUnless(_HAS_NUMPY, "numpy is optional in base non-ML test environments")
+    def test_micro_batch_chunking_preserves_question_order(self):
+        class FakeEncoding:
+            def __init__(self, ids: list[int]):
+                self.ids = ids
+
+        class FakeTok:
+            cls_token = "<bos>"
+            sep_token = "<eos>"
+            mask_token = "<mask>"
+            pad_token = "<pad>"
+            cls_token_id = 1
+            sep_token_id = 2
+            mask_token_id = 3
+            pad_token_id = 0
+
+            def encode_ids(self, text: str, max_tokens: int | None = None) -> list[int]:
+                ids = [10 + (ord(ch) % 20) for ch in text]
+                return ids[:max_tokens] if max_tokens is not None else ids
+
+        batch_sizes_seen: list[int] = []
+
+        class FakeSession:
+            def run(self, _outputs, feeds):
+                import numpy as np
+
+                bsz = int(feeds["input_ids"].shape[0])
+                kmax = int(feeds["marker_pos"].shape[1])
+                batch_sizes_seen.append(bsz)
+                logits = np.zeros((bsz, kmax), dtype=np.float32)
+                for row_idx in range(bsz):
+                    last_valid = int(feeds["marker_mask"][row_idx].sum()) - 1
+                    logits[row_idx, last_valid] = 3.0
+                act_logits = np.tile(np.array([[2.0, -1.0]], dtype=np.float32), (bsz, 1))
+                return [logits, act_logits]
+
+        daemon = serve.PureOnnxS1Daemon.__new__(serve.PureOnnxS1Daemon)
+        daemon._lock = threading.RLock()
+        daemon.max_batch = 4
+        daemon.version_tag = "s1-v0.6.0"
+        daemon.generation = 1
+        daemon.onnx_path = "/tmp/fake.onnx"
+        daemon._bundle = {
+            "cfg": {"max_len": 128, "head_max_len": 64},
+            "tok": FakeTok(),
+            "session": FakeSession(),
+            "temperature": [1.0, 1.0, 1.0],
+            "temperature_by_options": {},
+        }
+
+        questions = {
+            f"q{i:02d}": (
+                {"type": "noul", "instructions": f"Вопрос {i}?"}
+                if i % 2 == 0
+                else {"type": "choice", "instructions": f"Рубрика {i}?", "criteria": {"a": "А", "b": "Б", "c": "В"}}
+            )
+            for i in range(11)
+        }
+        res = daemon.infer({"title": "Тест батчинга", "text": "Проверка чанкинга"}, questions)
+        self.assertEqual(batch_sizes_seen, [4, 4, 3])
+        self.assertEqual(list(res["answers"].keys()), [f"q{i:02d}" for i in range(11)])
+        self.assertEqual(res["answers"]["q01"]["choice"], "c")
+        self.assertGreater(res["answers"]["q00"]["noul"], 0.9)
